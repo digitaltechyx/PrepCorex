@@ -236,9 +236,9 @@ async function resolveShipmentRequestedDateLabel(
     const snap = await getDoc(doc(db, `users/${uid}/shipmentRequests`, requestId));
     if (!snap.exists()) return "";
     const data = snap.data() || {};
-    // Prefer the outbound's selected request date (then submitted-at).
+    // Requested = when the client submitted (requestedAt); ship date is request.date.
     return formatShipDateForCrmDescription(
-      data.date ?? data.requestedAt ?? data.createdAt,
+      data.requestedAt ?? data.date ?? data.createdAt,
       ""
     );
   } catch {

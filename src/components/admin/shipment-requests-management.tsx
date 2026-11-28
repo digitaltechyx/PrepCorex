@@ -1209,7 +1209,7 @@ export function ShipmentRequestsManagement({
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
                         <p className="text-xs text-muted-foreground">
-                          Ship {formatDate(request.date)}
+                          Requested {formatDate(request.requestedAt)}
                         </p>
                         <p className="mt-0.5 break-words text-sm font-medium">
                           {request.remarks || "—"}
@@ -1241,8 +1241,8 @@ export function ShipmentRequestsManagement({
                       </div>
                     </div>
                     <p className="text-xs text-muted-foreground">
-                      {request.shipments.length} product(s) · Requested{" "}
-                      {formatDate(request.requestedAt)}
+                      {request.shipments.length} product(s) · Ship{" "}
+                      {formatDate(request.date)}
                     </p>
                     {request.remarks ? (
                       <Button
@@ -1352,10 +1352,10 @@ export function ShipmentRequestsManagement({
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>Date</TableHead>
+                      <TableHead>Requested Date</TableHead>
+                      <TableHead>Ship Date</TableHead>
                       <TableHead>Remarks</TableHead>
                       <TableHead>Items</TableHead>
-                      <TableHead>Requested Date</TableHead>
                       <TableHead>Status</TableHead>
                       <TableHead>Actions</TableHead>
                     </TableRow>
@@ -1363,6 +1363,7 @@ export function ShipmentRequestsManagement({
                   <TableBody>
                     {filteredRequests.map((request) => (
                       <TableRow key={request.id}>
+                        <TableCell>{formatDate(request.requestedAt)}</TableCell>
                         <TableCell>{formatDate(request.date)}</TableCell>
                         <TableCell className="font-medium">
                           <div className="flex items-center gap-2">
@@ -1382,7 +1383,6 @@ export function ShipmentRequestsManagement({
                           </div>
                         </TableCell>
                         <TableCell>{request.shipments.length} product(s)</TableCell>
-                        <TableCell>{formatDate(request.requestedAt)}</TableCell>
                         <TableCell>
                           <div className="flex flex-wrap items-center gap-1">
                             <Badge
@@ -2817,12 +2817,12 @@ function ReviewShipmentDialog({
           <div className="grid gap-4 py-4">
             <div className="grid grid-cols-2 gap-3 sm:gap-4">
               <div className="min-w-0">
-                <label className="text-sm font-medium">Shipping Date</label>
-                <p className="break-words text-sm font-medium">{formatDate(request.date)}</p>
-              </div>
-              <div className="min-w-0">
                 <label className="text-sm font-medium">Requested Date</label>
                 <p className="break-words text-sm font-medium">{formatDate(request.requestedAt)}</p>
+              </div>
+              <div className="min-w-0">
+                <label className="text-sm font-medium">Ship Date</label>
+                <p className="break-words text-sm font-medium">{formatDate(request.date)}</p>
               </div>
             </div>
             {request.shipmentPreference && (
