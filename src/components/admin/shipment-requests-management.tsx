@@ -18,6 +18,10 @@ import {
   isLegacyAdditionalServiceKey,
 } from "@/lib/additional-services-catalog";
 import {
+  adminInvoiceServicesTotal,
+  normalizeAdminInvoiceServiceLines,
+} from "@/lib/shipment-utils";
+import {
   Card,
   CardContent,
   CardDescription,
@@ -1748,12 +1752,25 @@ function ReviewShipmentDialog({
         if (!isLegacyAdditionalServiceKey(k)) init[k] = positiveServiceQty(qty) || init[k] || 0;
       });
     }
+    // Seed billed CRM/save lines so fulfillment total matches shipment details.
+    normalizeAdminInvoiceServiceLines((request as any).adminInvoiceServices).forEach(
+      (line, index) => {
+        const key = `inv_${index}_${line.description}`.slice(0, 120);
+        init[key] = line.quantity;
+      }
+    );
     return init;
   });
   /** Whole-request active keys (in addition to any per-line services). */
-  const [requestActiveServiceKeys, setRequestActiveServiceKeys] = useState<string[]>(() => [
-    ...requestLevelServices,
-  ]);
+  const [requestActiveServiceKeys, setRequestActiveServiceKeys] = useState<string[]>(() => {
+    const keys = new Set(requestLevelServices);
+    normalizeAdminInvoiceServiceLines((request as any).adminInvoiceServices).forEach(
+      (line, index) => {
+        keys.add(`inv_${index}_${line.description}`.slice(0, 120));
+      }
+    );
+    return Array.from(keys);
+  });
   const [requestAddServiceKey, setRequestAddServiceKey] = useState("");
   const [customServiceNames, setCustomServiceNames] = useState<Record<string, string>>({});
   const [myCatalog, setMyCatalog] = useState<
@@ -1787,6 +1804,11 @@ function ReviewShipmentDialog({
       Object.entries(extras).forEach(([k, v]) => {
         if (!isLegacyAdditionalServiceKey(k)) seedPrice(k, v);
       });
+      normalizeAdminInvoiceServiceLines((request as any).adminInvoiceServices).forEach(
+        (line, index) => {
+          seedPrice(`inv_${index}_${line.description}`.slice(0, 120), line.unitPrice);
+        }
+      );
       return init;
     }
   );
@@ -2215,6 +2237,20 @@ function ReviewShipmentDialog({
   const pricePerItem = effectiveServiceUnitPrice("stickerRemoval");
   const pricePerLabel = effectiveServiceUnitPrice("warningLabels");
 
+  const billedServiceLines = normalizeAdminInvoiceServiceLines(
+    (request as any).adminInvoiceServices
+  );
+  const billedServiceDescriptions = new Set(
+    billedServiceLines.map((line) => line.description.trim().toLowerCase()).filter(Boolean)
+  );
+  const serviceKeyLooksBilled = (key: string): boolean => {
+    if (key.startsWith("inv_")) return true;
+    const named =
+      serviceCatalog.find((r) => r.key === key)?.name ||
+      (key.startsWith("mycat_") ? key.slice(6).replace(/_/g, " ") : key);
+    return billedServiceDescriptions.has(String(named || "").trim().toLowerCase());
+  };
+
   // Totals = per-line services + whole-request services (both can apply).
   let additionalServicesTotal = 0;
   request.shipments.forEach((_: any, index: number) => {
@@ -2228,6 +2264,10 @@ function ReviewShipmentDialog({
     };
     keys.forEach((k) => {
       if (isLegacyAdditionalServiceKey(k)) return;
+      // Skip catalog keys already represented by saved billed inv_* lines.
+      if (billedServiceLines.length > 0 && serviceKeyLooksBilled(k) && !k.startsWith("inv_")) {
+        return;
+      }
       filtered.extra[k] = Number(q.extra?.[k]) || 0;
     });
     additionalServicesTotal += subtotalAdditionalForLine(filtered, effectiveServiceUnitPrice);
@@ -2245,6 +2285,9 @@ function ReviewShipmentDialog({
     }
     Object.entries(adminExtraServiceQty).forEach(([k, qty]) => {
       if (!keys.includes(k)) return;
+      if (billedServiceLines.length > 0 && serviceKeyLooksBilled(k) && !k.startsWith("inv_")) {
+        return;
+      }
       additionalServicesTotal += (Number(qty) || 0) * effectiveServiceUnitPrice(k);
     });
   }
@@ -2252,6 +2295,22 @@ function ReviewShipmentDialog({
   // Confirmed stays live so admin add/edit/remove updates the grand total immediately.
   if (readOnly && request.status !== "confirmed" && storedAdminServices?.total != null) {
     additionalServicesTotal = Number(storedAdminServices.total) || 0;
+  }
+  // Don't undercount vs saved CRM/shipment services.
+  {
+    const billedTotal = adminInvoiceServicesTotal(billedServiceLines);
+    const storedAddTotal =
+      Number(
+        (
+          (request as any).adminAdditionalServices ||
+          (request as any).additionalServices ||
+          {}
+        ).total
+      ) || 0;
+    const persistedServices = Math.max(billedTotal, storedAddTotal);
+    if (persistedServices > additionalServicesTotal) {
+      additionalServicesTotal = persistedServices;
+    }
   }
 
   const startLineEdit = (index: number, shipment: any) => {

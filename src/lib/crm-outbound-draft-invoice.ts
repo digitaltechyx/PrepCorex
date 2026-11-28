@@ -17,7 +17,10 @@ import {
   isAutoBuiltCrmDraftNote,
 } from "@/lib/crm-client-invoice-template";
 import { getCalendarPartsInNJ } from "@/lib/nj-date";
-import { normalizeShipmentItems } from "@/lib/shipment-utils";
+import {
+  computeOutboundRequestGrandTotal,
+  normalizeShipmentItems,
+} from "@/lib/shipment-utils";
 import {
   CRM_OUTBOUND_DRAFT_BILLING_SOURCE,
   crmOutboundDraftConsolidationKey,
@@ -225,25 +228,44 @@ export function formatCrmOrderLineDescription(
   return requested ? `Order ${order} · Requested ${requested}` : `Order ${order}`;
 }
 
+async function loadShipmentRequestData(
+  clientUserId: string,
+  shipmentRequestId?: string | null
+): Promise<Record<string, unknown> | null> {
+  const uid = String(clientUserId || "").trim();
+  const requestId = String(shipmentRequestId || "").trim();
+  if (!uid || !requestId) return null;
+  try {
+    const snap = await getDoc(doc(db, `users/${uid}/shipmentRequests`, requestId));
+    if (!snap.exists()) return null;
+    return (snap.data() || {}) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
 async function resolveShipmentRequestedDateLabel(
   clientUserId: string,
   shipmentRequestId?: string | null
 ): Promise<string> {
-  const uid = String(clientUserId || "").trim();
-  const requestId = String(shipmentRequestId || "").trim();
-  if (!uid || !requestId) return "";
-  try {
-    const snap = await getDoc(doc(db, `users/${uid}/shipmentRequests`, requestId));
-    if (!snap.exists()) return "";
-    const data = snap.data() || {};
-    // Requested = when the client submitted (requestedAt); ship date is request.date.
-    return formatShipDateForCrmDescription(
-      data.requestedAt ?? data.date ?? data.createdAt,
-      ""
-    );
-  } catch {
-    return "";
-  }
+  const data = await loadShipmentRequestData(clientUserId, shipmentRequestId);
+  if (!data) return "";
+  // Requested = when the client submitted (requestedAt); ship date is request.date.
+  return formatShipDateForCrmDescription(
+    data.requestedAt ?? data.date ?? data.createdAt,
+    ""
+  );
+}
+
+/** Authoritative PrepCorex product + services total for one outbound request. */
+async function resolveOutboundAuthoritativeGrandTotal(
+  clientUserId: string,
+  shipmentRequestId?: string | null
+): Promise<number | null> {
+  const data = await loadShipmentRequestData(clientUserId, shipmentRequestId);
+  if (!data) return null;
+  const { grandTotal } = computeOutboundRequestGrandTotal(data as any);
+  return grandTotal > 0 ? money(grandTotal) : null;
 }
 
 /** One CRM row per outbound. Detail stays on the shipment request in the client account. */
@@ -379,9 +401,12 @@ export async function collapseLegacyCrmInvoiceItemsToOrderLines(
     }
     const shipDate =
       linesForOrder.map((it) => String(it?.shipDate || "").trim()).find(Boolean) || "";
-    const totalForOrder = money(
-      linesForOrder.reduce((sum, it) => sum + money(it?.amount), 0)
-    );
+    const authoritative =
+      clientUserId ? await resolveOutboundAuthoritativeGrandTotal(clientUserId, orderId) : null;
+    const totalForOrder =
+      authoritative != null && authoritative > 0
+        ? authoritative
+        : money(linesForOrder.reduce((sum, it) => sum + money(it?.amount), 0));
     const existingId =
       linesForOrder.find(
         (it) => String(it?.sourceKey || "").trim() === crmOrderLineSourceKey(orderId)
@@ -582,17 +607,37 @@ export async function appendLinesToCrmOutboundDraft(input: {
   const orderNumber = String(
     input.shipmentRequestId || input.shippedIds?.find((id) => Boolean(id)) || ""
   ).trim();
+  const requestIdForTotals = String(input.shipmentRequestId || orderNumber || "").trim();
   const requestedDate = await resolveShipmentRequestedDateLabel(
     clientUserId,
-    input.shipmentRequestId || orderNumber
+    requestIdForTotals
   );
-  const incoming = collapseCrmLinesToOrderLine(
+  // Prefer live PrepCorex request total (products + saved services) so CRM matches
+  // shipment details after admin edits — not a stale partial sum from the dialog.
+  const authoritativeTotal = await resolveOutboundAuthoritativeGrandTotal(
+    clientUserId,
+    requestIdForTotals
+  );
+  let incoming = collapseCrmLinesToOrderLine(
     (input.lines || []).filter((l) => String(l.description || "").trim()),
     orderNumber,
     { clientUserId, requestedDate }
   );
   if (incoming.length === 0) {
     throw new Error("Nothing to add to the CRM draft");
+  }
+  if (authoritativeTotal != null && authoritativeTotal > 0) {
+    incoming = incoming.map((line) => ({
+      ...line,
+      description: formatCrmOrderLineDescription(
+        String(line.orderNumber || orderNumber),
+        requestedDate
+      ),
+      quantity: 1,
+      unitPrice: authoritativeTotal,
+      amount: authoritativeTotal,
+      ...(requestedDate ? { requestedDate } : {}),
+    }));
   }
 
   const q = query(
@@ -609,20 +654,23 @@ export async function appendLinesToCrmOutboundDraft(input: {
     const unitPrice = money(line.unitPrice);
     const amount = money(line.amount ?? quantity * unitPrice);
     const shipDate = String(line.shipDate || "").trim();
-    const requestedDate = String(line.requestedDate || "").trim();
+    const lineRequestedDate = String(line.requestedDate || requestedDate || "").trim();
     const sku = String(line.sku || "").trim();
     const packaging = String(line.packaging || "").trim();
     const lineOrderNumber = String(line.orderNumber || "").trim();
     const orderUrl = String(line.orderUrl || "").trim();
     return {
       id: line.id || newLineId(),
-      description: String(line.description).trim(),
+      description: formatCrmOrderLineDescription(
+        lineOrderNumber || orderNumber,
+        lineRequestedDate
+      ) || String(line.description).trim(),
       quantity,
       unitPrice,
       compareUnitPrice: money(line.compareUnitPrice ?? 0),
       amount,
       ...(shipDate ? { shipDate } : {}),
-      ...(requestedDate ? { requestedDate } : {}),
+      ...(lineRequestedDate ? { requestedDate: lineRequestedDate } : {}),
       ...(sku ? { sku } : {}),
       ...(packaging ? { packaging } : {}),
       ...(lineOrderNumber ? { orderNumber: lineOrderNumber } : {}),

@@ -226,6 +226,60 @@ export function adminInvoiceServicesTotal(lines: AdminInvoiceServiceLine[]): num
   ) / 100;
 }
 
+/** Product $ from outbound request lines (quantity × unitPrice). Skips removed lines. */
+export function computeOutboundRequestProductTotal(request: {
+  shipments?: Array<{
+    quantity?: unknown;
+    unitPrice?: unknown;
+    warehouseLineRemoved?: unknown;
+  }> | null;
+}): number {
+  const shipments = Array.isArray(request?.shipments) ? request.shipments : [];
+  let total = 0;
+  for (const shipment of shipments) {
+    if (shipment?.warehouseLineRemoved) continue;
+    total += coerceNumber(shipment.quantity) * coerceNumber(shipment.unitPrice);
+  }
+  return Math.round(total * 100) / 100;
+}
+
+/**
+ * Services $ for an outbound: prefer adminInvoiceServices (CRM/Save billed lines),
+ * else priced additionalServices / adminAdditionalServices.
+ */
+export function computeOutboundRequestServicesTotal(request: {
+  adminInvoiceServices?: unknown;
+  additionalServices?: unknown;
+  adminAdditionalServices?: unknown;
+}): number {
+  const billed = adminInvoiceServicesTotal(
+    normalizeAdminInvoiceServiceLines(request?.adminInvoiceServices)
+  );
+  if (billed > 0) return billed;
+  const stored = request?.adminAdditionalServices || request?.additionalServices;
+  return additionalServicesBreakdown(stored as OutboundAdditionalServicesPayload | null).total;
+}
+
+/** Single source of truth for PrepCorex outbound → CRM order-line amount. */
+export function computeOutboundRequestGrandTotal(request: {
+  shipments?: Array<{
+    quantity?: unknown;
+    unitPrice?: unknown;
+    warehouseLineRemoved?: unknown;
+  }> | null;
+  adminInvoiceServices?: unknown;
+  additionalServices?: unknown;
+  adminAdditionalServices?: unknown;
+}): { productsTotal: number; servicesTotal: number; grandTotal: number } {
+  const productsTotal = computeOutboundRequestProductTotal(request);
+  const servicesTotal = computeOutboundRequestServicesTotal(request);
+  return {
+    productsTotal,
+    servicesTotal,
+    grandTotal: Math.round((productsTotal + servicesTotal) * 100) / 100,
+  };
+}
+
 /**
  * Convert admin CRM service lines into the priced additionalServices shape
  * clients already see on Shipped Orders.

@@ -101,7 +101,8 @@ function buildProductLinesFromShipments(shipments: ShippedItem[]): ProductLine[]
     const shipDate = resolveShipDate(shipped.date, todayLabel);
     const shipTo = String(shipped.shipTo || "");
     for (const line of normalizeShipmentItems(shipped)) {
-      const qty = Number(line.shippedQty ?? line.boxesShipped ?? 0);
+      // Bill by boxes/qty (same as shipment details) — not shippedQty (pack units).
+      const qty = Number(line.boxesShipped || line.shippedQty || 0);
       const unitPrice = Number(line.unitPrice ?? shipped.unitPrice ?? 0);
       const sku = String(line.sku || "").trim();
       lines.push({
