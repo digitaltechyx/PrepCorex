@@ -33,7 +33,7 @@ export type CrmDraftLineInput = {
   compareUnitPrice?: number;
   amount?: number;
   shipDate?: string;
-  /** Outbound request created/requested date (dd/MM/yyyy), shown with Order … */
+  /** Outbound request created/requested date (MM/dd/yyyy), shown with Order … */
   requestedDate?: string;
   sku?: string;
   packaging?: string;
@@ -65,21 +65,21 @@ function newLineId() {
   return `line_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
 }
 
-/** Format shipped.date (Timestamp / Date / string) as dd/MM/yyyy for CRM descriptions. */
+/** Format shipped.date (Timestamp / Date / string) as MM/dd/yyyy for CRM descriptions. */
 export function formatShipDateForCrmDescription(value: unknown, fallback?: string): string {
   if (typeof value === "string" && value.trim()) {
     const d = new Date(value);
-    if (!Number.isNaN(d.getTime())) return format(d, "dd/MM/yyyy");
+    if (!Number.isNaN(d.getTime())) return format(d, "MM/dd/yyyy");
     // Already a display label (e.g. from the invoice dialog).
     return value.trim();
   }
   if (value && typeof value === "object") {
     if (typeof (value as { toDate?: () => Date }).toDate === "function") {
       const d = (value as { toDate: () => Date }).toDate();
-      if (d instanceof Date && !Number.isNaN(d.getTime())) return format(d, "dd/MM/yyyy");
+      if (d instanceof Date && !Number.isNaN(d.getTime())) return format(d, "MM/dd/yyyy");
     }
     const seconds = Number((value as { seconds?: number }).seconds || 0);
-    if (seconds > 0) return format(new Date(seconds * 1000), "dd/MM/yyyy");
+    if (seconds > 0) return format(new Date(seconds * 1000), "MM/dd/yyyy");
   }
   return (fallback || "").trim();
 }
@@ -106,7 +106,7 @@ export function buildCrmLinesFromShipments(
   shipments: ShippedItem[],
   serviceLines: Array<{ description: string; quantity: number; unitPrice: number }> = []
 ): CrmDraftLineInput[] {
-  const todayLabel = format(new Date(), "dd/MM/yyyy");
+  const todayLabel = format(new Date(), "MM/dd/yyyy");
   const lines: CrmDraftLineInput[] = [];
   let primaryShipDate = "";
 
