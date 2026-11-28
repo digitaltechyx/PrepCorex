@@ -84,18 +84,18 @@ function newId(prefix: string) {
 function resolveShipDate(value: unknown, fallback: string): string {
   if (typeof value === "string" && value.trim()) {
     const d = new Date(value);
-    if (!Number.isNaN(d.getTime())) return format(d, "dd/MM/yyyy");
+    if (!Number.isNaN(d.getTime())) return format(d, "MM/dd/yyyy");
     return value;
   }
   if (value && typeof value === "object" && "seconds" in (value as object)) {
     const seconds = Number((value as { seconds?: number }).seconds || 0);
-    if (seconds > 0) return format(new Date(seconds * 1000), "dd/MM/yyyy");
+    if (seconds > 0) return format(new Date(seconds * 1000), "MM/dd/yyyy");
   }
   return fallback;
 }
 
 function buildProductLinesFromShipments(shipments: ShippedItem[]): ProductLine[] {
-  const todayLabel = format(new Date(), "dd/MM/yyyy");
+  const todayLabel = format(new Date(), "MM/dd/yyyy");
   const lines: ProductLine[] = [];
   for (const shipped of shipments) {
     const shipDate = resolveShipDate(shipped.date, todayLabel);
@@ -474,7 +474,7 @@ export function CreateOutboundInvoiceDialog({
           adminInvoiceServicesToAdditionalServicesPayload(billedServices);
         const primaryShipDate =
           productLines.map((l) => l.shipDate).find((d) => Boolean(String(d || "").trim())) ||
-          format(new Date(), "dd/MM/yyyy");
+          format(new Date(), "MM/dd/yyyy");
         const isSyntheticShippedId = (id: string) => {
           const v = String(id || "").trim();
           return (
@@ -619,7 +619,7 @@ export function CreateOutboundInvoiceDialog({
         ...usableServices.map((line) => ({
           quantity: line.quantity,
           productName: line.description.trim(),
-          shipDate: format(today, "dd/MM/yyyy"),
+          shipDate: format(today, "MM/dd/yyyy"),
           packaging: "Additional service",
           shipTo: productLines[0]?.shipTo || "",
           unitPrice: line.unitPrice,
@@ -629,7 +629,7 @@ export function CreateOutboundInvoiceDialog({
       const subtotal = items.reduce((sum, item) => sum + item.amount, 0);
       const invoiceDoc = applyClientInvoiceLifecycleFields({
         invoiceNumber,
-        date: format(today, "dd/MM/yyyy"),
+        date: format(today, "MM/dd/yyyy"),
         orderNumber: `ORD-${format(today, "yyyyMMdd")}-${Date.now().toString().slice(-4)}`,
         soldTo: {
           name: clientUser.name || "Unknown User",
@@ -795,7 +795,7 @@ export function CreateOutboundInvoiceDialog({
                               )
                             )
                           }
-                          placeholder="dd/MM/yyyy"
+                          placeholder="MM/dd/yyyy"
                         />
                       </div>
                       <div className="sm:col-span-2">

@@ -1,4 +1,3 @@
-import { format } from "date-fns";
 import {
   addDoc,
   collection,
@@ -17,6 +16,7 @@ import {
   getClientInvoiceTemplate,
   isAutoBuiltCrmDraftNote,
 } from "@/lib/crm-client-invoice-template";
+import { getCalendarPartsInNJ } from "@/lib/nj-date";
 import { normalizeShipmentItems } from "@/lib/shipment-utils";
 import {
   CRM_OUTBOUND_DRAFT_BILLING_SOURCE,
@@ -24,6 +24,22 @@ import {
 } from "@/lib/outbound-billing";
 import { buildPrepcorexOrderOpenUrl } from "@/lib/prepcorex-order-open";
 import type { ShippedItem, UserProfile } from "@/types";
+
+/** CRM Order / ship labels: always month/day/year in America/New_York. */
+function formatCrmMmDdYyyy(date: Date): string {
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) return "";
+  const { month, day, year } = getCalendarPartsInNJ(date);
+  return `${String(month).padStart(2, "0")}/${String(day).padStart(2, "0")}/${year}`;
+}
+
+/** One-time: old CRM labels used dd/MM/yyyy in the Order … · Requested … text. */
+function swapDayMonthInRequestedDescription(description: string): string {
+  return String(description || "").replace(
+    /^(Order\s+[A-Za-z0-9_-]+)\s*·\s*Requested\s+(\d{2})\/(\d{2})\/(\d{4})\s*$/i,
+    (_full, order: string, dd: string, mm: string, yyyy: string) =>
+      `${order} · Requested ${mm}/${dd}/${yyyy}`
+  );
+}
 
 export type CrmDraftLineInput = {
   id?: string;
@@ -67,19 +83,32 @@ function newLineId() {
 
 /** Format shipped.date (Timestamp / Date / string) as MM/dd/yyyy for CRM descriptions. */
 export function formatShipDateForCrmDescription(value: unknown, fallback?: string): string {
-  if (typeof value === "string" && value.trim()) {
-    const d = new Date(value);
-    if (!Number.isNaN(d.getTime())) return format(d, "MM/dd/yyyy");
-    // Already a display label (e.g. from the invoice dialog).
-    return value.trim();
-  }
   if (value && typeof value === "object") {
     if (typeof (value as { toDate?: () => Date }).toDate === "function") {
-      const d = (value as { toDate: () => Date }).toDate();
-      if (d instanceof Date && !Number.isNaN(d.getTime())) return format(d, "MM/dd/yyyy");
+      const label = formatCrmMmDdYyyy((value as { toDate: () => Date }).toDate());
+      if (label) return label;
     }
     const seconds = Number((value as { seconds?: number }).seconds || 0);
-    if (seconds > 0) return format(new Date(seconds * 1000), "MM/dd/yyyy");
+    if (seconds > 0) {
+      const label = formatCrmMmDdYyyy(new Date(seconds * 1000));
+      if (label) return label;
+    }
+  }
+  if (typeof value === "string" && value.trim()) {
+    const raw = value.trim();
+    // Prefer unambiguous ISO. Do not trust dd/MM vs MM/dd slash strings.
+    const iso = /^(\d{4})-(\d{2})-(\d{2})/.exec(raw);
+    if (iso) {
+      const label = formatCrmMmDdYyyy(
+        new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]), 12, 0, 0)
+      );
+      if (label) return label;
+    }
+    if (!/^\d{2}\/\d{2}\/\d{4}$/.test(raw)) {
+      const d = new Date(raw);
+      const label = formatCrmMmDdYyyy(d);
+      if (label) return label;
+    }
   }
   return (fallback || "").trim();
 }
@@ -106,7 +135,7 @@ export function buildCrmLinesFromShipments(
   shipments: ShippedItem[],
   serviceLines: Array<{ description: string; quantity: number; unitPrice: number }> = []
 ): CrmDraftLineInput[] {
-  const todayLabel = format(new Date(), "MM/dd/yyyy");
+  const todayLabel = formatCrmMmDdYyyy(new Date()) || "01/01/1970";
   const lines: CrmDraftLineInput[] = [];
   let primaryShipDate = "";
 
@@ -207,8 +236,9 @@ async function resolveShipmentRequestedDateLabel(
     const snap = await getDoc(doc(db, `users/${uid}/shipmentRequests`, requestId));
     if (!snap.exists()) return "";
     const data = snap.data() || {};
+    // Prefer the outbound's selected request date (then submitted-at).
     return formatShipDateForCrmDescription(
-      data.requestedAt ?? data.date ?? data.createdAt,
+      data.date ?? data.requestedAt ?? data.createdAt,
       ""
     );
   } catch {
@@ -312,11 +342,41 @@ export async function collapseLegacyCrmInvoiceItemsToOrderLines(
 
   let changed = false;
   let orderCount = 0;
+  const needsLegacyDateSwap =
+    String(data.lastPrepcorexOrderLineDateFormat || "").trim() !== "MM/dd/yyyy";
+
+  // One-time: flip Requested dd/MM → MM/dd on every Order line (marked after write).
+  if (needsLegacyDateSwap) {
+    nextItems = nextItems.map((it) => {
+      const prevDesc = String(it?.description || "").trim();
+      if (!isCrmOrderDescription(prevDesc)) return it;
+      const swappedDesc = swapDayMonthInRequestedDescription(prevDesc);
+      if (swappedDesc === prevDesc) return it;
+      const swappedDate =
+        /Requested\s+(\d{2}\/\d{2}\/\d{4})/i.exec(swappedDesc)?.[1] || "";
+      changed = true;
+      return {
+        ...it,
+        description: swappedDesc,
+        ...(swappedDate ? { requestedDate: swappedDate } : {}),
+      };
+    });
+    if (changed) orderCount = nextItems.filter((it) => isCrmOrderDescription(it?.description)).length;
+  }
 
   const rebuildOrderLine = async (orderId: string, linesForOrder: any[]) => {
-    const requestedDate = clientUserId
+    let requestedDate = clientUserId
       ? await resolveShipmentRequestedDateLabel(clientUserId, orderId)
       : "";
+    // If we cannot re-read the request Timestamp, flip legacy dd/MM → MM/dd in the text.
+    if (!requestedDate) {
+      const prevDesc = String(
+        linesForOrder.find((it) => isCrmOrderDescription(it?.description))?.description || ""
+      ).trim();
+      const swapped = swapDayMonthInRequestedDescription(prevDesc);
+      const match = /Requested\s+(\d{2}\/\d{2}\/\d{4})/i.exec(swapped);
+      if (match?.[1] && swapped !== prevDesc) requestedDate = match[1];
+    }
     const shipDate =
       linesForOrder.map((it) => String(it?.shipDate || "").trim()).find(Boolean) || "";
     const totalForOrder = money(
@@ -360,17 +420,28 @@ export async function collapseLegacyCrmInvoiceItemsToOrderLines(
           isCrmOrderDescription(it?.description))
     );
 
-    // Nothing to collapse for this order.
+    // Nothing to collapse for this order — still force-refresh Requested date (MM/dd).
     if (legacy.length === 0) {
-      // Still refresh description with requested date when an order line exists.
-      if (existingOrderLines.length === 1) {
-        const refreshed = await rebuildOrderLine(orderId, existingOrderLines);
+      if (existingOrderLines.length >= 1) {
         const prev = existingOrderLines[0];
+        const refreshed = await rebuildOrderLine(orderId, existingOrderLines);
+        nextItems = [
+          ...nextItems.filter(
+            (it) =>
+              String(it?.sourceKey || "").trim() !== orderKey &&
+              !(
+                String(it?.orderNumber || "").trim() === orderId &&
+                isCrmOrderDescription(it?.description)
+              )
+          ),
+          refreshed,
+        ];
         if (
           String(prev?.description || "") !== refreshed.description ||
-          money(prev?.amount) !== refreshed.amount
+          String(prev?.requestedDate || "") !== String(refreshed.requestedDate || "") ||
+          money(prev?.amount) !== refreshed.amount ||
+          existingOrderLines.length > 1
         ) {
-          nextItems = nextItems.map((it) => (it === prev ? refreshed : it));
           changed = true;
           orderCount += 1;
         }
@@ -410,6 +481,17 @@ export async function collapseLegacyCrmInvoiceItemsToOrderLines(
   }
 
   if (!changed) {
+    // Stamp date-format flag even when items were already MM/dd so we don't swap again.
+    if (needsLegacyDateSwap) {
+      try {
+        await updateDoc(ref, {
+          lastPrepcorexOrderLineDateFormat: "MM/dd/yyyy",
+          updatedAt: serverTimestamp(),
+        });
+      } catch {
+        /* ignore */
+      }
+    }
     // Still re-link PrepCorex docs so Update CRM buttons show for older syncs.
     if (clientUserId && orderIds.size > 0) {
       try {
@@ -451,6 +533,7 @@ export async function collapseLegacyCrmInvoiceItemsToOrderLines(
     outstandingBalance: money(total + lateFee - amountPaid),
     updatedAt: serverTimestamp(),
     lastPrepcorexOrderLineRepairAt: serverTimestamp(),
+    lastPrepcorexOrderLineDateFormat: "MM/dd/yyyy",
   });
 
   // Ensure linked outbounds keep Update CRM draft (older syncs may lack these fields).
