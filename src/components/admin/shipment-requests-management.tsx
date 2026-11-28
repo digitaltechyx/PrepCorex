@@ -19,7 +19,9 @@ import {
 } from "@/lib/additional-services-catalog";
 import {
   adminInvoiceServicesTotal,
+  collapseExtraServicesByLabel,
   normalizeAdminInvoiceServiceLines,
+  outboundAdditionalServicesToAdminInvoiceLines,
 } from "@/lib/shipment-utils";
 import {
   Card,
@@ -2283,12 +2285,19 @@ function ReviewShipmentDialog({
     if (keys.includes("warningLabels")) {
       additionalServicesTotal += (adminWarningLabels || 0) * pricePerLabel;
     }
+    const liveExtraQty: Record<string, number> = {};
+    const liveExtraPrice: Record<string, number> = {};
     Object.entries(adminExtraServiceQty).forEach(([k, qty]) => {
       if (!keys.includes(k)) return;
       if (billedServiceLines.length > 0 && serviceKeyLooksBilled(k) && !k.startsWith("inv_")) {
         return;
       }
-      additionalServicesTotal += (Number(qty) || 0) * effectiveServiceUnitPrice(k);
+      liveExtraQty[k] = Number(qty) || 0;
+      liveExtraPrice[k] = effectiveServiceUnitPrice(k);
+    });
+    const collapsedLive = collapseExtraServicesByLabel(liveExtraQty, liveExtraPrice);
+    Object.entries(collapsedLive.quantities).forEach(([k, qty]) => {
+      additionalServicesTotal += (Number(qty) || 0) * (collapsedLive.prices[k] || 0);
     });
   }
   // Freeze to stored total only for non-editable read-only views (e.g. rejected).
@@ -2479,11 +2488,14 @@ function ReviewShipmentDialog({
     Object.keys(extraAgg).forEach((k) => {
       extraUnitPrices[k] = effectiveServiceUnitPrice(k);
     });
+    // Collapse boxLarge + inv_* "Box (Large)" duplicates before totaling / saving.
+    const collapsedExtras = collapseExtraServicesByLabel(extraAgg, extraUnitPrices);
     let total =
       bubble * effectiveFoot + sticker * effectiveItem + warning * effectiveLabel;
-    Object.entries(extraAgg).forEach(([k, qty]) => {
-      total += (Number(qty) || 0) * (extraUnitPrices[k] || 0);
+    Object.entries(collapsedExtras.quantities).forEach(([k, qty]) => {
+      total += (Number(qty) || 0) * (collapsedExtras.prices[k] || 0);
     });
+    total = Math.round(total * 100) / 100;
 
     const selectedKeys = Array.from(
       new Set([
@@ -2509,9 +2521,9 @@ function ReviewShipmentDialog({
       pricePerLabel: effectiveLabel,
       total,
     };
-    if (Object.keys(extraAgg).length > 0) {
-      payload.extraServiceQuantities = extraAgg;
-      payload.extraServiceUnitPrices = extraUnitPrices;
+    if (Object.keys(collapsedExtras.quantities).length > 0) {
+      payload.extraServiceQuantities = collapsedExtras.quantities;
+      payload.extraServiceUnitPrices = collapsedExtras.prices;
     }
     return {
       payload,
@@ -2714,9 +2726,14 @@ function ReviewShipmentDialog({
         };
       });
 
+      const adminInvoiceServices = outboundAdditionalServicesToAdminInvoiceLines(
+        payload as any
+      );
       await updateDoc(doc(db, `users/${clientUserId}/shipmentRequests`, requestId), {
         adminAdditionalServices: payload,
         additionalServices: payload,
+        // Keep shipment-details / CRM preferred field in sync with Save additional services.
+        adminInvoiceServices,
         selectedAdditionalServices: selectedKeys,
         requestSelectedAdditionalServices: requestSelectedKeys,
         requestAdditionalServiceQuantities: requestQtyMap,
@@ -2734,6 +2751,7 @@ function ReviewShipmentDialog({
           updateDoc(doc(db, `users/${clientUserId}/shipped`, row.id), {
             additionalServices: payload,
             additionalServicesTotal: Number(payload.total) || 0,
+            adminInvoiceServices,
           })
         )
       );

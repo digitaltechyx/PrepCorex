@@ -226,6 +226,104 @@ export function adminInvoiceServicesTotal(lines: AdminInvoiceServiceLine[]): num
   ) / 100;
 }
 
+/**
+ * Collapse duplicate extra service keys that share the same display label
+ * (e.g. boxLarge + inv_0_Box (Large) → one Box (Large) line).
+ */
+export function collapseExtraServicesByLabel(
+  quantities: Record<string, number>,
+  prices: Record<string, number>
+): { quantities: Record<string, number>; prices: Record<string, number> } {
+  const byLabel = new Map<string, { key: string; qty: number; price: number }>();
+  Object.entries(quantities || {}).forEach(([key, rawQty]) => {
+    const qty = Math.floor(coerceNumber(rawQty));
+    if (!key || qty <= 0) return;
+    const label = formatExtraServiceLabel(key).trim().toLowerCase();
+    if (!label) return;
+    const price = coerceNumber(prices?.[key]);
+    const prev = byLabel.get(label);
+    if (!prev) {
+      byLabel.set(label, { key, qty, price });
+      return;
+    }
+    const preferInv = key.startsWith("inv_") || !prev.key.startsWith("inv_");
+    byLabel.set(label, {
+      key: key.startsWith("inv_") ? key : prev.key.startsWith("inv_") ? prev.key : preferInv ? key : prev.key,
+      qty: Math.max(prev.qty, qty),
+      price: price > 0 ? price : prev.price,
+    });
+  });
+  const quantitiesOut: Record<string, number> = {};
+  const pricesOut: Record<string, number> = {};
+  byLabel.forEach((row) => {
+    quantitiesOut[row.key] = row.qty;
+    pricesOut[row.key] = row.price;
+  });
+  return { quantities: quantitiesOut, prices: pricesOut };
+}
+
+/** Convert priced additionalServices payload → adminInvoiceServices lines (for shipment details). */
+export function outboundAdditionalServicesToAdminInvoiceLines(
+  add: OutboundAdditionalServicesPayload | null | undefined
+): AdminInvoiceServiceLine[] {
+  if (!add) return [];
+  const lines: AdminInvoiceServiceLine[] = [];
+  const bubble = coerceNumber(add.bubbleWrapFeet);
+  if (bubble > 0) {
+    lines.push({
+      description: LEGACY_SERVICE_LABELS.bubbleWrap || "Bubble Wrap",
+      quantity: bubble,
+      unitPrice: coerceNumber(add.pricePerFoot),
+    });
+  }
+  const sticker = coerceNumber(add.stickerRemovalItems);
+  if (sticker > 0) {
+    lines.push({
+      description: LEGACY_SERVICE_LABELS.stickerRemoval || "Sticker Removal",
+      quantity: sticker,
+      unitPrice: coerceNumber(add.pricePerItem),
+    });
+  }
+  const warning = coerceNumber(add.warningLabels);
+  if (warning > 0) {
+    lines.push({
+      description: LEGACY_SERVICE_LABELS.warningLabels || "Warning Labels",
+      quantity: warning,
+      unitPrice: coerceNumber(add.pricePerLabel),
+    });
+  }
+  const extras = add.extraServiceQuantities || {};
+  const prices = add.extraServiceUnitPrices || {};
+  const collapsed = collapseExtraServicesByLabel(
+    extras as Record<string, number>,
+    prices as Record<string, number>
+  );
+  Object.entries(collapsed.quantities).forEach(([key, qty]) => {
+    lines.push({
+      description: formatExtraServiceLabel(key),
+      quantity: qty,
+      unitPrice: coerceNumber(collapsed.prices[key]),
+    });
+  });
+  // Merge same description (case-insensitive).
+  const merged = new Map<string, AdminInvoiceServiceLine>();
+  for (const line of lines) {
+    const k = line.description.trim().toLowerCase();
+    if (!k) continue;
+    const prev = merged.get(k);
+    if (!prev) {
+      merged.set(k, { ...line });
+      continue;
+    }
+    merged.set(k, {
+      description: prev.description,
+      quantity: Math.max(prev.quantity, line.quantity),
+      unitPrice: line.unitPrice > 0 ? line.unitPrice : prev.unitPrice,
+    });
+  }
+  return Array.from(merged.values());
+}
+
 /** Product $ from outbound request lines (quantity × unitPrice). Skips removed lines. */
 export function computeOutboundRequestProductTotal(request: {
   shipments?: Array<{
@@ -244,8 +342,8 @@ export function computeOutboundRequestProductTotal(request: {
 }
 
 /**
- * Services $ for an outbound: prefer adminInvoiceServices (CRM/Save billed lines),
- * else priced additionalServices / adminAdditionalServices.
+ * Services $ for an outbound: use the higher of billed adminInvoiceServices and
+ * priced additionalServices so Save additional services / CRM sync stay aligned.
  */
 export function computeOutboundRequestServicesTotal(request: {
   adminInvoiceServices?: unknown;
@@ -255,9 +353,11 @@ export function computeOutboundRequestServicesTotal(request: {
   const billed = adminInvoiceServicesTotal(
     normalizeAdminInvoiceServiceLines(request?.adminInvoiceServices)
   );
-  if (billed > 0) return billed;
   const stored = request?.adminAdditionalServices || request?.additionalServices;
-  return additionalServicesBreakdown(stored as OutboundAdditionalServicesPayload | null).total;
+  const fromAdd = additionalServicesBreakdown(
+    stored as OutboundAdditionalServicesPayload | null
+  ).total;
+  return Math.max(billed, fromAdd);
 }
 
 /** Single source of truth for PrepCorex outbound → CRM order-line amount. */
