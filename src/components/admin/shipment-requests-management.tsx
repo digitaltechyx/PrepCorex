@@ -2249,7 +2249,16 @@ function ReviewShipmentDialog({
     if (key.startsWith("inv_")) return true;
     const named =
       serviceCatalog.find((r) => r.key === key)?.name ||
-      (key.startsWith("mycat_") ? key.slice(6).replace(/_/g, " ") : key);
+      (key.startsWith("mycat_")
+        ? (() => {
+            const id = key.slice(6).trim();
+            // Prefer catalog label; never treat Firestore doc id as the service name.
+            const row = myCatalog.find((r) => r.id === id);
+            if (row) return row.label || row.description || "Catalog service";
+            if (/^[A-Za-z0-9_-]{16,}$/.test(id)) return "Catalog service";
+            return id.replace(/_/g, " ") || key;
+          })()
+        : key);
     return billedServiceDescriptions.has(String(named || "").trim().toLowerCase());
   };
 

@@ -184,7 +184,14 @@ const LEGACY_SERVICE_LABELS: Record<string, string> = {
 function formatExtraServiceLabel(key: string): string {
   const known = LEGACY_SERVICE_LABELS[key];
   if (known) return known;
-  if (key.startsWith("mycat_")) return key.slice("mycat_".length).replace(/_/g, " ") || key;
+  if (key.startsWith("mycat_")) {
+    const id = key.slice("mycat_".length).trim();
+    // Firestore catalog doc ids are not human labels (e.g. AveaOqN2GjhQpZvjOf5D).
+    if (/^[A-Za-z0-9_-]{16,}$/.test(id) && !/\s/.test(id)) {
+      return "Catalog service";
+    }
+    return id.replace(/_/g, " ") || "Catalog service";
+  }
   // Admin CRM invoice lines stored as inv_{index}_{description}
   if (key.startsWith("inv_")) {
     const rest = key.replace(/^inv_\d+_/, "").trim();

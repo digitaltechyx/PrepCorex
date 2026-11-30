@@ -139,11 +139,18 @@ function buildProductLinesFromShipments(shipments: ShippedItem[]): ProductLine[]
   return lines;
 }
 
-function serviceLabelForKey(key: string): string {
+function serviceLabelForKey(
+  key: string,
+  catalog: InvoiceCatalogLine[] = []
+): string {
   const known = DEFAULT_ADDITIONAL_SERVICES.find((row) => row.key === key)?.name;
   if (known) return known;
   if (key.startsWith("mycat_")) {
-    return key.slice("mycat_".length).replace(/_/g, " ") || key;
+    const id = key.slice("mycat_".length).trim();
+    const row = catalog.find((c) => c.id === id);
+    if (row) return (row.description || catalogLineLabel(row) || "").trim();
+    // Never show raw Firestore catalog ids as the service name.
+    return "";
   }
   if (key.startsWith("inv_")) {
     return key.replace(/^inv_\d+_/, "").trim() || key;
@@ -151,14 +158,69 @@ function serviceLabelForKey(key: string): string {
   return key.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase());
 }
 
+/** True when a "description" is just a catalog/doc id, not a real service name. */
+function looksLikeRawCatalogId(value: string): boolean {
+  const v = String(value || "").trim();
+  if (!v) return true;
+  // Firestore auto-ids / truncated ids like AveaOqN2GjhQpZvjOf5D
+  return /^[A-Za-z0-9_-]{16,}$/.test(v) && !/\s/.test(v);
+}
+
 function buildInitialServiceLines(
   shipments: ShippedItem[],
-  request?: Record<string, unknown> | null
+  request?: Record<string, unknown> | null,
+  catalog: InvoiceCatalogLine[] = []
 ): ServiceLine[] {
-  const lines: ServiceLine[] = [];
+  // Collapse by display name so boxLarge + inv_0_Box (Large) + billed "Box (Large)"
+  // become one row (not 2–3 duplicates with mixed $0 / $3 prices).
+  const byDesc = new Map<
+    string,
+    { description: string; quantity: number; unitPrice: number }
+  >();
+
+  const upsert = (description: string, quantity: number, unitPrice: number) => {
+    const desc = String(description || "").trim();
+    const qty = Math.floor(Number(quantity) || 0);
+    const price = Number(unitPrice) || 0;
+    if (!desc || qty <= 0 || looksLikeRawCatalogId(desc)) return;
+    const key = desc.toLowerCase();
+    const prev = byDesc.get(key);
+    if (!prev) {
+      byDesc.set(key, { description: desc, quantity: qty, unitPrice: price });
+      return;
+    }
+    byDesc.set(key, {
+      description: prev.description,
+      quantity: Math.max(prev.quantity, qty),
+      unitPrice: price > 0 ? price : prev.unitPrice,
+    });
+  };
+
+  // 1) Billed CRM/save lines first (human-readable names + real prices).
+  const billed = normalizeAdminInvoiceServiceLines(
+    (request as { adminInvoiceServices?: unknown } | null)?.adminInvoiceServices
+  );
+  for (const shipped of shipments) {
+    billed.push(
+      ...normalizeAdminInvoiceServiceLines(
+        (shipped as { adminInvoiceServices?: unknown }).adminInvoiceServices
+      )
+    );
+  }
+  for (const line of billed) {
+    let desc = String(line.description || "").trim();
+    // Older saves sometimes stored the catalog doc id as the service name.
+    if (looksLikeRawCatalogId(desc) || desc.startsWith("mycat_")) {
+      const id = desc.startsWith("mycat_") ? desc.slice("mycat_".length).trim() : desc;
+      const row = catalog.find((c) => c.id === id);
+      desc = row ? (row.description || catalogLineLabel(row) || "").trim() : "";
+    }
+    upsert(desc, line.quantity, line.unitPrice);
+  }
+
+  // 2) Merge priced additionalServices / selections — by label, not raw key.
   const mergedQty: Record<string, number> = {};
   const mergedPrice: Record<string, number> = {};
-
   const absorb = (add: OutboundAdditionalServicesPayload | null | undefined) => {
     if (!add) return;
     const bubble = Number(add.bubbleWrapFeet || 0);
@@ -203,44 +265,17 @@ function buildInitialServiceLines(
   }
   absorb(mergeOutboundAdditionalServicesPayloads(payloads));
 
-  const pushOrder = ["bubbleWrap", "stickerRemoval", "warningLabels"];
-  const keys = [
-    ...pushOrder.filter((k) => (mergedQty[k] || 0) > 0),
-    ...Object.keys(mergedQty).filter((k) => !pushOrder.includes(k) && (mergedQty[k] || 0) > 0),
-  ];
-  for (const key of keys) {
-    lines.push({
-      id: newId("svc"),
-      description: serviceLabelForKey(key),
-      quantity: mergedQty[key],
-      unitPrice: Number(mergedPrice[key] || 0),
-    });
+  for (const key of Object.keys(mergedQty)) {
+    const label = serviceLabelForKey(key, catalog);
+    upsert(label, mergedQty[key], Number(mergedPrice[key] || 0));
   }
 
-  // Previously saved CRM billed lines (description/qty/price) — fill any missing.
-  const billed = normalizeAdminInvoiceServiceLines(
-    (request as { adminInvoiceServices?: unknown } | null)?.adminInvoiceServices
-  );
-  for (const shipped of shipments) {
-    billed.push(
-      ...normalizeAdminInvoiceServiceLines(
-        (shipped as { adminInvoiceServices?: unknown }).adminInvoiceServices
-      )
-    );
-  }
-  const existingDesc = new Set(lines.map((l) => l.description.trim().toLowerCase()));
-  for (const line of billed) {
-    const key = line.description.trim().toLowerCase();
-    if (!key || existingDesc.has(key)) continue;
-    existingDesc.add(key);
-    lines.push({
-      id: newId("svc"),
-      description: line.description,
-      quantity: line.quantity,
-      unitPrice: line.unitPrice,
-    });
-  }
-  return lines;
+  return Array.from(byDesc.values()).map((row) => ({
+    id: newId("svc"),
+    description: row.description,
+    quantity: row.quantity,
+    unitPrice: row.unitPrice,
+  }));
 }
 
 export function CreateOutboundInvoiceDialog({
@@ -308,7 +343,17 @@ export function CreateOutboundInvoiceDialog({
           console.warn("[crm-draft] could not load request services for seed", err);
         }
       }
-      setServiceLines(buildInitialServiceLines(shipments, requestData));
+      // Load catalog before seeding so mycat_* keys resolve to names, not ids.
+      let catalogRows: InvoiceCatalogLine[] = catalog;
+      if (catalogOwnerUid) {
+        try {
+          catalogRows = await listInvoiceCatalogLines(catalogOwnerUid);
+          setCatalog(catalogRows);
+        } catch (err) {
+          console.warn("[crm-draft] catalog load for seed failed", err);
+        }
+      }
+      setServiceLines(buildInitialServiceLines(shipments, requestData, catalogRows));
 
       // Repair older CRM invoices that still have per-SKU breakdown instead of Order … lines.
       if (isCrmDraftMode) {
@@ -335,7 +380,8 @@ export function CreateOutboundInvoiceDialog({
         }
       }
     })();
-  }, [open, shipments, shipmentRequestId, clientUser?.uid, isCrmDraftMode, toast]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- seed once per open with current shipments
+  }, [open, shipments, shipmentRequestId, clientUser?.uid, isCrmDraftMode, toast, catalogOwnerUid]);
 
   const reloadCatalog = async () => {
     if (!catalogOwnerUid) return;

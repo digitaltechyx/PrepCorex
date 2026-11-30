@@ -2042,10 +2042,17 @@ export function ShippedTable({
                           const unit = Number(
                             selectedAdditionalServices.extraServiceUnitPrices?.[key]
                           );
-                          const label = key
-                            .replace(/^mycat_/, "")
-                            .replace(/([a-z])([A-Z])/g, "$1 $2")
-                            .replace(/[_-]+/g, " ");
+                          const rawId = key.startsWith("mycat_")
+                            ? key.slice("mycat_".length).trim()
+                            : "";
+                          const label =
+                            rawId && /^[A-Za-z0-9_-]{16,}$/.test(rawId)
+                              ? "Catalog service"
+                              : key
+                                  .replace(/^mycat_/, "")
+                                  .replace(/^inv_\d+_/, "")
+                                  .replace(/([a-z])([A-Z])/g, "$1 $2")
+                                  .replace(/[_-]+/g, " ");
                           return (
                             <div key={key} className="text-sm">
                               <span className="font-medium">• {label}:</span>

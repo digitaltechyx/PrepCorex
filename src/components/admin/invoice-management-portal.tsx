@@ -3018,7 +3018,12 @@ Prep Services FBA Team`;
                       <div className="md:col-span-6 space-y-1 min-w-0 pr-2 md:pr-3">
                         <label className="text-xs font-medium text-amber-800 md:hidden">Item Description</label>
                         {isPrintMode ? (
-                          <p className="text-sm whitespace-pre-wrap break-words">{item.description || "—"}</p>
+                          <p className="text-sm whitespace-pre-wrap break-words">
+                            {String(item.description || "—").replace(
+                              /^(Order\s+[A-Za-z0-9_-]+)\s*·\s*(Requested\s+\d{2}\/\d{2}\/\d{4})\s*$/i,
+                              "$1\n$2"
+                            )}
+                          </p>
                         ) : (
                           <Textarea
                             value={item.description}

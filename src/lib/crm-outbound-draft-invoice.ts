@@ -35,12 +35,12 @@ function formatCrmMmDdYyyy(date: Date): string {
   return `${String(month).padStart(2, "0")}/${String(day).padStart(2, "0")}/${year}`;
 }
 
-/** One-time: old CRM labels used dd/MM/yyyy in the Order … · Requested … text. */
+/** One-time: old CRM labels used dd/MM/yyyy in the Order … Requested … text. */
 function swapDayMonthInRequestedDescription(description: string): string {
   return String(description || "").replace(
-    /^(Order\s+[A-Za-z0-9_-]+)\s*·\s*Requested\s+(\d{2})\/(\d{2})\/(\d{4})\s*$/i,
+    /^(Order\s+[A-Za-z0-9_-]+)\s*(?:·|\n)\s*Requested\s+(\d{2})\/(\d{2})\/(\d{4})\s*$/i,
     (_full, order: string, dd: string, mm: string, yyyy: string) =>
-      `${order} · Requested ${mm}/${dd}/${yyyy}`
+      `${order}\nRequested ${mm}/${dd}/${yyyy}`
   );
 }
 
@@ -217,7 +217,7 @@ export function buildCrmLinesFromShipments(
   return lines;
 }
 
-/** Build CRM Item Description: order id + optional requested date. */
+/** Build CRM Item Description: order id + optional requested date (date on next line). */
 export function formatCrmOrderLineDescription(
   orderNumber: string,
   requestedDate?: string | null
@@ -225,7 +225,15 @@ export function formatCrmOrderLineDescription(
   const order = String(orderNumber || "").trim();
   if (!order) return "";
   const requested = String(requestedDate || "").trim();
-  return requested ? `Order ${order} · Requested ${requested}` : `Order ${order}`;
+  return requested ? `Order ${order}\nRequested ${requested}` : `Order ${order}`;
+}
+
+/** Display helper: put Requested date under Order id (legacy · separator → line break). */
+export function displayCrmOrderLineDescription(description: string): string {
+  return String(description || "").replace(
+    /^(Order\s+[A-Za-z0-9_-]+)\s*·\s*(Requested\s+\d{2}\/\d{2}\/\d{4})\s*$/i,
+    "$1\n$2"
+  );
 }
 
 async function loadShipmentRequestData(
@@ -367,24 +375,25 @@ export async function collapseLegacyCrmInvoiceItemsToOrderLines(
   const needsLegacyDateSwap =
     String(data.lastPrepcorexOrderLineDateFormat || "").trim() !== "MM/dd/yyyy";
 
-  // One-time: flip Requested dd/MM → MM/dd on every Order line (marked after write).
-  if (needsLegacyDateSwap) {
-    nextItems = nextItems.map((it) => {
-      const prevDesc = String(it?.description || "").trim();
-      if (!isCrmOrderDescription(prevDesc)) return it;
-      const swappedDesc = swapDayMonthInRequestedDescription(prevDesc);
-      if (swappedDesc === prevDesc) return it;
-      const swappedDate =
-        /Requested\s+(\d{2}\/\d{2}\/\d{4})/i.exec(swappedDesc)?.[1] || "";
-      changed = true;
-      return {
-        ...it,
-        description: swappedDesc,
-        ...(swappedDate ? { requestedDate: swappedDate } : {}),
-      };
-    });
-    if (changed) orderCount = nextItems.filter((it) => isCrmOrderDescription(it?.description)).length;
-  }
+  // Normalize Order · Requested → Order\nRequested (and one-time dd/MM → MM/dd when needed).
+  nextItems = nextItems.map((it) => {
+    const prevDesc = String(it?.description || "").trim();
+    if (!isCrmOrderDescription(prevDesc)) return it;
+    let nextDesc = displayCrmOrderLineDescription(prevDesc);
+    if (needsLegacyDateSwap) {
+      nextDesc = swapDayMonthInRequestedDescription(nextDesc);
+    }
+    if (nextDesc === prevDesc) return it;
+    const swappedDate =
+      /Requested\s+(\d{2}\/\d{2}\/\d{4})/i.exec(nextDesc)?.[1] || "";
+    changed = true;
+    return {
+      ...it,
+      description: nextDesc,
+      ...(swappedDate ? { requestedDate: swappedDate } : {}),
+    };
+  });
+  if (changed) orderCount = nextItems.filter((it) => isCrmOrderDescription(it?.description)).length;
 
   const rebuildOrderLine = async (orderId: string, linesForOrder: any[]) => {
     let requestedDate = clientUserId
