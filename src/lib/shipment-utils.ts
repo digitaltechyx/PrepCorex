@@ -342,22 +342,24 @@ export function computeOutboundRequestProductTotal(request: {
 }
 
 /**
- * Services $ for an outbound: use the higher of billed adminInvoiceServices and
- * priced additionalServices so Save additional services / CRM sync stay aligned.
+ * Services $ for an outbound.
+ * Once `adminInvoiceServices` exists (including []), it is the source of truth so
+ * removals / price edits from Save→CRM clear PrepCorex + CRM correctly.
  */
 export function computeOutboundRequestServicesTotal(request: {
   adminInvoiceServices?: unknown;
   additionalServices?: unknown;
   adminAdditionalServices?: unknown;
 }): number {
-  const billed = adminInvoiceServicesTotal(
-    normalizeAdminInvoiceServiceLines(request?.adminInvoiceServices)
-  );
+  if (Array.isArray(request?.adminInvoiceServices)) {
+    return adminInvoiceServicesTotal(
+      normalizeAdminInvoiceServiceLines(request.adminInvoiceServices)
+    );
+  }
   const stored = request?.adminAdditionalServices || request?.additionalServices;
-  const fromAdd = additionalServicesBreakdown(
+  return additionalServicesBreakdown(
     stored as OutboundAdditionalServicesPayload | null
   ).total;
-  return Math.max(billed, fromAdd);
 }
 
 /** Single source of truth for PrepCorex outbound → CRM order-line amount. */
@@ -380,15 +382,31 @@ export function computeOutboundRequestGrandTotal(request: {
   };
 }
 
+/** Empty additionalServices blob used when CRM/admin clears all services. */
+export function clearedOutboundAdditionalServicesPayload(): OutboundAdditionalServicesPayload {
+  return {
+    bubbleWrapFeet: 0,
+    stickerRemovalItems: 0,
+    warningLabels: 0,
+    pricePerFoot: 0,
+    pricePerItem: 0,
+    pricePerLabel: 0,
+    extraServiceQuantities: {},
+    extraServiceUnitPrices: {},
+    total: 0,
+  };
+}
+
 /**
  * Convert admin CRM service lines into the priced additionalServices shape
- * clients already see on Shipped Orders.
+ * clients already see on Shipped Orders. Empty lines → cleared payload (not undefined)
+ * so removals wipe stale Box/service totals on PrepCorex.
  */
 export function adminInvoiceServicesToAdditionalServicesPayload(
   lines: AdminInvoiceServiceLine[]
-): OutboundAdditionalServicesPayload | undefined {
+): OutboundAdditionalServicesPayload {
   const usable = normalizeAdminInvoiceServiceLines(lines);
-  if (usable.length === 0) return undefined;
+  if (usable.length === 0) return clearedOutboundAdditionalServicesPayload();
   const extraServiceQuantities: Record<string, number> = {};
   const extraServiceUnitPrices: Record<string, number> = {};
   let total = 0;
@@ -399,6 +417,12 @@ export function adminInvoiceServicesToAdditionalServicesPayload(
     total += line.quantity * line.unitPrice;
   });
   return {
+    bubbleWrapFeet: 0,
+    stickerRemovalItems: 0,
+    warningLabels: 0,
+    pricePerFoot: 0,
+    pricePerItem: 0,
+    pricePerLabel: 0,
     extraServiceQuantities,
     extraServiceUnitPrices,
     total: Math.round(total * 100) / 100,
@@ -553,13 +577,16 @@ export function buildShippedOrderDetails(
     };
   });
   const productsTotal = lines.reduce((sum, line) => sum + line.lineTotal, 0);
-  const billedLines = normalizeAdminInvoiceServiceLines(
-    (shipment as { adminInvoiceServices?: unknown }).adminInvoiceServices
-  );
+  const rawBilled = (shipment as { adminInvoiceServices?: unknown }).adminInvoiceServices;
+  const billedLines = normalizeAdminInvoiceServiceLines(rawBilled);
   const fromAdd = additionalServicesBreakdown(shipment.additionalServices);
   // Prefer CRM-billed catalog/service lines; fall back to priced additionalServices.
   // If both exist, union by description so Save-to-CRM catalog adds are never hidden.
+  // Explicit adminInvoiceServices: [] (after remove in Save→CRM) must clear details.
   const add = (() => {
+    if (Array.isArray(rawBilled) && billedLines.length === 0) {
+      return { lines: [] as string[], total: 0 };
+    }
     if (billedLines.length === 0) return fromAdd;
     if (fromAdd.lines.length === 0) {
       return {

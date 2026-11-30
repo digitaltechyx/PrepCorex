@@ -6,6 +6,7 @@ import {
   addDoc,
   collection,
   doc,
+  getDoc,
   getDocs,
   query,
   serverTimestamp,
@@ -471,6 +472,7 @@ export function CreateOutboundInvoiceDialog({
           quantity: s.quantity,
           unitPrice: s.unitPrice,
         }));
+        // Always rebuild additionalServices from dialog lines (including empty = clear).
         const clientVisibleServices =
           adminInvoiceServicesToAdditionalServicesPayload(billedServices);
         const primaryShipDate =
@@ -512,29 +514,139 @@ export function CreateOutboundInvoiceDialog({
           shipments.map((s) => s.shipmentRequestId).find((id) => Boolean(id)) ||
           null;
 
-        if (billedServices.length > 0) {
+        // Always persist service add/remove/price edits to PrepCorex (request + shipped).
+        {
           const batch = writeBatch(db);
           let writes = 0;
-          const servicePayload = {
+          const servicePayload: Record<string, unknown> = {
             adminInvoiceServices: billedServices,
-            ...(clientVisibleServices
-              ? { additionalServices: clientVisibleServices }
-              : {}),
+            additionalServices: clientVisibleServices,
+            adminAdditionalServices: clientVisibleServices,
+            additionalServicesTotal: Number(clientVisibleServices.total) || 0,
             updatedAt: serverTimestamp(),
           };
+          // Clear stale selection keys when services were removed/replaced in the dialog.
+          if (billedServices.length === 0) {
+            servicePayload.selectedAdditionalServices = [];
+            servicePayload.requestSelectedAdditionalServices = [];
+            servicePayload.requestAdditionalServiceQuantities = {};
+            servicePayload.additionalServiceQuantities = {};
+            servicePayload.bubbleWrapFeet = 0;
+            servicePayload.stickerRemovalItems = 0;
+            servicePayload.warningLabels = 0;
+          }
           for (const shippedId of shippedIds) {
-            batch.update(
-              doc(db, `users/${clientUser.uid}/shipped`, shippedId),
-              servicePayload
+            const shippedRef = doc(
+              db,
+              `users/${clientUser.uid}/shipped`,
+              shippedId
             );
+            let shippedPatch: Record<string, unknown> = { ...servicePayload };
+            try {
+              const shippedSnap = await getDoc(shippedRef);
+              if (shippedSnap.exists()) {
+                const prevItems = Array.isArray(shippedSnap.data()?.items)
+                  ? [...(shippedSnap.data()!.items as any[])]
+                  : [];
+                if (prevItems.length > 0) {
+                  const editableProducts = productLines.filter(
+                    (l) =>
+                      l.productName.trim() &&
+                      l.quantity > 0 &&
+                      !String(l.packaging || "").toLowerCase().includes("label")
+                  );
+                  const used = new Set<number>();
+                  shippedPatch = {
+                    ...shippedPatch,
+                    items: prevItems.map((item) => {
+                      const name = String(item?.productName || "")
+                        .trim()
+                        .toLowerCase();
+                      if (!name) return item;
+                      const matchIdx = editableProducts.findIndex(
+                        (p, i) =>
+                          !used.has(i) &&
+                          p.productName.trim().toLowerCase() === name
+                      );
+                      if (matchIdx < 0) return item;
+                      used.add(matchIdx);
+                      const p = editableProducts[matchIdx];
+                      const boxes = Math.max(
+                        0,
+                        Number(p.quantity) || Number(item.boxesShipped) || 0
+                      );
+                      const unitPrice = Math.max(0, Number(p.unitPrice) || 0);
+                      return {
+                        ...item,
+                        boxesShipped: boxes,
+                        unitPrice,
+                        totalPrice: Math.round(boxes * unitPrice * 100) / 100,
+                      };
+                    }),
+                  };
+                }
+              }
+            } catch {
+              /* keep service-only patch */
+            }
+            batch.update(shippedRef, shippedPatch);
             writes += 1;
           }
           if (requestId) {
-            batch.update(
-              doc(db, `users/${clientUser.uid}/shipmentRequests`, requestId),
-              servicePayload
-            );
-            writes += 1;
+            // Also apply product unit-price / qty edits from the dialog onto the request.
+            let requestPatch: Record<string, unknown> = { ...servicePayload };
+            try {
+              const reqRef = doc(
+                db,
+                `users/${clientUser.uid}/shipmentRequests`,
+                requestId
+              );
+              const reqSnap = await getDoc(reqRef);
+              if (reqSnap.exists()) {
+                const prevShipments = Array.isArray(reqSnap.data()?.shipments)
+                  ? [...(reqSnap.data()!.shipments as any[])]
+                  : [];
+                const editableProducts = productLines.filter(
+                  (l) =>
+                    l.productName.trim() &&
+                    l.quantity > 0 &&
+                    !String(l.packaging || "").toLowerCase().includes("label")
+                );
+                const used = new Set<number>();
+                const nextShipments = prevShipments.map((s) => {
+                  if (s?.warehouseLineRemoved) return s;
+                  const name = String(s?.productName || s?.name || "")
+                    .trim()
+                    .toLowerCase();
+                  if (!name) return s;
+                  const matchIdx = editableProducts.findIndex(
+                    (p, i) =>
+                      !used.has(i) && p.productName.trim().toLowerCase() === name
+                  );
+                  if (matchIdx < 0) return s;
+                  used.add(matchIdx);
+                  const p = editableProducts[matchIdx];
+                  const qty = Math.max(0, Number(p.quantity) || 0);
+                  const unitPrice = Math.max(0, Number(p.unitPrice) || 0);
+                  return {
+                    ...s,
+                    quantity: qty,
+                    unitPrice,
+                    totalPrice: Math.round(qty * unitPrice * 100) / 100,
+                  };
+                });
+                requestPatch = { ...requestPatch, shipments: nextShipments };
+              }
+              batch.update(reqRef, requestPatch);
+              writes += 1;
+            } catch (persistErr) {
+              console.warn("[crm-draft] could not persist request pricing", persistErr);
+              batch.update(
+                doc(db, `users/${clientUser.uid}/shipmentRequests`, requestId),
+                servicePayload
+              );
+              writes += 1;
+            }
           }
           if (writes > 0) await batch.commit();
         }
@@ -578,12 +690,23 @@ export function CreateOutboundInvoiceDialog({
           }),
         ];
 
+        const dialogGrandTotal =
+          Math.round(
+            (productSubtotal +
+              usableServices.reduce(
+                (sum, s) => sum + s.quantity * s.unitPrice,
+                0
+              )) *
+              100
+          ) / 100;
+
         const result = await appendLinesToCrmOutboundDraft({
           clientUser,
           lines,
           shipmentRequestId: requestId,
           shippedIds,
           adminUid: catalogOwnerUid || null,
+          amountOverride: dialogGrandTotal,
         });
         await markShipmentsLinkedToCrmDraft({
           clientUserId: clientUser.uid,

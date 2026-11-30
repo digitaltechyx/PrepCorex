@@ -600,6 +600,11 @@ export async function appendLinesToCrmOutboundDraft(input: {
   shipmentRequestId?: string | null;
   shippedIds?: string[];
   adminUid?: string | null;
+  /**
+   * Dialog grand total after admin add/remove/price edits. When set, CRM line
+   * uses this amount so removals and price changes always stick.
+   */
+  amountOverride?: number | null;
 }): Promise<{ externalInvoiceId: string; created: boolean; addedCount: number; updatedCount: number }> {
   const clientUserId = String(input.clientUser.uid || "").trim();
   if (!clientUserId) throw new Error("Missing client user id");
@@ -614,10 +619,17 @@ export async function appendLinesToCrmOutboundDraft(input: {
   );
   // Prefer live PrepCorex request total (products + saved services) so CRM matches
   // shipment details after admin edits — not a stale partial sum from the dialog.
-  const authoritativeTotal = await resolveOutboundAuthoritativeGrandTotal(
+  const fromRequest = await resolveOutboundAuthoritativeGrandTotal(
     clientUserId,
     requestIdForTotals
   );
+  const overrideRaw = Number(input.amountOverride);
+  const authoritativeTotal =
+    Number.isFinite(overrideRaw) && overrideRaw >= 0
+      ? money(overrideRaw)
+      : fromRequest != null && fromRequest > 0
+        ? fromRequest
+        : null;
   let incoming = collapseCrmLinesToOrderLine(
     (input.lines || []).filter((l) => String(l.description || "").trim()),
     orderNumber,
@@ -626,7 +638,7 @@ export async function appendLinesToCrmOutboundDraft(input: {
   if (incoming.length === 0) {
     throw new Error("Nothing to add to the CRM draft");
   }
-  if (authoritativeTotal != null && authoritativeTotal > 0) {
+  if (authoritativeTotal != null && authoritativeTotal >= 0) {
     incoming = incoming.map((line) => ({
       ...line,
       description: formatCrmOrderLineDescription(
