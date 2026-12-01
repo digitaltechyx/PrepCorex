@@ -166,16 +166,16 @@ function TrackingTimelineCard({
               Via {provider === "gofo" ? "GOFO" : provider === "amazon" ? "Amazon" : provider}
             </p>
           )}
-          {trackingData.eta && (
+          {trackingData.eta != null && formatDateTime(trackingData.eta) ? (
             <div className="text-sm font-semibold text-emerald-400">
               Expected delivery {formatDateTime(trackingData.eta)}
             </div>
-          )}
-          {rawStatus && (
+          ) : null}
+          {rawStatus ? (
             <div className="inline-flex items-center rounded-full border border-emerald-500/50 bg-emerald-500/10 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-emerald-300">
               {rawStatus}
             </div>
-          )}
+          ) : null}
           <p className="text-xs text-slate-400">{statusMessage}</p>
           {latestLocationText && (
             <p className="text-xs text-slate-400">
@@ -217,6 +217,8 @@ function TrackingTimelineCard({
                     .join(", ");
                   const dateText = formatDateTime(getTimelineDate(ev));
                   const statusText = formatStatus(ev.status as string | undefined);
+                  const statusDetails =
+                    ev.status_details != null ? String(ev.status_details).trim() : "";
                   const isDelivered = statusText.toLowerCase().includes("delivered") && idx === 0;
 
                   return (
@@ -228,11 +230,11 @@ function TrackingTimelineCard({
                       />
                       <div className="space-y-1">
                         <p className="text-sm font-bold text-white">{statusText}</p>
-                        {ev.status_details && (
-                          <p className="text-xs text-slate-300">{String(ev.status_details)}</p>
-                        )}
-                        {locationText && <p className="text-xs text-slate-400">{locationText}</p>}
-                        {dateText && <p className="text-xs text-slate-400">{dateText}</p>}
+                        {statusDetails ? (
+                          <p className="text-xs text-slate-300">{statusDetails}</p>
+                        ) : null}
+                        {locationText ? <p className="text-xs text-slate-400">{locationText}</p> : null}
+                        {dateText ? <p className="text-xs text-slate-400">{dateText}</p> : null}
                       </div>
                     </div>
                   );
