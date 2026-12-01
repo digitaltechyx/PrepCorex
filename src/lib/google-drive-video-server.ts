@@ -124,6 +124,43 @@ export async function ensureWarehouseVideoFolder(input: {
   return { folderId: parentId, storagePath: parts.join("/") };
 }
 
+export const PROOF_OF_DELIVERY_ROOT = "PrepCorex Proof of Delivery";
+
+/**
+ * Drive path:
+ * PrepCorex Proof of Delivery
+ * / {client}
+ *   / {order id}
+ *     / {YYYY}/{MM}/{DD}
+ *       / file
+ */
+export async function ensureProofOfDeliveryFolder(input: {
+  drive: drive_v3.Drive;
+  clientLabel: string;
+  orderLabel: string;
+  year: string;
+  month: string;
+  day: string;
+}): Promise<{ folderId: string; storagePath: string }> {
+  let parentId = process.env.GOOGLE_DRIVE_VIDEO_FOLDER_ID || "root";
+  const parts: string[] = [];
+  parentId = await ensureFolder(input.drive, parentId, PROOF_OF_DELIVERY_ROOT);
+  parts.push(PROOF_OF_DELIVERY_ROOT);
+
+  const folderNames = [
+    input.clientLabel,
+    input.orderLabel,
+    input.year,
+    input.month,
+    input.day,
+  ];
+  for (const folderName of folderNames) {
+    parentId = await ensureFolder(input.drive, parentId, folderName);
+    parts.push(cleanCameraLabel(folderName, "Unknown"));
+  }
+  return { folderId: parentId, storagePath: parts.join("/") };
+}
+
 export async function startGoogleDriveResumableVideoUpload(input: {
   accessToken: string;
   folderId: string;
@@ -131,6 +168,7 @@ export async function startGoogleDriveResumableVideoUpload(input: {
   mimeType: string;
   sizeBytes: number;
   origin: string;
+  description?: string;
 }): Promise<string> {
   const response = await fetch(
     "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,size,webViewLink",
@@ -146,7 +184,7 @@ export async function startGoogleDriveResumableVideoUpload(input: {
       body: JSON.stringify({
         name: input.fileName,
         parents: [input.folderId],
-        description: "PrepCorex warehouse ops recording",
+        description: input.description || "PrepCorex warehouse ops recording",
       }),
     }
   );

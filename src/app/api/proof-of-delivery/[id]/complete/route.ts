@@ -1,0 +1,60 @@
+import { NextRequest, NextResponse } from "next/server";
+import {
+  adminFieldValue,
+  proofOfDeliveryRef,
+  requireProofOfDeliveryAuth,
+  serializeProofOfDeliveryFile,
+} from "@/lib/proof-of-delivery-server";
+
+export const dynamic = "force-dynamic";
+
+type RouteContext = { params: Promise<{ id: string }> };
+
+/** Admin: mark Drive upload complete after browser PUT. */
+export async function PUT(request: NextRequest, context: RouteContext) {
+  const access = await requireProofOfDeliveryAuth(request);
+  if (!access.ok) {
+    return NextResponse.json({ error: access.error }, { status: access.status });
+  }
+  if (!access.auth.isAdmin) {
+    return NextResponse.json({ error: "Admin only" }, { status: 403 });
+  }
+
+  const { id } = await context.params;
+  const fileId = String(id || "").trim();
+  if (!fileId) {
+    return NextResponse.json({ error: "Missing file id" }, { status: 400 });
+  }
+
+  const body = await request.json().catch(() => ({}));
+  const driveFileId = String(body.driveFileId || body.fileId || "").trim();
+  const failed = Boolean(body.failed);
+  const uploadError = String(body.uploadError || body.error || "").trim();
+
+  const ref = proofOfDeliveryRef(fileId);
+  const snap = await ref.get();
+  if (!snap.exists) {
+    return NextResponse.json({ error: "File not found" }, { status: 404 });
+  }
+
+  const FieldValue = adminFieldValue();
+  if (failed || !driveFileId) {
+    await ref.update({
+      status: "failed",
+      uploadError: uploadError || "Upload failed",
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+  } else {
+    await ref.update({
+      status: "ready",
+      driveFileId,
+      uploadError: null,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+  }
+
+  const next = await ref.get();
+  return NextResponse.json({
+    file: serializeProofOfDeliveryFile(next.id, (next.data() || {}) as Record<string, unknown>),
+  });
+}

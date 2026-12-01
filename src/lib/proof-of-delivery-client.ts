@@ -1,0 +1,157 @@
+import type { User } from "firebase/auth";
+import type { ProofOfDeliveryFile } from "@/lib/proof-of-delivery";
+import { proofOfDeliveryFileUrl } from "@/lib/proof-of-delivery";
+
+async function podFetch<T>(
+  user: User,
+  path: string,
+  init?: RequestInit
+): Promise<T> {
+  const token = await user.getIdToken();
+  const res = await fetch(path, {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+      ...(init?.headers || {}),
+    },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(
+      String((data as { error?: string }).error || `Request failed (${res.status})`)
+    );
+  }
+  return data as T;
+}
+
+export async function listProofOfDeliveryFilesClient(
+  user: User,
+  input: {
+    clientUserId: string;
+    shipmentRequestId?: string | null;
+    shippedId?: string | null;
+  }
+): Promise<ProofOfDeliveryFile[]> {
+  const params = new URLSearchParams({
+    clientUserId: input.clientUserId,
+  });
+  if (input.shipmentRequestId) params.set("shipmentRequestId", input.shipmentRequestId);
+  if (input.shippedId) params.set("shippedId", input.shippedId);
+  const data = await podFetch<{ files: ProofOfDeliveryFile[] }>(
+    user,
+    `/api/proof-of-delivery?${params.toString()}`
+  );
+  return Array.isArray(data.files) ? data.files : [];
+}
+
+export async function uploadProofOfDeliveryFile(
+  user: User,
+  input: {
+    clientUserId: string;
+    shipmentRequestId?: string | null;
+    shippedId?: string | null;
+    file: File;
+    onProgress?: (percent: number) => void;
+  }
+): Promise<ProofOfDeliveryFile> {
+  const start = await podFetch<{
+    uploadUrl: string;
+    file: ProofOfDeliveryFile;
+  }>(user, "/api/proof-of-delivery/upload-start", {
+    method: "POST",
+    body: JSON.stringify({
+      clientUserId: input.clientUserId,
+      shipmentRequestId: input.shipmentRequestId || null,
+      shippedId: input.shippedId || null,
+      fileName: input.file.name,
+      mimeType: input.file.type || "application/octet-stream",
+      sizeBytes: input.file.size,
+    }),
+  });
+
+  try {
+    const uploaded = await new Promise<{ id: string }>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("PUT", start.uploadUrl);
+      xhr.setRequestHeader(
+        "Content-Type",
+        input.file.type || "application/octet-stream"
+      );
+      xhr.setRequestHeader(
+        "Content-Range",
+        `bytes 0-${Math.max(0, input.file.size - 1)}/${input.file.size}`
+      );
+      xhr.timeout = 30 * 60 * 1000;
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable) {
+          input.onProgress?.(Math.round((event.loaded / event.total) * 100));
+        }
+      };
+      xhr.onerror = () =>
+        reject(new Error("Google Drive blocked or lost the browser upload."));
+      xhr.onabort = () => reject(new Error("Upload cancelled"));
+      xhr.ontimeout = () => reject(new Error("Upload timed out"));
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          try {
+            resolve(JSON.parse(xhr.responseText) as { id: string });
+          } catch {
+            reject(new Error("Google Drive returned an invalid upload response"));
+          }
+        } else {
+          reject(
+            new Error(
+              `Google Drive upload failed (${xhr.status})${
+                xhr.responseText ? `: ${xhr.responseText.slice(0, 200)}` : ""
+              }`
+            )
+          );
+        }
+      };
+      xhr.send(input.file);
+    });
+    input.onProgress?.(100);
+    const completed = await podFetch<{ file: ProofOfDeliveryFile }>(
+      user,
+      `/api/proof-of-delivery/${encodeURIComponent(start.file.id)}/complete`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ driveFileId: uploaded.id }),
+      }
+    );
+    return completed.file;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Upload failed";
+    try {
+      await podFetch(
+        user,
+        `/api/proof-of-delivery/${encodeURIComponent(start.file.id)}/complete`,
+        {
+          method: "PUT",
+          body: JSON.stringify({ failed: true, uploadError: message }),
+        }
+      );
+    } catch {
+      /* ignore */
+    }
+    throw error;
+  }
+}
+
+export async function deleteProofOfDeliveryFileClient(
+  user: User,
+  fileId: string
+): Promise<void> {
+  await podFetch(user, `/api/proof-of-delivery/${encodeURIComponent(fileId)}`, {
+    method: "DELETE",
+  });
+}
+
+export async function getProofOfDeliveryViewUrl(
+  user: User,
+  fileId: string
+): Promise<string> {
+  const token = await user.getIdToken();
+  return proofOfDeliveryFileUrl(fileId, token);
+}

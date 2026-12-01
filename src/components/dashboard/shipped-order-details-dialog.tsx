@@ -15,6 +15,7 @@ import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { formatServiceLabelWithChannel, type InventoryItem } from "@/types";
 import type { ShippedOrderDetails } from "@/lib/shipment-utils";
+import { extractAllTrackingNumbers } from "@/lib/carrier-detect";
 import { useToast } from "@/hooks/use-toast";
 import { Check, ChevronsUpDown, Loader2, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -188,12 +189,30 @@ export function ShippedOrderDetailsDialog({
 
             {details.courierTracking ? (
               <div className="rounded-md border border-emerald-200/80 bg-emerald-50/70 p-3 text-xs dark:border-emerald-900 dark:bg-emerald-950/30">
-                <div className="font-medium text-sm mb-1 text-emerald-900 dark:text-emerald-100">
-                  Tracking number
-                </div>
-                <p className="font-mono text-sm font-medium text-foreground break-all">
-                  {details.courierTracking}
-                </p>
+                {(() => {
+                  const parts = extractAllTrackingNumbers(details.courierTracking);
+                  const list =
+                    parts.length > 0
+                      ? parts
+                      : [String(details.courierTracking || "").trim()].filter(Boolean);
+                  return (
+                    <>
+                      <div className="font-medium text-sm mb-1 text-emerald-900 dark:text-emerald-100">
+                        {list.length > 1 ? "Tracking numbers" : "Tracking number"}
+                      </div>
+                      <ul className="space-y-1.5">
+                        {list.map((tn) => (
+                          <li
+                            key={tn}
+                            className="font-mono text-sm font-medium text-foreground break-all"
+                          >
+                            {tn}
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  );
+                })()}
                 {details.trackingCompany ? (
                   <p className="mt-1 text-muted-foreground">Carrier: {details.trackingCompany}</p>
                 ) : null}

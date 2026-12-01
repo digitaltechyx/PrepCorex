@@ -16,6 +16,7 @@ import { Truck, ExternalLink } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Loader2 } from "lucide-react";
 import { Progress } from "@/components/ui/progress";
+import { useAuth } from "@/hooks/use-auth";
 
 const MAX_TRACKING_IDS = 20;
 
@@ -107,18 +108,27 @@ type TrackResult = {
   success: boolean;
   tracking?: Record<string, unknown>;
   error?: string;
+  trackUrl?: string | null;
+  provider?: string | null;
 };
 
 function TrackingTimelineCard({
   declaredId,
   trackingData,
+  trackUrl,
 }: {
   declaredId: string;
   trackingData: Record<string, unknown>;
+  trackUrl?: string | null;
 }) {
   const rawStatus = (trackingData?.tracking_status as { status?: string } | undefined)?.status;
   const rawStatusDetails = (trackingData?.tracking_status as { status_details?: string } | undefined)
     ?.status_details;
+  const provider = trackingData?.provider != null ? String(trackingData.provider) : null;
+  const externalUrl =
+    trackUrl ||
+    (trackingData?.track_url != null ? String(trackingData.track_url) : null) ||
+    null;
 
   const looksUnknown = useMemo(() => {
     const statusUpper = rawStatus?.toUpperCase();
@@ -151,6 +161,11 @@ function TrackingTimelineCard({
         <div className="rounded-xl border border-white/10 bg-slate-900/60 p-4 space-y-3">
           <div className="text-xs uppercase text-slate-400">Tracking number</div>
           <div className="font-mono text-base font-semibold text-white">{displayId}</div>
+          {provider && (
+            <p className="text-[11px] uppercase tracking-wide text-slate-500">
+              Via {provider === "gofo" ? "GOFO" : provider === "amazon" ? "Amazon" : provider}
+            </p>
+          )}
           {trackingData.eta && (
             <div className="text-sm font-semibold text-emerald-400">
               Expected delivery {formatDateTime(trackingData.eta)}
@@ -166,6 +181,16 @@ function TrackingTimelineCard({
             <p className="text-xs text-slate-400">
               Latest scan: <span className="text-slate-100">{latestLocationText}</span>
             </p>
+          )}
+          {externalUrl && (
+            <a
+              href={externalUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-xs font-medium text-sky-300 hover:text-sky-200"
+            >
+              Open carrier tracker <ExternalLink className="h-3 w-3" />
+            </a>
           )}
           <div className="pt-3">
             <div className="flex items-center justify-between text-[11px] uppercase tracking-wide text-slate-500">
@@ -222,6 +247,7 @@ function TrackingTimelineCard({
 }
 
 export default function TrackShipmentPage() {
+  const { user } = useAuth();
   const [carrier, setCarrier] = useState<string>("usps");
   const [trackingInput, setTrackingInput] = useState("");
   const [loading, setLoading] = useState(false);
@@ -246,12 +272,22 @@ export default function TrackShipmentPage() {
     setResults(null);
 
     try {
+      let authHeader: Record<string, string> = {};
+      if (user) {
+        try {
+          const token = await user.getIdToken();
+          authHeader = { Authorization: `Bearer ${token}` };
+        } catch {
+          authHeader = {};
+        }
+      }
+
       const settled = await Promise.all(
         ids.map(async (id): Promise<TrackResult> => {
           try {
             const res = await fetch("/api/shippo/track", {
               method: "POST",
-              headers: { "Content-Type": "application/json" },
+              headers: { "Content-Type": "application/json", ...authHeader },
               body: JSON.stringify({ trackingNumber: id, carrier }),
             });
             const data = (await res.json()) as {
@@ -259,15 +295,26 @@ export default function TrackShipmentPage() {
               tracking?: Record<string, unknown>;
               error?: string;
               details?: string;
+              trackUrl?: string | null;
+              provider?: string | null;
             };
             if (!res.ok || !data.success) {
               return {
                 id,
                 success: false,
                 error: data.details || data.error || "Failed to get tracking information.",
+                trackUrl: data.trackUrl || null,
+                provider: data.provider || null,
+                tracking: data.tracking,
               };
             }
-            return { id, success: true, tracking: data.tracking };
+            return {
+              id,
+              success: true,
+              tracking: data.tracking,
+              trackUrl: data.trackUrl || null,
+              provider: data.provider || null,
+            };
           } catch (e: unknown) {
             const msg = e instanceof Error ? e.message : "Something went wrong.";
             return { id, success: false, error: msg };
@@ -309,7 +356,7 @@ export default function TrackShipmentPage() {
             <span className="text-lg">Track your labels</span>
           </CardTitle>
           <CardDescription>
-            Works with USPS, UPS, FedEx, DHL and other major carriers.
+            GOFO via GOFO API · UPS / USPS / FedEx / DHL via Shippo · Amazon TBA via SP-API.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4 pt-0">
@@ -330,7 +377,9 @@ export default function TrackShipmentPage() {
                   <SelectItem value="ups">UPS</SelectItem>
                   <SelectItem value="fedex">FedEx</SelectItem>
                   <SelectItem value="dhl">DHL</SelectItem>
-                  <SelectItem value="other">Other / Unknown</SelectItem>
+                  <SelectItem value="gofo">GOFO</SelectItem>
+                  <SelectItem value="amazon">Amazon</SelectItem>
+                  <SelectItem value="other">Other / Auto-detect</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -354,7 +403,7 @@ export default function TrackShipmentPage() {
                 id="tracking-numbers"
                 value={trackingInput}
                 onChange={(e) => setTrackingInput(e.target.value)}
-                placeholder={"9200 1903 96…\n1Z999AA10123456784\n7946 0898 7564"}
+                placeholder={"GFUS… (GOFO)\n1Z999AA10123456784 (UPS)\nTBA… (Amazon)"}
                 rows={5}
                 className="font-mono text-sm tracking-wide resize-y min-h-[100px]"
               />
@@ -397,7 +446,12 @@ export default function TrackShipmentPage() {
           <div className="space-y-6">
             {results.map((r) =>
               r.success && r.tracking ? (
-                <TrackingTimelineCard key={r.id} declaredId={r.id} trackingData={r.tracking} />
+                <TrackingTimelineCard
+                  key={r.id}
+                  declaredId={r.id}
+                  trackingData={r.tracking}
+                  trackUrl={r.trackUrl}
+                />
               ) : (
                 <Card
                   key={r.id}
@@ -407,10 +461,20 @@ export default function TrackShipmentPage() {
                     <CardTitle className="text-base font-mono">{r.id}</CardTitle>
                     <CardDescription>Could not load tracking</CardDescription>
                   </CardHeader>
-                  <CardContent>
+                  <CardContent className="space-y-3">
                     <Alert variant="destructive">
                       <AlertDescription>{r.error || "Unknown error"}</AlertDescription>
                     </Alert>
+                    {r.trackUrl && (
+                      <a
+                        href={r.trackUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-sm text-primary hover:underline"
+                      >
+                        Open carrier tracker <ExternalLink className="h-3.5 w-3.5" />
+                      </a>
+                    )}
                   </CardContent>
                 </Card>
               )

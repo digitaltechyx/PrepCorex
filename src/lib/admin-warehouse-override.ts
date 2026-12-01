@@ -959,8 +959,18 @@ export async function adminSaveOutboundTracking(input: {
     throw new Error("Complete pick & pack (or ship from inventory) before saving tracking.");
   }
 
+  // Support multiple labels: split concatenated/pasted numbers, merge with any already saved.
+  const { extractAllTrackingNumbers } = await import("@/lib/carrier-detect");
+  const incoming = extractAllTrackingNumbers(tracking);
+  const existing = extractAllTrackingNumbers(
+    String(data.warehouseCourierTracking || "")
+  );
+  const merged = [...new Set([...existing, ...(incoming.length ? incoming : [normalizeCourierScan(tracking)].filter(Boolean))])];
+  if (merged.length === 0) throw new Error("Enter a valid tracking number.");
+
   await updateDoc(ref, {
-    warehouseCourierTracking: normalizeCourierScan(tracking),
+    // Keep human-readable separators so Shippo can check each number separately.
+    warehouseCourierTracking: merged.join(", "),
     updatedAt: serverTimestamp(),
   });
 }

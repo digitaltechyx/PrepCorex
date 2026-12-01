@@ -83,8 +83,9 @@ function collectCandidates(compact: string): TrackingCandidate[] {
 
   const digits = compact.replace(/[^0-9]/g, "");
 
-  const ups = compact.match(/1Z[0-9A-Z]{16}/);
-  if (ups) push(ups[0], "UPS", 100);
+  // matchAll so concatenated labels (1Z…1Z…) each become their own tracking.
+  const upsAll = [...compact.matchAll(/1Z[0-9A-Z]{16}/g)].map((m) => m[0]);
+  for (const ups of upsAll) push(ups, "UPS", 100);
 
   const gofoUs = compact.match(/GF[A-Z]{2}\d{13,16}/);
   if (gofoUs) push(gofoUs[0], "GOFO", 95);
@@ -136,6 +137,55 @@ function collectCandidates(compact: string): TrackingCandidate[] {
   }
 
   return found;
+}
+
+/**
+ * Split one pasted/scanned blob into every distinct carrier tracking number.
+ * Handles comma/space lists and concatenated UPS labels (1Z…1Z…).
+ */
+export function extractAllTrackingNumbers(raw: string): string[] {
+  const text = String(raw ?? "").trim();
+  if (!text) return [];
+
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const add = (value: string) => {
+    const tn = String(value || "").trim().toUpperCase();
+    if (!tn || seen.has(tn)) return;
+    seen.add(tn);
+    out.push(tn);
+  };
+
+  const chunks = text
+    .split(/[\n\r,;|]+/)
+    .map((c) => c.trim())
+    .filter(Boolean);
+  const sources = chunks.length > 1 ? chunks : [text];
+
+  for (const source of sources) {
+    const compact = compactTrackingPayload(source);
+    if (!compact) continue;
+    const candidates = collectCandidates(compact);
+    if (candidates.length > 0) {
+      // Prefer unique trackings from this chunk (not only the top-ranked one).
+      const uniqueInChunk = new Map<string, TrackingCandidate>();
+      for (const c of candidates) {
+        const key = c.tracking.toUpperCase();
+        const prev = uniqueInChunk.get(key);
+        if (!prev || c.rank > prev.rank) uniqueInChunk.set(key, c);
+      }
+      for (const c of uniqueInChunk.values()) add(c.tracking);
+      continue;
+    }
+    const single = normalizeTrackingScan(source);
+    if (single) add(single);
+  }
+
+  if (out.length === 0) {
+    const single = normalizeTrackingScan(text);
+    if (single) add(single);
+  }
+  return out;
 }
 
 export function normalizeTrackingScan(raw: string): string {

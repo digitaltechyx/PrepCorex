@@ -8,9 +8,17 @@ export type ShippoTrackResult = {
   error?: string;
 };
 
+/** Shippo polling carriers we rely on (not GOFO / Amazon — those use their own APIs). */
 export function carrierToShippoCode(carrier?: string | null): string {
   if (!carrier) return "usps";
-  switch (carrier.trim().toLowerCase()) {
+  const c = carrier.trim().toLowerCase();
+  if (c.includes("ups")) return "ups";
+  if (c.includes("fedex") || c.includes("fed ex")) return "fedex";
+  if (c.includes("dhl")) return "dhl_express";
+  if (c.includes("usps") || c.includes("postal")) return "usps";
+  // Do not map gofo/amazon to a fake Shippo token — callers should route those elsewhere.
+  if (c.includes("gofo") || c.includes("amazon")) return "usps";
+  switch (c) {
     case "usps":
       return "usps";
     case "ups":
@@ -18,15 +26,10 @@ export function carrierToShippoCode(carrier?: string | null): string {
     case "fedex":
       return "fedex";
     case "dhl":
+    case "dhl_express":
       return "dhl_express";
-    case "gofo":
-    case "gofo express":
-      return "gofo";
-    case "amazon logistics":
-    case "amazon":
-      return "usps";
     default:
-      return carrier.trim().toLowerCase() || "usps";
+      return "usps";
   }
 }
 
@@ -111,4 +114,73 @@ export function formatTrackingStatusLabel(status: string | undefined): string {
     .split(/[_\s]+/)
     .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
     .join(" ");
+}
+
+export type ShippoTrackingHistoryEvent = {
+  status?: string | null;
+  statusLabel?: string | null;
+  statusDetails?: string | null;
+  statusDate?: string | null;
+  location?: string | null;
+};
+
+/** Parse Shippo `tracking_history` (newest first), capped for Firestore size. */
+export function parseShippoTrackingHistory(
+  tracking?: Record<string, unknown>,
+  maxEvents = 40
+): ShippoTrackingHistoryEvent[] {
+  const raw = tracking?.tracking_history;
+  if (!Array.isArray(raw) || raw.length === 0) {
+    const current = tracking?.tracking_status as
+      | {
+          status?: string;
+          status_details?: string;
+          status_date?: string;
+          location?: { city?: string; state?: string; zip?: string; country?: string };
+        }
+      | undefined;
+    if (!current) return [];
+    const locParts = [
+      current.location?.city,
+      current.location?.state,
+      current.location?.zip,
+      current.location?.country,
+    ].filter(Boolean);
+    return [
+      {
+        status: current.status || null,
+        statusLabel: formatTrackingStatusLabel(current.status),
+        statusDetails: current.status_details || null,
+        statusDate: current.status_date || null,
+        location: locParts.length ? locParts.join(", ") : null,
+      },
+    ];
+  }
+
+  const events: ShippoTrackingHistoryEvent[] = [];
+  for (const row of raw) {
+    if (!row || typeof row !== "object") continue;
+    const r = row as {
+      status?: string;
+      status_details?: string;
+      status_date?: string;
+      location?: { city?: string; state?: string; zip?: string; country?: string };
+    };
+    const locParts = [
+      r.location?.city,
+      r.location?.state,
+      r.location?.zip,
+      r.location?.country,
+    ].filter(Boolean);
+    events.push({
+      status: r.status || null,
+      statusLabel: formatTrackingStatusLabel(r.status),
+      statusDetails: r.status_details || null,
+      statusDate: r.status_date || null,
+      location: locParts.length ? locParts.join(", ") : null,
+    });
+  }
+  // Shippo usually returns oldest→newest; show newest first.
+  events.reverse();
+  return events.slice(0, Math.max(1, maxEvents));
 }

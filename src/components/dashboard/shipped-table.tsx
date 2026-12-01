@@ -4,6 +4,7 @@ import { useState, useMemo, useEffect } from "react";
 import { useSearchParams } from "next/navigation";
 import type {
   InventoryItem,
+  OutboundShipmentTrackingEntry,
   ShippedItem,
   ShipmentRequest,
   RestockHistory,
@@ -78,10 +79,14 @@ import {
   type ShippedOrderCorrectionContext,
 } from "@/components/dashboard/shipped-order-details-dialog";
 import { OutboundShipmentVideoDialog } from "@/components/dashboard/outbound-shipment-video-dialog";
+import { OutboundShipmentTrackingStatusCell } from "@/components/dashboard/outbound-shipment-tracking-status-cell";
+import { OutboundShipmentTrackingDetailDialog } from "@/components/dashboard/outbound-shipment-tracking-detail-dialog";
+import { ProofOfDeliveryDialog } from "@/components/dashboard/proof-of-delivery-dialog";
 import { ClientPendingOutboundEditDialog } from "@/components/dashboard/client-pending-outbound-edit-dialog";
 import { formatOutboundPackLine } from "@/lib/warehouse-outbound-lines";
 import { isWarehouseDispatchedRequest } from "@/lib/warehouse-outbound-request-status";
 import { useWarehouseCameraSessions } from "@/hooks/use-warehouse-camera-sessions";
+import { resolveOutboundShipmentTrackings } from "@/lib/outbound-shipment-tracking";
 
 function outboundVideoShipmentId(item: {
   requestId?: string;
@@ -98,6 +103,23 @@ function outboundOrderNumber(item: {
   return String(item.requestId || item.shipmentRequestId || "").trim();
 }
 
+function proofOfDeliveryIds(item: {
+  requestId?: string;
+  shipmentRequestId?: string | null;
+  shippedDocId?: string | null;
+  id?: string;
+  isRequest?: boolean;
+}): { shipmentRequestId: string | null; shippedId: string | null } {
+  const shipmentRequestId = String(item.requestId || item.shipmentRequestId || "").trim() || null;
+  const shippedId = item.isRequest
+    ? null
+    : String(item.shippedDocId || "").trim() ||
+      (String(item.id || "").startsWith("shipped-doc-")
+        ? String(item.id).replace(/^shipped-doc-/, "")
+        : null);
+  return { shipmentRequestId, shippedId };
+}
+
 function warehouseLineEditNotice(shipment: Record<string, unknown>): string | null {
   const from = String(shipment.warehouseLineEditFrom ?? "").trim();
   if (!from) return null;
@@ -109,6 +131,36 @@ function warehouseLineEditNotice(shipment: Record<string, unknown>): string | nu
   const now = formatOutboundPackLine(qty, packOf);
   if (from === now) return null;
   return `Warehouse updated: ${from} → ${now}`;
+}
+
+/** Merge request + shipped tracking (prefer entries that already have carrier status/history). */
+function trackingsForShippedRow(item: {
+  outboundTrackings?: OutboundShipmentTrackingEntry[] | null;
+  trackingNumber?: string | null;
+  trackingCompany?: string | null;
+  warehouseCourierTracking?: string | null;
+  rawRequest?: ShipmentRequest | null;
+}): OutboundShipmentTrackingEntry[] {
+  const fromShipped = resolveOutboundShipmentTrackings(item);
+  const fromRequest = resolveOutboundShipmentTrackings(
+    (item.rawRequest as ShipmentRequest | null | undefined) || null
+  );
+  const byTn = new Map<string, OutboundShipmentTrackingEntry>();
+  for (const entry of [...fromRequest, ...fromShipped]) {
+    const key = String(entry.trackingNumber || "").trim().toLowerCase();
+    if (!key) continue;
+    const prev = byTn.get(key);
+    if (!prev) {
+      byTn.set(key, entry);
+      continue;
+    }
+    const prevScore =
+      (prev.trackingHistory?.length ? 2 : 0) + (prev.lastStatusLabel || prev.lastStatus ? 1 : 0);
+    const nextScore =
+      (entry.trackingHistory?.length ? 2 : 0) + (entry.lastStatusLabel || entry.lastStatus ? 1 : 0);
+    if (nextScore >= prevScore) byTn.set(key, entry);
+  }
+  return Array.from(byTn.values());
 }
 
 function formatDate(date: ShippedItem["date"]) {
@@ -360,6 +412,62 @@ export function ShippedTable({
   const [shipmentDetailsItem, setShipmentDetailsItem] = useState<ShippedItem | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ShippedItem | null>(null);
   const [isDeletingShipped, setIsDeletingShipped] = useState(false);
+  const [trackingDialog, setTrackingDialog] = useState<{
+    productName: string;
+    trackings: OutboundShipmentTrackingEntry[];
+  } | null>(null);
+
+  // Refresh stale outbound carrier statuses on Shipped Orders page load (inbound-style throttle).
+  useEffect(() => {
+    if (!user || !clientUserId) return;
+    const refreshKey = `outbound-shipment-tracking-refresh-v1:${clientUserId}`;
+    try {
+      const last = Number(sessionStorage.getItem(refreshKey) || 0);
+      if (Date.now() - last < 15 * 60 * 1000) return;
+      sessionStorage.setItem(refreshKey, String(Date.now()));
+    } catch {
+      /* server cooldown still protects the endpoint */
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const token = await user.getIdToken();
+        const res = await fetch("/api/outbound-shipment-tracking/refresh-stale", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ userId: clientUserId }),
+        });
+        if (!cancelled && res.ok) {
+          const data = await res.json();
+          if (data.refreshedDocs > 0) {
+            toast({
+              title: "Tracking updated",
+              description: data.message,
+            });
+          }
+        } else if (!res.ok) {
+          try {
+            sessionStorage.removeItem(refreshKey);
+          } catch {
+            /* ignore */
+          }
+        }
+      } catch {
+        try {
+          sessionStorage.removeItem(refreshKey);
+        } catch {
+          /* ignore */
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user, clientUserId, toast]);
 
   // Fetch pending shipment requests
   const { data: pendingShipmentRequests } = useCollection<ShipmentRequest>(
@@ -1425,6 +1533,49 @@ export function ShippedTable({
                   ) : (
                     <Badge variant="default" className="w-fit mt-1">Shipped</Badge>
                   )}
+                  {(() => {
+                    const trackings = trackingsForShippedRow(item as any);
+                    if (trackings.length === 0) return null;
+                    return (
+                      <div className="mt-2">
+                        <div className="text-xs text-muted-foreground mb-1">Tracking</div>
+                        <OutboundShipmentTrackingStatusCell
+                          trackings={trackings}
+                          onViewTracking={() =>
+                            setTrackingDialog({
+                              productName: String(item.productName || "Shipment"),
+                              trackings,
+                            })
+                          }
+                        />
+                      </div>
+                    );
+                  })()}
+                  {(() => {
+                    if (!clientUserId) return null;
+                    const ids = proofOfDeliveryIds(item as any);
+                    if (!ids.shipmentRequestId && !ids.shippedId) return null;
+                    const status = String((item as any).status || "");
+                    if (
+                      status !== "Shipped" &&
+                      !isAwaitingFulfillmentRowStatus(status as any)
+                    ) {
+                      return null;
+                    }
+                    return (
+                      <div className="mt-2">
+                        <div className="text-xs text-muted-foreground mb-1">Proof of delivery</div>
+                        <ProofOfDeliveryDialog
+                          clientUserId={clientUserId}
+                          shipmentRequestId={ids.shipmentRequestId}
+                          shippedId={ids.shippedId}
+                          orderLabel={outboundOrderNumber(item as any) || undefined}
+                          canUpload={isAdminView}
+                          compact
+                        />
+                      </div>
+                    );
+                  })()}
                   <div className="mt-2 flex flex-row flex-nowrap items-center gap-1.5 overflow-x-auto">
                     {!isAdminView && (item as any).canEditRequest && (
                       <Button
@@ -1520,6 +1671,8 @@ export function ShippedTable({
                   <TableHead className="text-xs sm:text-sm hidden lg:table-cell">Additional Services</TableHead>
                   <TableHead className="text-xs sm:text-sm hidden md:table-cell">Last restocked</TableHead>
                   <TableHead className="text-xs sm:text-sm">Status</TableHead>
+                  <TableHead className="text-xs sm:text-sm text-center">Tracking</TableHead>
+                  <TableHead className="text-xs sm:text-sm text-center">Proof of delivery</TableHead>
                   <TableHead className="text-xs sm:text-sm text-right">Details</TableHead>
                   {admin?.onDeleteShippedOrder || admin?.onCreateInvoice ? (
                     <TableHead className="text-xs sm:text-sm text-right w-12">Actions</TableHead>
@@ -1786,6 +1939,46 @@ export function ShippedTable({
                           <Badge variant="default" className="w-fit">Shipped</Badge>
                         )}
                       </TableCell>
+                      <TableCell className="text-center align-middle">
+                        {(() => {
+                          const trackings = trackingsForShippedRow(item as any);
+                          return (
+                            <OutboundShipmentTrackingStatusCell
+                              trackings={trackings}
+                              onViewTracking={() =>
+                                setTrackingDialog({
+                                  productName: String(item.productName || "Shipment"),
+                                  trackings,
+                                })
+                              }
+                            />
+                          );
+                        })()}
+                      </TableCell>
+                      <TableCell className="text-center align-middle">
+                        {(() => {
+                          if (!clientUserId) return <span className="text-muted-foreground">—</span>;
+                          const ids = proofOfDeliveryIds(item as any);
+                          if (!ids.shipmentRequestId && !ids.shippedId) {
+                            return <span className="text-muted-foreground">—</span>;
+                          }
+                          const status = String((item as any).status || "");
+                          const show =
+                            status === "Shipped" ||
+                            isAwaitingFulfillmentRowStatus(status as any);
+                          if (!show) return <span className="text-muted-foreground">—</span>;
+                          return (
+                            <ProofOfDeliveryDialog
+                              clientUserId={clientUserId}
+                              shipmentRequestId={ids.shipmentRequestId}
+                              shippedId={ids.shippedId}
+                              orderLabel={outboundOrderNumber(item as any) || undefined}
+                              canUpload={isAdminView}
+                              compact
+                            />
+                          );
+                        })()}
+                      </TableCell>
                       <TableCell className="text-right">
                         <div className="flex flex-row flex-nowrap items-center justify-end gap-1.5 whitespace-nowrap">
                           {(() => {
@@ -1824,7 +2017,7 @@ export function ShippedTable({
               ))
             ) : (
               <TableRow>
-                    <TableCell colSpan={admin?.onDeleteShippedOrder || admin?.onCreateInvoice ? 13 : 12} className="text-center py-8">
+                    <TableCell colSpan={admin?.onDeleteShippedOrder || admin?.onCreateInvoice ? 15 : 14} className="text-center py-8">
                       <div className="text-xs sm:text-sm text-gray-500">
                         {combinedData.length === 0 ? "No shipped orders or pending requests found." : "No orders match your search criteria."}
                       </div>
@@ -1883,6 +2076,15 @@ export function ShippedTable({
               String(shipmentDetailsItem.source || "").toLowerCase() === "shopify")
         )}
         correction={adminCorrection}
+      />
+
+      <OutboundShipmentTrackingDetailDialog
+        open={Boolean(trackingDialog)}
+        onOpenChange={(open) => {
+          if (!open) setTrackingDialog(null);
+        }}
+        productName={trackingDialog?.productName || "Shipment"}
+        trackings={trackingDialog?.trackings}
       />
 
       {/* Remarks Dialog */}

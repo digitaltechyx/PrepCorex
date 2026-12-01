@@ -1,0 +1,53 @@
+import { NextRequest, NextResponse } from "next/server";
+import {
+  listProofOfDeliveryFiles,
+  requireProofOfDeliveryAuth,
+} from "@/lib/proof-of-delivery-server";
+
+export const dynamic = "force-dynamic";
+
+/** List proof-of-delivery files for a shipped order (admin or owning client). */
+export async function GET(request: NextRequest) {
+  const access = await requireProofOfDeliveryAuth(request);
+  if (!access.ok) {
+    return NextResponse.json({ error: access.error }, { status: access.status });
+  }
+
+  const clientUserId = String(
+    request.nextUrl.searchParams.get("clientUserId") || ""
+  ).trim();
+  const shipmentRequestId = String(
+    request.nextUrl.searchParams.get("shipmentRequestId") || ""
+  ).trim();
+  const shippedId = String(request.nextUrl.searchParams.get("shippedId") || "").trim();
+
+  if (!clientUserId) {
+    return NextResponse.json({ error: "clientUserId is required" }, { status: 400 });
+  }
+  if (!access.auth.isAdmin && access.auth.uid !== clientUserId) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+  if (!shipmentRequestId && !shippedId) {
+    return NextResponse.json(
+      { error: "shipmentRequestId or shippedId is required" },
+      { status: 400 }
+    );
+  }
+
+  try {
+    const files = await listProofOfDeliveryFiles({
+      clientUserId,
+      shipmentRequestId: shipmentRequestId || null,
+      shippedId: shippedId || null,
+    });
+    const visible = access.auth.isAdmin
+      ? files
+      : files.filter((f) => f.status === "ready");
+    return NextResponse.json({ files: visible });
+  } catch (error) {
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : "Could not list files" },
+      { status: 500 }
+    );
+  }
+}

@@ -1277,6 +1277,34 @@ export interface InboundTrackingEntry {
   lastError?: string | null;
 }
 
+/** One Shippo tracking_history event for outbound shipment trail. */
+export interface OutboundShipmentTrackingEvent {
+  status?: string | null;
+  statusLabel?: string | null;
+  statusDetails?: string | null;
+  statusDate?: string | null;
+  location?: string | null;
+}
+
+/**
+ * Client-facing outbound (shipped order) carrier tracking.
+ * Seeded from warehouseCourierTracking / marketplace trackingNumber; refreshed on Shipped Orders page load.
+ */
+export interface OutboundShipmentTrackingEntry {
+  id: string;
+  trackingNumber: string;
+  carrier?: string | null;
+  addedAt?: { seconds: number; nanoseconds: number } | string | Date;
+  addedBy?: string | null;
+  lastStatus?: string | null;
+  lastStatusLabel?: string | null;
+  lastStatusDetails?: string | null;
+  lastCheckedAt?: { seconds: number; nanoseconds: number } | string | Date;
+  lastError?: string | null;
+  /** Carrier event trail (newest first). */
+  trackingHistory?: OutboundShipmentTrackingEvent[];
+}
+
 /** Optional label photo attached to an inbound/outbound tracker entry. */
 export interface TrackerLabelPhoto {
   url: string;
@@ -1390,6 +1418,8 @@ export interface ShipmentRequest {
   warehousePackedBy?: string | null;
   /** Courier label tracking scanned at pack bench before ready to dispatch. */
   warehouseCourierTracking?: string | null;
+  /** Live carrier status trail for client Shipped Orders (Shippo). */
+  outboundTrackings?: OutboundShipmentTrackingEntry[];
   warehousePackCourierVerifiedAt?: { seconds: number; nanoseconds: number } | string;
   /** Dispatch handoff after carrier pickup scan. */
   warehouseDispatchStatus?: "ready" | "dispatched";
@@ -1584,6 +1614,8 @@ export interface ShippedItem {
   shopifyShop?: string;
   trackingNumber?: string;
   trackingCompany?: string;
+  /** Live carrier status trail for client Shipped Orders (Shippo). */
+  outboundTrackings?: OutboundShipmentTrackingEntry[];
   quickFulfill?: boolean;
   /** PrepCorex Buy Labels charge (USD) recorded on Shopify quick fulfill. */
   labelPrice?: number | null;

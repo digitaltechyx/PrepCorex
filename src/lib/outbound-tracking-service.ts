@@ -8,7 +8,8 @@ import {
   normalizeTrackingNumber,
   outboundTrackerDocId,
 } from "@/lib/outbound-tracking";
-import { fetchShippoTracking, parseShippoTrackingStatus } from "@/lib/shippo-tracking-server";
+import { fetchCarrierTracking } from "@/lib/carrier-tracking-fetch";
+import { detectCarrier } from "@/lib/carrier-detect";
 import {
   parseTrackerLabelPhotos,
   TRACKER_LABEL_PHOTOS_MAX,
@@ -54,7 +55,12 @@ function entryFromFirestore(id: string, raw: FirebaseFirestore.DocumentData): Ou
 async function refreshOneEntry(entry: OutboundTrackerEntry): Promise<OutboundTrackerEntry> {
   if (entry.isClosed) return entry;
 
-  const result = await fetchShippoTracking(entry.trackingNumber, entry.carrier);
+  const result = await fetchCarrierTracking({
+    trackingNumber: entry.trackingNumber,
+    carrier: entry.carrier || detectCarrier(entry.trackingNumber),
+    // Admin outbound tracker is not client-scoped; Amazon TBA needs a client connection.
+    clientUserId: null,
+  });
   const now = trackingNow();
 
   if (!result.ok) {
@@ -62,37 +68,38 @@ async function refreshOneEntry(entry: OutboundTrackerEntry): Promise<OutboundTra
       ...entry,
       lastCheckedAt: now,
       lastError: result.error || "Failed to refresh",
+      lastStatusLabel: result.statusLabel || entry.lastStatusLabel || null,
+      lastStatusDetails: result.statusDetails ?? entry.lastStatusDetails ?? null,
     };
   }
 
-  const parsed = parseShippoTrackingStatus(result.tracking);
-  const baselineStatus = entry.baselineStatus || parsed.status;
-  const baselineLabel = entry.baselineStatusLabel || parsed.statusLabel;
+  const baselineStatus = entry.baselineStatus || result.status || "UNKNOWN";
+  const baselineLabel = entry.baselineStatusLabel || result.statusLabel || "Unknown";
 
   let updated: OutboundTrackerEntry = {
     ...entry,
     baselineStatus,
     baselineStatusLabel: baselineLabel,
     lastCheckedAt: now,
-    lastStatus: parsed.status,
-    lastStatusLabel: parsed.statusLabel,
-    lastStatusDetails: parsed.statusDetails ?? null,
-    lastError: parsed.isUnknown ? parsed.statusDetails || "Not found" : null,
-    isDelivered: parsed.isDelivered,
-    isClosed: parsed.isDelivered,
+    lastStatus: result.status || null,
+    lastStatusLabel: result.statusLabel || null,
+    lastStatusDetails: result.statusDetails ?? null,
+    lastError: result.isUnknown ? result.error || result.statusDetails || "Not found" : null,
+    isDelivered: result.isDelivered === true,
+    isClosed: result.isDelivered === true,
   };
 
   const statusChanged =
-    !parsed.isUnknown &&
-    baselineStatus !== parsed.status &&
-    baselineLabel !== parsed.statusLabel;
+    !result.isUnknown &&
+    baselineStatus !== (result.status || baselineStatus) &&
+    baselineLabel !== (result.statusLabel || baselineLabel);
 
   if (statusChanged && !entry.firstChangeNotifiedAt && !entry.pendingFirstChangeDigest) {
     updated = {
       ...updated,
       pendingFirstChangeDigest: true,
       pendingFirstChangeFromLabel: baselineLabel,
-      pendingFirstChangeToLabel: parsed.statusLabel,
+      pendingFirstChangeToLabel: result.statusLabel || baselineLabel,
     };
   }
 

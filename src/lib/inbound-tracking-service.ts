@@ -2,7 +2,7 @@ import { Timestamp } from "firebase-admin/firestore";
 import { getAdminDb, getAdminFieldValue } from "@/lib/firebase-admin";
 import { detectCarrier } from "@/lib/carrier-detect";
 import { INBOUND_TRACKING_REFRESH_MS, isInboundTrackingDelivered, isInboundTrackingStale } from "@/lib/inbound-tracking";
-import { fetchShippoTracking, parseShippoTrackingStatus } from "@/lib/shippo-tracking-server";
+import { fetchCarrierTracking } from "@/lib/carrier-tracking-fetch";
 import type { InboundTrackingEntry, InventoryRequest } from "@/types";
 
 const INDEX_COLLECTION = "inboundTrackingIndex";
@@ -107,9 +107,14 @@ async function persistTrackings(
 }
 
 export async function refreshOneInboundTrackingEntry(
-  entry: InboundTrackingEntry
+  entry: InboundTrackingEntry,
+  clientUserId?: string
 ): Promise<InboundTrackingEntry> {
-  const result = await fetchShippoTracking(entry.trackingNumber, entry.carrier);
+  const result = await fetchCarrierTracking({
+    trackingNumber: entry.trackingNumber,
+    carrier: entry.carrier,
+    clientUserId,
+  });
   const now = trackingNow();
 
   if (!result.ok) {
@@ -117,17 +122,18 @@ export async function refreshOneInboundTrackingEntry(
       ...entry,
       lastCheckedAt: now,
       lastError: result.error || "Failed to refresh",
+      lastStatusLabel: result.statusLabel || entry.lastStatusLabel || null,
+      lastStatusDetails: result.statusDetails ?? entry.lastStatusDetails ?? null,
     };
   }
 
-  const parsed = parseShippoTrackingStatus(result.tracking);
   return {
     ...entry,
     lastCheckedAt: now,
-    lastStatus: parsed.status,
-    lastStatusLabel: parsed.statusLabel,
-    lastStatusDetails: parsed.statusDetails ?? null,
-    lastError: parsed.isUnknown ? parsed.statusDetails || "Not found" : null,
+    lastStatus: result.status || null,
+    lastStatusLabel: result.statusLabel || null,
+    lastStatusDetails: result.statusDetails ?? null,
+    lastError: result.isUnknown ? result.error || result.statusDetails || "Not found" : null,
   };
 }
 
@@ -169,7 +175,7 @@ export async function addInboundTracking(input: {
     addedBy: input.addedBy,
   };
 
-  entry = await refreshOneInboundTrackingEntry(entry);
+  entry = await refreshOneInboundTrackingEntry(entry, input.userId);
   const trackings = [...existing, entry];
   await persistTrackings(input.userId, input.requestId, trackings);
   return trackings;
@@ -198,7 +204,7 @@ export async function refreshInboundTrackingsForRequest(
       updated.push(entry);
       continue;
     }
-    updated.push(await refreshOneInboundTrackingEntry(entry));
+    updated.push(await refreshOneInboundTrackingEntry(entry, userId));
   }
 
   await persistTrackings(userId, requestId, updated);

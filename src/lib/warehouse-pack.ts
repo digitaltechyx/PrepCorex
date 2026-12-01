@@ -981,7 +981,11 @@ export async function bindCourierLabelAtPack(input: {
     throw new Error("This tracking number does not match this order.");
   }
 
-  const normalized = normalizeCourierScan(scanned);
+  const { extractAllTrackingNumbers } = await import("@/lib/carrier-detect");
+  const parts = extractAllTrackingNumbers(scanned);
+  const normalized =
+    parts.length > 0 ? parts.join(", ") : normalizeCourierScan(scanned);
+  if (!normalized) throw new Error("Could not read a tracking number from that scan.");
 
   await updateDoc(ref, {
     warehouseCourierTracking: normalized,

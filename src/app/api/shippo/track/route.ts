@@ -1,18 +1,22 @@
 import { NextRequest, NextResponse } from "next/server";
-
-const SHIPPO_API_BASE = "https://api.goshippo.com";
+import { detectCarrier } from "@/lib/carrier-detect";
+import {
+  fetchCarrierTracking,
+  type CarrierTrackFetchResult,
+} from "@/lib/carrier-tracking-fetch";
+import { adminAuth } from "@/lib/firebase-admin";
 
 const allowedOrigins = [
   "https://prepservicesfba.com",
   "https://www.prepservicesfba.com",
-  "http://localhost:3000", // For local testing
+  "http://localhost:3000",
 ];
 
 function buildCorsHeaders(request: NextRequest) {
   const origin = request.headers.get("origin");
   const corsHeaders: Record<string, string> = {
     "Access-Control-Allow-Methods": "POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization",
   };
 
   if (origin && allowedOrigins.includes(origin)) {
@@ -20,6 +24,58 @@ function buildCorsHeaders(request: NextRequest) {
   }
 
   return corsHeaders;
+}
+
+function resolveCarrierHint(trackingNumber: string, carrier?: string | null): string {
+  const raw = String(carrier || "").trim().toLowerCase();
+  if (raw === "gofo") return "GOFO";
+  if (raw === "amazon") return "Amazon Logistics";
+  if (raw === "usps") return "USPS";
+  if (raw === "ups") return "UPS";
+  if (raw === "fedex") return "FedEx";
+  if (raw === "dhl") return "DHL";
+
+  // other / unknown / empty → detect from number, else USPS (legacy Track Shipment default)
+  const detected = detectCarrier(trackingNumber);
+  return detected || "USPS";
+}
+
+function splitLocation(location?: string | null): Record<string, string> {
+  const text = String(location || "").trim();
+  if (!text) return {};
+  const parts = text.split(",").map((p) => p.trim()).filter(Boolean);
+  if (parts.length === 0) return { city: text };
+  if (parts.length === 1) return { city: parts[0] };
+  if (parts.length === 2) return { city: parts[0], state: parts[1] };
+  return { city: parts[0], state: parts[1], zip: parts.slice(2).join(" ") };
+}
+
+/** Normalize router result into the Shippo-shaped object Track Shipment UI already expects. */
+function toShippoCompatibleTracking(
+  trackingNumber: string,
+  carrierHint: string,
+  result: CarrierTrackFetchResult
+): Record<string, unknown> {
+  const history = (result.history || []).map((ev) => ({
+    status: ev.status || ev.statusLabel || null,
+    status_details: ev.statusDetails || null,
+    status_date: ev.statusDate || null,
+    location: splitLocation(ev.location),
+  }));
+
+  const latest = result.history?.[0];
+  return {
+    tracking_number: trackingNumber,
+    carrier: carrierHint,
+    provider: result.provider,
+    track_url: result.trackUrl || null,
+    tracking_status: {
+      status: result.status || (result.isUnknown ? "UNKNOWN" : "IN_TRANSIT"),
+      status_details: result.statusDetails || result.error || null,
+      location: splitLocation(latest?.location),
+    },
+    tracking_history: history,
+  };
 }
 
 export async function OPTIONS(request: NextRequest) {
@@ -32,7 +88,8 @@ export async function POST(request: NextRequest) {
 
   try {
     const body = await request.json();
-    const { trackingNumber, carrier } = body;
+    const trackingNumber = String(body.trackingNumber || "").trim();
+    const carrier = body.carrier != null ? String(body.carrier) : null;
 
     if (!trackingNumber) {
       return NextResponse.json(
@@ -41,87 +98,56 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (!process.env.SHIPPO_API_KEY) {
-      return NextResponse.json(
-        {
-          error: "Shippo API key not configured",
-          hint: "Please add SHIPPO_API_KEY to your environment variables",
-        },
-        { status: 500, headers: corsHeaders }
-      );
-    }
+    const carrierHint = resolveCarrierHint(trackingNumber, carrier);
 
-    // Map carrier to Shippo carrier code when provided
-    let carrierCode: string | undefined;
-    if (carrier) {
-      switch (carrier.toLowerCase()) {
-        case "usps":
-          carrierCode = "usps";
-          break;
-        case "ups":
-          carrierCode = "ups";
-          break;
-        case "fedex":
-          carrierCode = "fedex";
-          break;
-        case "dhl":
-          carrierCode = "dhl_express";
-          break;
-        default:
-          carrierCode = undefined;
+    let clientUserId: string | null = null;
+    const authHeader = request.headers.get("authorization");
+    if (authHeader?.startsWith("Bearer ")) {
+      try {
+        const decoded = await adminAuth().verifyIdToken(authHeader.slice(7).trim());
+        clientUserId = decoded.uid;
+      } catch {
+        clientUserId = null;
       }
     }
 
-    // Shippo tracking endpoint format: /tracks/{carrier}/{tracking_number}/
-    // Carrier is required for this endpoint, so fall back to usps if not provided
-    const effectiveCarrier = carrierCode || "usps";
-
-    const url = `${SHIPPO_API_BASE}/tracks/${encodeURIComponent(
-      effectiveCarrier
-    )}/${encodeURIComponent(trackingNumber)}/`;
-
-    const response = await fetch(url, {
-      method: "GET",
-      headers: {
-        Authorization: `ShippoToken ${process.env.SHIPPO_API_KEY}`,
-        "Content-Type": "application/json",
-      },
+    const result = await fetchCarrierTracking({
+      trackingNumber,
+      carrier: carrierHint,
+      clientUserId,
     });
 
-    if (!response.ok) {
-      const errorData = await response.json().catch(() => ({}));
-      console.error("Shippo tracking error:", errorData);
+    if (!result.ok) {
       return NextResponse.json(
         {
+          success: false,
           error: "Failed to get tracking information",
-          details:
-            (errorData as any).detail ||
-            (errorData as any).message ||
-            "Unknown error",
+          details: result.error || "Unknown error",
+          trackUrl: result.trackUrl || null,
+          provider: result.provider,
+          tracking: toShippoCompatibleTracking(trackingNumber, carrierHint, result),
         },
-        { status: response.status, headers: corsHeaders }
+        { status: 200, headers: corsHeaders }
       );
     }
-
-    const trackingData = await response.json();
 
     return NextResponse.json(
       {
         success: true,
-        tracking: trackingData,
+        provider: result.provider,
+        trackUrl: result.trackUrl || null,
+        tracking: toShippoCompatibleTracking(trackingNumber, carrierHint, result),
       },
       { headers: corsHeaders }
     );
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Error getting tracking info:", error);
     return NextResponse.json(
       {
         error: "Failed to get tracking information",
-        details: error.message || "Unknown error",
+        details: error instanceof Error ? error.message : "Unknown error",
       },
       { status: 500, headers: corsHeaders }
     );
   }
 }
-
-
