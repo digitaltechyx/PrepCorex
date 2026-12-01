@@ -200,6 +200,45 @@ export async function gofoTrack(orderNo: string) {
   return gofoRequest("GET", `/open-api/v2/order/track/${q}`);
 }
 
+/**
+ * Public consignee tracking (no merchant credentials).
+ * Works for production GFUS / YLGE / YT waybills that the UAT merchant track API cannot see.
+ * Same source used by GOFO’s public track pages.
+ */
+export async function gofoPublicTrack(trackingNumber: string): Promise<unknown> {
+  const tn = trackingNumber.trim();
+  if (!tn) throw new Error("Tracking number is required");
+
+  const res = await fetch("https://www.gofoexpress.com/cnee-api/consignee/track/query", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify({ numberList: [tn] }),
+  });
+
+  const text = await res.text();
+  let json: unknown = null;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch {
+    throw new Error(`GOFO public track non-JSON (${res.status}): ${text.slice(0, 300)}`);
+  }
+
+  if (!res.ok) {
+    throw new Error(`GOFO public track HTTP ${res.status}`);
+  }
+  if (!json) {
+    throw new Error("GOFO public track empty response");
+  }
+  return json;
+}
+
+export function gofoPublicTrackUrl(trackingNumber: string): string {
+  return `https://www.gofo.com/us/track?nums=${encodeURIComponent(trackingNumber.trim())}`;
+}
+
 /** PSF NJ warehouse–style shipper for sandbox tests (adjust when GOFO confirms US shipper format). */
 export function defaultPsfShipper(): GofoShipper {
   return {

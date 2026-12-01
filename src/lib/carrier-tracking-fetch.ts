@@ -1,12 +1,12 @@
 /**
  * Route live tracking by carrier:
- * - GOFO → GOFO open API
+ * - GOFO → public GOFO Express track API (fallback: merchant open API)
  * - UPS / USPS / FedEx / DHL → Shippo
  * - Amazon Logistics / TBA → Amazon SP-API Shipping tracking
  */
 
 import { detectCarrier, type DetectedCarrier } from "@/lib/carrier-detect";
-import { gofoTrack } from "@/lib/gofo-api";
+import { gofoPublicTrack, gofoPublicTrackUrl, gofoTrack } from "@/lib/gofo-api";
 import { amazonSpApiGet, getValidAmazonToken } from "@/lib/amazon-sp-api";
 import {
   fetchShippoTracking,
@@ -90,7 +90,11 @@ function normalizeStatusLabel(raw: string | undefined | null): string {
   return formatTrackingStatusLabel(String(raw || "").replace(/\s+/g, "_") || undefined);
 }
 
-function parseGofoTrackPayload(raw: unknown): CarrierTrackFetchResult {
+function parseGofoTrackPayload(
+  raw: unknown,
+  trackingNumber?: string
+): CarrierTrackFetchResult {
+  const trackUrl = trackingNumber ? gofoPublicTrackUrl(trackingNumber) : null;
   const root = asRecord(raw);
   const code = Number(root.code);
   if (Number.isFinite(code) && code !== 200) {
@@ -98,13 +102,19 @@ function parseGofoTrackPayload(raw: unknown): CarrierTrackFetchResult {
       ok: false,
       provider: "gofo",
       error: String(root.msgEn || root.msg || `GOFO track failed (${code})`),
+      trackUrl,
     };
   }
 
   const data = root.data != null ? root.data : raw;
   const payload = Array.isArray(data) ? { list: data } : asRecord(data);
 
+  // Public consignee API: data.success[0].trackEventList
+  const successList = Array.isArray(payload.success) ? payload.success : [];
+  const publicShipment = asRecord(successList[0]);
+
   const listCandidates = [
+    publicShipment.trackEventList,
     payload.trackNodeList,
     payload.trackNodes,
     payload.trackList,
@@ -130,6 +140,7 @@ function parseGofoTrackPayload(raw: unknown): CarrierTrackFetchResult {
         r.status ||
           r.trackStatus ||
           r.nodeStatus ||
+          r.processCode ||
           r.scanType ||
           r.scanCode ||
           r.eventCode ||
@@ -137,7 +148,8 @@ function parseGofoTrackPayload(raw: unknown): CarrierTrackFetchResult {
       ).trim() || null;
     const details =
       String(
-        r.description ||
+        r.processContent ||
+          r.description ||
           r.desc ||
           r.remark ||
           r.remarks ||
@@ -148,7 +160,8 @@ function parseGofoTrackPayload(raw: unknown): CarrierTrackFetchResult {
       ).trim() || null;
     const statusDate =
       String(
-        r.time ||
+        r.processDate ||
+          r.time ||
           r.trackTime ||
           r.scanTime ||
           r.eventTime ||
@@ -158,11 +171,13 @@ function parseGofoTrackPayload(raw: unknown): CarrierTrackFetchResult {
       ).trim() || null;
     const location =
       String(
-        r.location ||
-          r.city ||
+        r.processLocation ||
+          r.location ||
           r.siteName ||
           r.trackLocation ||
-          [r.city, r.state, r.country].filter(Boolean).join(", ")
+          [r.processCity || r.city, r.processProvince || r.state, r.country]
+            .filter(Boolean)
+            .join(", ")
       ).trim() || null;
     if (!status && !details) continue;
     history.push({
@@ -174,12 +189,19 @@ function parseGofoTrackPayload(raw: unknown): CarrierTrackFetchResult {
     });
   }
 
-  // Newest first
-  history.reverse();
+  // Public API is newest-first; merchant track may be oldest-first.
+  if (history.length >= 2) {
+    const first = Date.parse(String(history[0].statusDate || ""));
+    const last = Date.parse(String(history[history.length - 1].statusDate || ""));
+    if (Number.isFinite(first) && Number.isFinite(last) && first < last) {
+      history.reverse();
+    }
+  }
 
   const latest = history[0];
   const topStatus = String(
-    payload.status ||
+    publicShipment.status ||
+      payload.status ||
       payload.trackStatus ||
       payload.orderStatus ||
       latest?.status ||
@@ -187,7 +209,11 @@ function parseGofoTrackPayload(raw: unknown): CarrierTrackFetchResult {
       ""
   ).trim();
   const topDetails = String(
-    payload.statusDesc || payload.message || latest?.statusDetails || ""
+    asRecord(publicShipment.lastTrackEvent).processContent ||
+      payload.statusDesc ||
+      payload.message ||
+      latest?.statusDetails ||
+      ""
   ).trim();
   const label = normalizeStatusLabel(topStatus || topDetails || "In transit");
   const isDelivered = /deliver/i.test(label) || /deliver/i.test(topStatus);
@@ -201,6 +227,7 @@ function parseGofoTrackPayload(raw: unknown): CarrierTrackFetchResult {
       isUnknown: true,
       status: "UNKNOWN",
       statusLabel: "Not found",
+      trackUrl,
     };
   }
 
@@ -213,18 +240,34 @@ function parseGofoTrackPayload(raw: unknown): CarrierTrackFetchResult {
     isDelivered,
     isUnknown: false,
     history: history.length > 0 ? history.slice(0, 40) : undefined,
+    trackUrl,
   };
 }
 
 async function fetchGofoTracking(trackingNumber: string): Promise<CarrierTrackFetchResult> {
+  const tn = trackingNumber.trim();
+  const trackUrl = gofoPublicTrackUrl(tn);
+
+  // Prefer public track: covers production ShipBest/GOFO waybills. Merchant UAT track cannot.
   try {
-    const raw = await gofoTrack(trackingNumber.trim());
-    return parseGofoTrackPayload(raw);
+    const publicRaw = await gofoPublicTrack(tn);
+    const parsed = parseGofoTrackPayload(publicRaw, tn);
+    if (parsed.ok) return parsed;
+  } catch {
+    // fall through to merchant API
+  }
+
+  try {
+    const raw = await gofoTrack(tn);
+    const parsed = parseGofoTrackPayload(raw, tn);
+    if (parsed.ok) return parsed;
+    return { ...parsed, trackUrl: parsed.trackUrl || trackUrl };
   } catch (e) {
     return {
       ok: false,
       provider: "gofo",
       error: e instanceof Error ? e.message : "GOFO track failed",
+      trackUrl,
     };
   }
 }
