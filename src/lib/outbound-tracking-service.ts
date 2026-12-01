@@ -9,7 +9,6 @@ import {
   outboundTrackerDocId,
 } from "@/lib/outbound-tracking";
 import { fetchCarrierTracking } from "@/lib/carrier-tracking-fetch";
-import { detectCarrier } from "@/lib/carrier-detect";
 import {
   parseTrackerLabelPhotos,
   TRACKER_LABEL_PHOTOS_MAX,
