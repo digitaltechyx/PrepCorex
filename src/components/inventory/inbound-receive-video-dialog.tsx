@@ -209,112 +209,114 @@ export function InboundReceiveVideoDialog({
           {!compact ? buttonLabel : null}
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-w-2xl">
-        <DialogHeader>
+      <DialogContent className="flex max-h-[90vh] max-w-2xl flex-col gap-4 overflow-hidden">
+        <DialogHeader className="shrink-0">
           <DialogTitle>Receiving video</DialogTitle>
           <DialogDescription>
             Live warehouse camera and uploaded clips for {productLabel}.
           </DialogDescription>
         </DialogHeader>
 
-        {loading && sessions.length === 0 ? (
-          <div className="flex min-h-48 items-center justify-center text-muted-foreground">
-            <Loader2 className="mr-2 h-5 w-5 animate-spin" />
-            Loading…
-          </div>
-        ) : active ? (
-          <div className="space-y-3">
-            <div className="relative overflow-hidden rounded-xl bg-black">
-              <video
-                ref={liveVideoRef}
-                autoPlay
-                playsInline
-                controls={false}
-                className="aspect-video w-full object-contain"
-              />
-              <Badge className="absolute left-3 top-3 gap-1 bg-red-600 text-white hover:bg-red-600">
-                <Radio className="h-3 w-3" />
-                {active.status === "paused" ? "PAUSED" : "LIVE"}
-              </Badge>
-              {connecting ? (
-                <div className="absolute inset-0 flex items-center justify-center bg-black/50 text-white">
-                  <Loader2 className="mr-2 h-5 w-5 animate-spin" />
-                  Connecting…
-                </div>
-              ) : null}
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain pr-1">
+          {loading && sessions.length === 0 ? (
+            <div className="flex min-h-48 items-center justify-center text-muted-foreground">
+              <Loader2 className="mr-2 h-5 w-5 animate-spin" />
+              Loading…
             </div>
-            <p className="text-sm text-muted-foreground">
-              Session {active.clipNumber} · {active.operatorName} · {active.warehouseLabel}
-            </p>
-            <p className="text-sm text-muted-foreground">Request: {productLabel}</p>
-          </div>
-        ) : watching && playbackUrl ? (
-          <div className="space-y-3">
-            <video
-              key={playbackUrl}
-              controls
-              playsInline
-              className="aspect-video w-full rounded-xl bg-black object-contain"
-              src={playbackUrl}
-            />
-            <p className="text-sm text-muted-foreground">
-              Session {watching.clipNumber} · {watching.operatorName} · {productLabel}
-            </p>
-          </div>
-        ) : sessions.length > 0 ? (
-          <div className="rounded-xl border border-dashed p-8 text-center">
-            <Video className="mx-auto mb-2 h-8 w-8 text-muted-foreground" />
-            <p className="font-medium">Live session ended for {productLabel}</p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              {uploaded.length > 0
-                ? "Choose a session below to watch the uploaded receiving video."
-                : "The warehouse still needs to upload this clip to Drive before it can be watched."}
-            </p>
-          </div>
-        ) : (
-          <div className="rounded-xl border border-dashed p-8 text-center">
-            <Video className="mx-auto mb-2 h-8 w-8 text-muted-foreground" />
-            <p className="font-medium">No live receiving video</p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              This updates automatically when warehouse recording starts.
-            </p>
-          </div>
-        )}
-
-        {sessions.length > 0 ? (
-          <div className="space-y-2">
-            <p className="text-sm font-medium">Sessions</p>
-            {sessions.map((row) => (
-              <div
-                key={row.id}
-                className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2"
-              >
-                <div>
-                  <p className="text-sm font-medium">Session {row.clipNumber}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {new Date(row.startedAt).toLocaleString()} · {row.operatorName}
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  {warehouseCameraSessionHasPlayback(row) ? (
-                    <Button
-                      size="sm"
-                      variant={watchingId === row.id ? "default" : "outline"}
-                      onClick={() => setWatchingId(row.id)}
-                    >
-                      Watch
-                    </Button>
-                  ) : null}
-                  <Badge
-                    variant={isWarehouseCameraSessionActive(row) ? "destructive" : "secondary"}
-                  >
-                    {sessionStatus(row)}
-                  </Badge>
-                </div>
+          ) : active ? (
+            <div className="space-y-3">
+              <div className="relative overflow-hidden rounded-xl bg-black">
+                <video
+                  ref={liveVideoRef}
+                  autoPlay
+                  playsInline
+                  controls={false}
+                  className="aspect-video w-full object-contain"
+                />
+                <Badge className="absolute left-3 top-3 gap-1 bg-red-600 text-white hover:bg-red-600">
+                  <Radio className="h-3 w-3" />
+                  {active.status === "paused" ? "PAUSED" : "LIVE"}
+                </Badge>
+                {connecting ? (
+                  <div className="absolute inset-0 flex items-center justify-center bg-black/50 text-white">
+                    <Loader2 className="mr-2 h-5 w-5 animate-spin" />
+                    Connecting…
+                  </div>
+                ) : null}
               </div>
-            ))}
-          </div>
-        ) : null}
+              <p className="text-sm text-muted-foreground">
+                Session {active.clipNumber} · {active.operatorName} · {active.warehouseLabel}
+              </p>
+              <p className="text-sm text-muted-foreground">Request: {productLabel}</p>
+            </div>
+          ) : watching && playbackUrl ? (
+            <div className="space-y-3">
+              <video
+                key={playbackUrl}
+                controls
+                playsInline
+                className="aspect-video w-full rounded-xl bg-black object-contain"
+                src={playbackUrl}
+              />
+              <p className="text-sm text-muted-foreground">
+                Session {watching.clipNumber} · {watching.operatorName} · {productLabel}
+              </p>
+            </div>
+          ) : sessions.length > 0 ? (
+            <div className="rounded-xl border border-dashed p-8 text-center">
+              <Video className="mx-auto mb-2 h-8 w-8 text-muted-foreground" />
+              <p className="font-medium">Live session ended for {productLabel}</p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                {uploaded.length > 0
+                  ? "Choose a session below to watch the uploaded receiving video."
+                  : "The warehouse still needs to upload this clip to Drive before it can be watched."}
+              </p>
+            </div>
+          ) : (
+            <div className="rounded-xl border border-dashed p-8 text-center">
+              <Video className="mx-auto mb-2 h-8 w-8 text-muted-foreground" />
+              <p className="font-medium">No live receiving video</p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                This updates automatically when warehouse recording starts.
+              </p>
+            </div>
+          )}
+
+          {sessions.length > 0 ? (
+            <div className="space-y-2">
+              <p className="text-sm font-medium">Sessions</p>
+              {sessions.map((row) => (
+                <div
+                  key={row.id}
+                  className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2"
+                >
+                  <div>
+                    <p className="text-sm font-medium">Session {row.clipNumber}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {new Date(row.startedAt).toLocaleString()} · {row.operatorName}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {warehouseCameraSessionHasPlayback(row) ? (
+                      <Button
+                        size="sm"
+                        variant={watchingId === row.id ? "default" : "outline"}
+                        onClick={() => setWatchingId(row.id)}
+                      >
+                        Watch
+                      </Button>
+                    ) : null}
+                    <Badge
+                      variant={isWarehouseCameraSessionActive(row) ? "destructive" : "secondary"}
+                    >
+                      {sessionStatus(row)}
+                    </Badge>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </div>
       </DialogContent>
     </Dialog>
   );
