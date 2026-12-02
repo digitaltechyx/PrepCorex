@@ -3,11 +3,17 @@ export const PROOF_OF_DELIVERY_COLLECTION = "proofOfDeliveryFiles";
 export type ProofOfDeliveryKind = "image" | "video" | "pdf" | "other";
 export type ProofOfDeliveryStatus = "uploading" | "ready" | "failed";
 
+/** Outbound = proof of fulfilment; inbound = inbound evidence on inventory. */
+export type ProofOfDeliveryPurpose = "dispatch" | "inbound";
+
 export type ProofOfDeliveryFile = {
   id: string;
   clientUserId: string;
+  purpose?: ProofOfDeliveryPurpose;
   shipmentRequestId?: string | null;
   shippedId?: string | null;
+  inventoryRequestId?: string | null;
+  inventoryItemId?: string | null;
   orderLabel: string;
   fileName: string;
   mimeType: string;

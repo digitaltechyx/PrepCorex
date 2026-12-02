@@ -115,7 +115,7 @@ export function ProofOfDeliveryDialog({
     } catch (error) {
       toast({
         variant: "destructive",
-        title: "Could not load proof of delivery",
+        title: "Could not load proof of fulfilment",
         description: error instanceof Error ? error.message : "Try again",
       });
     } finally {
@@ -314,7 +314,7 @@ export function ProofOfDeliveryDialog({
   const readyCount = files.filter((f) => f.status === "ready").length;
   const label =
     triggerLabel ||
-    (readyCount > 0 ? `POD (${readyCount})` : canUpload ? "Add POD" : "Proof of delivery");
+    (readyCount > 0 ? `POD (${readyCount})` : canUpload ? "Add POD" : "Proof of fulfilment");
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -331,7 +331,7 @@ export function ProofOfDeliveryDialog({
       </DialogTrigger>
       <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Proof of delivery</DialogTitle>
+          <DialogTitle>Proof of fulfilment</DialogTitle>
           <DialogDescription>
             {orderLabel ? `Order ${orderLabel}` : "Shipment files"}
             {canUpload
@@ -454,7 +454,7 @@ export function ProofOfDeliveryDialog({
             </p>
           ) : files.length === 0 ? (
             <p className="text-sm text-muted-foreground py-4">
-              No proof of delivery files yet.
+              No proof of fulfilment files yet.
             </p>
           ) : (
             <ul className="space-y-2">

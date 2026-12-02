@@ -1564,7 +1564,7 @@ export function ShippedTable({
                     }
                     return (
                       <div className="mt-2">
-                        <div className="text-xs text-muted-foreground mb-1">Proof of delivery</div>
+                        <div className="text-xs text-muted-foreground mb-1">Proof of fulfilment</div>
                         <ProofOfDeliveryDialog
                           clientUserId={clientUserId}
                           shipmentRequestId={ids.shipmentRequestId}
@@ -1672,7 +1672,7 @@ export function ShippedTable({
                   <TableHead className="text-xs sm:text-sm hidden md:table-cell">Last restocked</TableHead>
                   <TableHead className="text-xs sm:text-sm">Status</TableHead>
                   <TableHead className="text-xs sm:text-sm text-center">Tracking</TableHead>
-                  <TableHead className="text-xs sm:text-sm text-center">Proof of delivery</TableHead>
+                  <TableHead className="text-xs sm:text-sm text-center">Proof of fulfilment</TableHead>
                   <TableHead className="text-xs sm:text-sm text-right">Details</TableHead>
                   {admin?.onDeleteShippedOrder || admin?.onCreateInvoice ? (
                     <TableHead className="text-xs sm:text-sm text-right w-12">Actions</TableHead>

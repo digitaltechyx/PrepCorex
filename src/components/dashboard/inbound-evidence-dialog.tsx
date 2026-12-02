@@ -1,0 +1,623 @@
+"use client";
+
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  Camera,
+  Circle,
+  Eye,
+  FileText,
+  Loader2,
+  Square,
+  Trash2,
+  Upload,
+  Video,
+} from "lucide-react";
+import { format } from "date-fns";
+import { useAuth } from "@/hooks/use-auth";
+import { useCollection } from "@/hooks/use-collection";
+import { useToast } from "@/hooks/use-toast";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Label } from "@/components/ui/label";
+import { WarehouseMobileCameraRecorder } from "@/components/warehouse-ops/warehouse-mobile-camera-recorder";
+import { InboundReceiveVideoDialog } from "@/components/inventory/inbound-receive-video-dialog";
+import {
+  deleteProofOfDeliveryFileClient,
+  getProofOfDeliveryViewUrl,
+  listProofOfDeliveryFilesClient,
+  uploadProofOfDeliveryFile,
+} from "@/lib/proof-of-delivery-client";
+import {
+  proofOfDeliveryKindLabel,
+  validateProofOfDeliveryFile,
+  type ProofOfDeliveryFile,
+} from "@/lib/proof-of-delivery";
+import type { WarehouseDoc } from "@/types";
+
+type Props = {
+  clientUserId: string;
+  clientDisplayName: string;
+  inventoryRequestId?: string | null;
+  inventoryItemId?: string | null;
+  productLabel?: string;
+  compact?: boolean;
+  triggerLabel?: string;
+};
+
+function recorderMimeType(): string {
+  if (typeof MediaRecorder === "undefined") return "";
+  const candidates = [
+    "video/webm;codecs=vp9,opus",
+    "video/webm;codecs=vp8,opus",
+    "video/webm",
+    "video/mp4",
+  ];
+  return candidates.find((type) => MediaRecorder.isTypeSupported(type)) || "";
+}
+
+function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function InboundEvidenceDialog({
+  clientUserId,
+  clientDisplayName,
+  inventoryRequestId,
+  inventoryItemId,
+  productLabel,
+  compact = false,
+  triggerLabel,
+}: Props) {
+  const { user } = useAuth();
+  const { toast } = useToast();
+  const fileInputId = useId();
+  const { data: warehouses } = useCollection<WarehouseDoc>("warehouses");
+  const activeWarehouses = useMemo(
+    () => warehouses.filter((w) => w.active !== false),
+    [warehouses]
+  );
+
+  const [open, setOpen] = useState(false);
+  const [warehouseId, setWarehouseId] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [files, setFiles] = useState<ProofOfDeliveryFile[]>([]);
+  const [viewing, setViewing] = useState<{ file: ProofOfDeliveryFile; url: string } | null>(
+    null
+  );
+
+  const previewRef = useRef<HTMLVideoElement | null>(null);
+  const photoVideoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const [recording, setRecording] = useState(false);
+  const [photoArmed, setPhotoArmed] = useState(false);
+
+  const selectedWarehouse = activeWarehouses.find((w) => w.id === warehouseId) || null;
+  const requestId = String(inventoryRequestId || "").trim() || null;
+  const itemId = String(inventoryItemId || "").trim() || null;
+  const canCapture = Boolean(requestId || itemId);
+
+  useEffect(() => {
+    if (!warehouseId && activeWarehouses.length === 1) {
+      setWarehouseId(activeWarehouses[0].id);
+    }
+  }, [activeWarehouses, warehouseId]);
+
+  const stopStream = useCallback(() => {
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    if (previewRef.current) previewRef.current.srcObject = null;
+    if (photoVideoRef.current) photoVideoRef.current.srcObject = null;
+  }, []);
+
+  const refresh = useCallback(async () => {
+    if (!user || !clientUserId || (!requestId && !itemId)) return;
+    setLoading(true);
+    try {
+      const list = await listProofOfDeliveryFilesClient(user, {
+        clientUserId,
+        inventoryRequestId: requestId,
+        inventoryItemId: itemId,
+      });
+      setFiles(list.filter((f) => f.purpose !== "dispatch"));
+    } catch (error) {
+      toast({
+        variant: "destructive",
+        title: "Could not load inbound evidence",
+        description: error instanceof Error ? error.message : "Try again",
+      });
+    } finally {
+      setLoading(false);
+    }
+  }, [user, clientUserId, requestId, itemId, toast]);
+
+  useEffect(() => {
+    if (!open) {
+      stopStream();
+      setRecording(false);
+      setPhotoArmed(false);
+      setViewing(null);
+      return;
+    }
+    void refresh();
+  }, [open, refresh, stopStream]);
+
+  useEffect(() => () => stopStream(), [stopStream]);
+
+  const uploadOne = async (file: File) => {
+    if (!user || !canCapture) return;
+    const err = validateProofOfDeliveryFile(file);
+    if (err) {
+      toast({ variant: "destructive", title: "File not accepted", description: err });
+      return;
+    }
+    setUploading(true);
+    setProgress(0);
+    try {
+      await uploadProofOfDeliveryFile(user, {
+        clientUserId,
+        inventoryRequestId: requestId,
+        inventoryItemId: itemId,
+        purpose: "inbound",
+        file,
+        onProgress: setProgress,
+      });
+      toast({ title: "Uploaded to Google Drive", description: file.name });
+      await refresh();
+    } catch (error) {
+      toast({
+        variant: "destructive",
+        title: "Upload failed",
+        description: error instanceof Error ? error.message : "Try again",
+      });
+    } finally {
+      setUploading(false);
+      setProgress(0);
+    }
+  };
+
+  const startPhotoCamera = async () => {
+    if (!canCapture || uploading || recording) return;
+    try {
+      stopStream();
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: "environment" } },
+        audio: false,
+      });
+      streamRef.current = stream;
+      setPhotoArmed(true);
+      if (photoVideoRef.current) {
+        photoVideoRef.current.srcObject = stream;
+        await photoVideoRef.current.play().catch(() => undefined);
+      }
+    } catch {
+      toast({
+        variant: "destructive",
+        title: "Camera blocked",
+        description: "Allow camera access, or upload a photo file.",
+      });
+    }
+  };
+
+  const capturePhoto = async () => {
+    const video = photoVideoRef.current;
+    if (!video) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth || 1280;
+    canvas.height = video.videoHeight || 720;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, "image/jpeg", 0.92)
+    );
+    stopStream();
+    setPhotoArmed(false);
+    if (!blob) {
+      toast({ variant: "destructive", title: "Could not capture photo" });
+      return;
+    }
+    await uploadOne(
+      new File([blob], `inbound-photo-${Date.now()}.jpg`, { type: "image/jpeg" })
+    );
+  };
+
+  const startRecording = async () => {
+    if (!canCapture || uploading || recording || photoArmed) return;
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      toast({
+        variant: "destructive",
+        title: "Camera unavailable",
+        description: "Upload a video file instead.",
+      });
+      return;
+    }
+    try {
+      stopStream();
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: "environment" } },
+        audio: true,
+      });
+      streamRef.current = stream;
+      if (previewRef.current) {
+        previewRef.current.srcObject = stream;
+        await previewRef.current.play().catch(() => undefined);
+      }
+      const mimeType = recorderMimeType();
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+      chunksRef.current = [];
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) chunksRef.current.push(event.data);
+      };
+      recorder.onstop = () => {
+        const type = recorder.mimeType || "video/webm";
+        const blob = new Blob(chunksRef.current, { type });
+        const extension = type.includes("mp4") ? "mp4" : "webm";
+        stopStream();
+        setRecording(false);
+        void uploadOne(
+          new File([blob], `inbound-video-${Date.now()}.${extension}`, { type })
+        );
+      };
+      recorderRef.current = recorder;
+      recorder.start(1000);
+      setRecording(true);
+    } catch {
+      stopStream();
+      toast({
+        variant: "destructive",
+        title: "Camera blocked",
+        description: "Allow camera and microphone, or upload a video.",
+      });
+    }
+  };
+
+  const stopRecording = () => {
+    if (recorderRef.current && recorderRef.current.state !== "inactive") {
+      recorderRef.current.stop();
+    } else {
+      stopStream();
+      setRecording(false);
+    }
+  };
+
+  const onPickFiles = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const selected = event.target.files ? [...event.target.files] : [];
+    event.target.value = "";
+    for (const file of selected) {
+      await uploadOne(file);
+    }
+  };
+
+  const viewFile = async (file: ProofOfDeliveryFile) => {
+    if (!user || file.status !== "ready") return;
+    try {
+      const url = await getProofOfDeliveryViewUrl(user, file.id);
+      setViewing({ file, url });
+    } catch (error) {
+      toast({
+        variant: "destructive",
+        title: "Could not open file",
+        description: error instanceof Error ? error.message : "Try again",
+      });
+    }
+  };
+
+  const removeFile = async (file: ProofOfDeliveryFile) => {
+    if (!user) return;
+    try {
+      await deleteProofOfDeliveryFileClient(user, file.id);
+      toast({ title: "Removed from list" });
+      await refresh();
+    } catch (error) {
+      toast({
+        variant: "destructive",
+        title: "Could not remove",
+        description: error instanceof Error ? error.message : "Try again",
+      });
+    }
+  };
+
+  const readyCount = files.filter((f) => f.status === "ready").length;
+  const label =
+    triggerLabel ||
+    (readyCount > 0 ? `Evidence (${readyCount})` : "Inbound Evidence");
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className={compact ? "h-8 shrink-0 gap-1 text-xs" : "h-7 shrink-0 gap-1 text-xs"}
+        >
+          <FileText className="h-3.5 w-3.5" />
+          {label}
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Inbound Evidence</DialogTitle>
+          <DialogDescription>
+            {productLabel ? productLabel : "Inventory item"}
+            {requestId ? ` · request ${requestId.slice(0, 8)}…` : ""}
+            {" — live receive session, record video, take pictures, or upload files."}
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-2 rounded-md border p-3">
+          <Label className="text-xs uppercase tracking-wide text-muted-foreground">
+            Warehouse (for live session)
+          </Label>
+          <Select value={warehouseId || undefined} onValueChange={setWarehouseId}>
+            <SelectTrigger>
+              <SelectValue placeholder="Select warehouse" />
+            </SelectTrigger>
+            <SelectContent>
+              {activeWarehouses.map((w) => (
+                <SelectItem key={w.id} value={w.id}>
+                  {w.code || w.name || w.id}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {requestId && selectedWarehouse ? (
+            <div className="pt-2 space-y-2">
+              <WarehouseMobileCameraRecorder
+                jobType="receive"
+                clientUserId={clientUserId}
+                clientDisplayName={clientDisplayName}
+                inventoryRequestIds={[requestId]}
+                warehouseId={selectedWarehouse.id}
+                warehouseLabel={selectedWarehouse.code || selectedWarehouse.name || selectedWarehouse.id}
+              />
+              <InboundReceiveVideoDialog
+                requestId={requestId}
+                clientUserId={clientUserId}
+                triggerLabel="Watch live / uploaded receive video"
+              />
+            </div>
+          ) : (
+            <p className="text-xs text-muted-foreground pt-1">
+              {requestId
+                ? "Select a warehouse to start a live receive session."
+                : "Live receive needs an inbound request id on this row. You can still capture photos/files below."}
+            </p>
+          )}
+        </div>
+
+        {canCapture ? (
+          <div className="space-y-3 rounded-md border p-3">
+            <p className="text-xs text-muted-foreground">
+              Take a photo, record a short video, or upload pictures / videos / PDF / Office files to
+              Google Drive.
+            </p>
+            <video
+              ref={photoVideoRef}
+              className={photoArmed ? "w-full max-h-48 rounded-md bg-black" : "hidden"}
+              muted
+              playsInline
+            />
+            <video
+              ref={previewRef}
+              className={recording ? "w-full max-h-48 rounded-md bg-black" : "hidden"}
+              muted
+              playsInline
+            />
+            <div className="flex flex-wrap gap-2">
+              {photoArmed ? (
+                <>
+                  <Button type="button" size="sm" onClick={() => void capturePhoto()} disabled={uploading}>
+                    <Camera className="mr-1.5 h-3.5 w-3.5" />
+                    Capture
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      stopStream();
+                      setPhotoArmed(false);
+                    }}
+                  >
+                    Cancel camera
+                  </Button>
+                </>
+              ) : recording ? (
+                <Button type="button" size="sm" variant="destructive" onClick={stopRecording}>
+                  <Square className="mr-1.5 h-3.5 w-3.5" />
+                  Stop recording
+                </Button>
+              ) : (
+                <>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={uploading}
+                    onClick={() => void startPhotoCamera()}
+                  >
+                    <Camera className="mr-1.5 h-3.5 w-3.5" />
+                    Take picture
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={uploading}
+                    onClick={() => void startRecording()}
+                  >
+                    <Circle className="mr-1.5 h-3.5 w-3.5 fill-red-500 text-red-500" />
+                    Record video
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={uploading}
+                    onClick={() => document.getElementById(fileInputId)?.click()}
+                  >
+                    <Upload className="mr-1.5 h-3.5 w-3.5" />
+                    Upload files
+                  </Button>
+                  <input
+                    id={fileInputId}
+                    type="file"
+                    className="hidden"
+                    multiple
+                    accept="image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,application/pdf"
+                    onChange={(e) => void onPickFiles(e)}
+                  />
+                </>
+              )}
+            </div>
+            {uploading ? (
+              <p className="text-xs text-muted-foreground flex items-center gap-2">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                Uploading to Google Drive… {progress}%
+              </p>
+            ) : null}
+          </div>
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            This row has no inbound request or inventory item id to attach evidence to.
+          </p>
+        )}
+
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <p className="text-sm font-medium">Uploaded files</p>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-7 text-xs"
+              disabled={loading}
+              onClick={() => void refresh()}
+            >
+              Refresh
+            </Button>
+          </div>
+          {loading ? (
+            <p className="text-sm text-muted-foreground flex items-center gap-2 py-4">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Loading…
+            </p>
+          ) : files.length === 0 ? (
+            <p className="text-sm text-muted-foreground py-4">No inbound evidence files yet.</p>
+          ) : (
+            <ul className="space-y-2">
+              {files.map((file) => (
+                <li
+                  key={file.id}
+                  className="flex items-start justify-between gap-2 rounded-md border p-2 text-sm"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <p className="font-medium truncate">{file.fileName}</p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge variant="outline" className="text-[10px]">
+                        {proofOfDeliveryKindLabel(file.kind)}
+                      </Badge>
+                      <Badge variant="outline" className="text-[10px]">
+                        {file.status}
+                      </Badge>
+                      <span className="text-[11px] text-muted-foreground">
+                        {formatBytes(file.sizeBytes)}
+                        {file.createdAt
+                          ? ` · ${format(new Date(file.createdAt), "MMM d, h:mm a")}`
+                          : ""}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 gap-1">
+                    {file.status === "ready" ? (
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        className="h-8 w-8"
+                        title="View"
+                        onClick={() => void viewFile(file)}
+                      >
+                        {file.kind === "video" ? (
+                          <Video className="h-4 w-4" />
+                        ) : (
+                          <Eye className="h-4 w-4" />
+                        )}
+                      </Button>
+                    ) : null}
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="ghost"
+                      className="h-8 w-8 text-destructive"
+                      title="Remove from list"
+                      onClick={() => void removeFile(file)}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        {viewing ? (
+          <div className="space-y-2 rounded-md border p-2">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-sm font-medium truncate">{viewing.file.fileName}</p>
+              <Button type="button" size="sm" variant="outline" onClick={() => setViewing(null)}>
+                Close preview
+              </Button>
+            </div>
+            {viewing.file.kind === "image" ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={viewing.url}
+                alt={viewing.file.fileName}
+                className="w-full max-h-72 rounded-md object-contain bg-muted"
+              />
+            ) : viewing.file.kind === "video" ? (
+              <video
+                key={viewing.url}
+                src={viewing.url}
+                controls
+                className="w-full max-h-72 rounded-md bg-black"
+              />
+            ) : (
+              <iframe
+                title={viewing.file.fileName}
+                src={viewing.url}
+                className="w-full h-72 rounded-md border bg-white"
+              />
+            )}
+          </div>
+        ) : null}
+      </DialogContent>
+    </Dialog>
+  );
+}

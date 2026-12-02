@@ -124,13 +124,14 @@ export async function ensureWarehouseVideoFolder(input: {
   return { folderId: parentId, storagePath: parts.join("/") };
 }
 
-export const PROOF_OF_DELIVERY_ROOT = "PrepCorex Proof of Delivery";
+export const PROOF_OF_DELIVERY_ROOT = "PrepCorex Proof of Fulfilment";
+export const INBOUND_EVIDENCE_ROOT = "PrepCorex Inbound Evidence";
 
 /**
  * Drive path:
- * PrepCorex Proof of Delivery
+ * PrepCorex Proof of Fulfilment | PrepCorex Inbound Evidence
  * / {client}
- *   / {order id}
+ *   / {order or request id}
  *     / {YYYY}/{MM}/{DD}
  *       / file
  */
@@ -141,11 +142,14 @@ export async function ensureProofOfDeliveryFolder(input: {
   year: string;
   month: string;
   day: string;
+  /** Defaults to outbound proof of fulfilment root. */
+  rootFolderName?: string;
 }): Promise<{ folderId: string; storagePath: string }> {
   let parentId = process.env.GOOGLE_DRIVE_VIDEO_FOLDER_ID || "root";
   const parts: string[] = [];
-  parentId = await ensureFolder(input.drive, parentId, PROOF_OF_DELIVERY_ROOT);
-  parts.push(PROOF_OF_DELIVERY_ROOT);
+  const rootName = input.rootFolderName || PROOF_OF_DELIVERY_ROOT;
+  parentId = await ensureFolder(input.drive, parentId, rootName);
+  parts.push(rootName);
 
   const folderNames = [
     input.clientLabel,

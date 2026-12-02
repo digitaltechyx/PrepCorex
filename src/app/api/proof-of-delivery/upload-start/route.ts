@@ -3,6 +3,7 @@ import { adminDb } from "@/lib/firebase-admin";
 import {
   ensureProofOfDeliveryFolder,
   getGoogleDriveClient,
+  INBOUND_EVIDENCE_ROOT,
   startGoogleDriveResumableVideoUpload,
 } from "@/lib/google-drive-video-server";
 import {
@@ -35,6 +36,12 @@ export async function POST(request: NextRequest) {
   const clientUserId = String(body.clientUserId || "").trim();
   const shipmentRequestId = String(body.shipmentRequestId || "").trim();
   const shippedId = String(body.shippedId || "").trim();
+  const inventoryRequestId = String(body.inventoryRequestId || "").trim();
+  const inventoryItemId = String(body.inventoryItemId || "").trim();
+  const purpose =
+    String(body.purpose || "").trim() === "inbound" || inventoryRequestId || inventoryItemId
+      ? "inbound"
+      : "dispatch";
   const fileName = String(body.fileName || "file").trim().slice(0, 180) || "file";
   const mimeType = String(body.mimeType || "application/octet-stream").slice(0, 120);
   const sizeBytes = Math.max(0, Math.floor(Number(body.sizeBytes) || 0));
@@ -42,9 +49,12 @@ export async function POST(request: NextRequest) {
   if (!clientUserId) {
     return NextResponse.json({ error: "clientUserId is required" }, { status: 400 });
   }
-  if (!shipmentRequestId && !shippedId) {
+  if (!shipmentRequestId && !shippedId && !inventoryRequestId && !inventoryItemId) {
     return NextResponse.json(
-      { error: "shipmentRequestId or shippedId is required" },
+      {
+        error:
+          "shipmentRequestId, shippedId, inventoryRequestId, or inventoryItemId is required",
+      },
       { status: 400 }
     );
   }
@@ -68,7 +78,13 @@ export async function POST(request: NextRequest) {
     const clientData = clientSnap.data() || {};
     const clientLabel =
       String(clientData.name || clientData.email || clientUserId).trim() || clientUserId;
-    const orderLabel = (shipmentRequestId || shippedId || "order").slice(0, 80);
+    const orderLabel = (
+      shipmentRequestId ||
+      shippedId ||
+      inventoryRequestId ||
+      inventoryItemId ||
+      "order"
+    ).slice(0, 80);
     const calendar = proofOfDeliveryCalendarParts();
     const kind = proofOfDeliveryKindFromMime(mimeType, fileName);
 
@@ -80,6 +96,7 @@ export async function POST(request: NextRequest) {
       year: calendar.year,
       month: calendar.month,
       day: calendar.day,
+      rootFolderName: purpose === "inbound" ? INBOUND_EVIDENCE_ROOT : undefined,
     });
 
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
@@ -93,15 +110,21 @@ export async function POST(request: NextRequest) {
       mimeType,
       sizeBytes,
       origin: request.headers.get("origin") || request.nextUrl.origin,
-      description: `PrepCorex proof of delivery · ${orderLabel}`,
+      description:
+        purpose === "inbound"
+          ? `PrepCorex inbound evidence · ${orderLabel}`
+          : `PrepCorex proof of fulfilment · ${orderLabel}`,
     });
 
     const ref = adminDb().collection(PROOF_OF_DELIVERY_COLLECTION).doc();
     const FieldValue = adminFieldValue();
     const payload = {
       clientUserId,
+      purpose,
       shipmentRequestId: shipmentRequestId || null,
       shippedId: shippedId || null,
+      inventoryRequestId: inventoryRequestId || null,
+      inventoryItemId: inventoryItemId || null,
       orderLabel,
       fileName: safeBase,
       mimeType,

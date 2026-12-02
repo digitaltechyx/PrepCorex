@@ -20,6 +20,12 @@ export async function GET(request: NextRequest) {
     request.nextUrl.searchParams.get("shipmentRequestId") || ""
   ).trim();
   const shippedId = String(request.nextUrl.searchParams.get("shippedId") || "").trim();
+  const inventoryRequestId = String(
+    request.nextUrl.searchParams.get("inventoryRequestId") || ""
+  ).trim();
+  const inventoryItemId = String(
+    request.nextUrl.searchParams.get("inventoryItemId") || ""
+  ).trim();
 
   if (!clientUserId) {
     return NextResponse.json({ error: "clientUserId is required" }, { status: 400 });
@@ -27,9 +33,12 @@ export async function GET(request: NextRequest) {
   if (!access.auth.isAdmin && access.auth.uid !== clientUserId) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
-  if (!shipmentRequestId && !shippedId) {
+  if (!shipmentRequestId && !shippedId && !inventoryRequestId && !inventoryItemId) {
     return NextResponse.json(
-      { error: "shipmentRequestId or shippedId is required" },
+      {
+        error:
+          "shipmentRequestId, shippedId, inventoryRequestId, or inventoryItemId is required",
+      },
       { status: 400 }
     );
   }
@@ -39,6 +48,8 @@ export async function GET(request: NextRequest) {
       clientUserId,
       shipmentRequestId: shipmentRequestId || null,
       shippedId: shippedId || null,
+      inventoryRequestId: inventoryRequestId || null,
+      inventoryItemId: inventoryItemId || null,
     });
     const visible = access.auth.isAdmin
       ? files

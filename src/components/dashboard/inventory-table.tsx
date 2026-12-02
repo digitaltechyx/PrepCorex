@@ -44,6 +44,7 @@ import { AddInboundTrackingDialog } from "@/components/inventory/add-inbound-tra
 import { InboundTrackingDetailDialog } from "@/components/inventory/inbound-tracking-detail-dialog";
 import { InboundTrackingStatusCell } from "@/components/inventory/inbound-tracking-status-cell";
 import { InboundReceiveVideoDialog } from "@/components/inventory/inbound-receive-video-dialog";
+import { InboundEvidenceDialog } from "@/components/dashboard/inbound-evidence-dialog";
 import { ActiveReceiveLiveBanner } from "@/components/inventory/active-receive-live-banner";
 import { useWarehouseCameraSessions } from "@/hooks/use-warehouse-camera-sessions";
 import {
@@ -2783,6 +2784,19 @@ export function InventoryTable({
                           triggerLabel="Watch receiving video"
                         />
                       ) : null}
+                      {hasAdminActions && effectiveUserId ? (
+                        <InboundEvidenceDialog
+                          clientUserId={String(effectiveUserId)}
+                          clientDisplayName={effectiveUserName}
+                          inventoryRequestId={inboundVideoRequestId(item as any)}
+                          inventoryItemId={
+                            (item as any).isRequest
+                              ? null
+                              : String((item as any).id || "").trim() || null
+                          }
+                          productLabel={String(item.productName || "")}
+                        />
+                      ) : null}
                     </div>
                   ) : null}
               </div>
@@ -2819,6 +2833,11 @@ export function InventoryTable({
                 <TableHead className="text-xs sm:text-sm">Status</TableHead>
                 <TableHead className="text-xs sm:text-sm text-center w-[88px]">Tracking</TableHead>
                 <TableHead className="text-xs sm:text-sm text-center w-[72px]">History</TableHead>
+                {hasAdminActions && (
+                  <TableHead className="text-xs sm:text-sm text-center min-w-[8.5rem]">
+                    Inbound Evidence
+                  </TableHead>
+                )}
                 {hasAdminActions && (
                   <TableHead className="text-xs sm:text-sm text-right">Actions</TableHead>
                 )}
@@ -3143,6 +3162,22 @@ export function InventoryTable({
                       )}
                     </TableCell>
                     {hasAdminActions && (
+                      <TableCell className="text-center whitespace-nowrap">
+                        <InboundEvidenceDialog
+                          clientUserId={String(effectiveUserId || "")}
+                          clientDisplayName={effectiveUserName}
+                          inventoryRequestId={inboundVideoRequestId(item as any)}
+                          inventoryItemId={
+                            (item as any).isRequest
+                              ? null
+                              : String((item as any).id || "").trim() || null
+                          }
+                          productLabel={String(item.productName || "")}
+                          compact
+                        />
+                      </TableCell>
+                    )}
+                    {hasAdminActions && (
                       <TableCell className="whitespace-nowrap text-right">
                         {!(item as any).isRequest ? (
                           <div className="inline-flex items-center gap-1">
@@ -3212,7 +3247,7 @@ export function InventoryTable({
                 })
               ) : (
                 <TableRow>
-                  <TableCell colSpan={hasAdminActions ? 12 : 11} className="text-center py-8">
+                  <TableCell colSpan={hasAdminActions ? 13 : 11} className="text-center py-8">
                     <div className="text-xs sm:text-sm text-gray-500">
                       {combinedData.length === 0 ? "No inventory items or requests found." : "No items match your search criteria."}
                     </div>

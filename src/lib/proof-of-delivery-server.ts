@@ -49,11 +49,22 @@ export function serializeProofOfDeliveryFile(
 ): ProofOfDeliveryFile {
   const kind = (String(data.kind || "") as ProofOfDeliveryKind) || "other";
   const status = (String(data.status || "") as ProofOfDeliveryStatus) || "uploading";
+  const purposeRaw = String(data.purpose || "").trim();
+  const purpose =
+    purposeRaw === "inbound" || purposeRaw === "dispatch"
+      ? purposeRaw
+      : data.inventoryRequestId || data.inventoryItemId
+        ? "inbound"
+        : "dispatch";
   return {
     id,
     clientUserId: String(data.clientUserId || ""),
+    purpose,
     shipmentRequestId: data.shipmentRequestId != null ? String(data.shipmentRequestId) : null,
     shippedId: data.shippedId != null ? String(data.shippedId) : null,
+    inventoryRequestId:
+      data.inventoryRequestId != null ? String(data.inventoryRequestId) : null,
+    inventoryItemId: data.inventoryItemId != null ? String(data.inventoryItemId) : null,
     orderLabel: String(data.orderLabel || "Order"),
     fileName: String(data.fileName || "file"),
     mimeType: String(data.mimeType || "application/octet-stream"),
@@ -126,11 +137,15 @@ export async function listProofOfDeliveryFiles(input: {
   clientUserId: string;
   shipmentRequestId?: string | null;
   shippedId?: string | null;
+  inventoryRequestId?: string | null;
+  inventoryItemId?: string | null;
 }): Promise<ProofOfDeliveryFile[]> {
   const clientUserId = String(input.clientUserId || "").trim();
   if (!clientUserId) return [];
   const shipmentRequestId = String(input.shipmentRequestId || "").trim();
   const shippedId = String(input.shippedId || "").trim();
+  const inventoryRequestId = String(input.inventoryRequestId || "").trim();
+  const inventoryItemId = String(input.inventoryItemId || "").trim();
   const col = adminDb().collection(PROOF_OF_DELIVERY_COLLECTION);
   const byId = new Map<string, ProofOfDeliveryFile>();
 
@@ -148,7 +163,21 @@ export async function listProofOfDeliveryFiles(input: {
       if (row.clientUserId === clientUserId) byId.set(row.id, row);
     }
   }
-  if (!shipmentRequestId && !shippedId) {
+  if (inventoryRequestId) {
+    const snap = await col.where("inventoryRequestId", "==", inventoryRequestId).limit(100).get();
+    for (const doc of snap.docs) {
+      const row = serializeProofOfDeliveryFile(doc.id, doc.data());
+      if (row.clientUserId === clientUserId) byId.set(row.id, row);
+    }
+  }
+  if (inventoryItemId) {
+    const snap = await col.where("inventoryItemId", "==", inventoryItemId).limit(100).get();
+    for (const doc of snap.docs) {
+      const row = serializeProofOfDeliveryFile(doc.id, doc.data());
+      if (row.clientUserId === clientUserId) byId.set(row.id, row);
+    }
+  }
+  if (!shipmentRequestId && !shippedId && !inventoryRequestId && !inventoryItemId) {
     const snap = await col.where("clientUserId", "==", clientUserId).limit(100).get();
     for (const doc of snap.docs) {
       byId.set(doc.id, serializeProofOfDeliveryFile(doc.id, doc.data()));
