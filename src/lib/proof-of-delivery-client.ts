@@ -1,6 +1,7 @@
 import type { User } from "firebase/auth";
 import type { ProofOfDeliveryFile } from "@/lib/proof-of-delivery";
 import { proofOfDeliveryFileUrl } from "@/lib/proof-of-delivery";
+import { compressEvidenceFile } from "@/lib/evidence-file-compression";
 
 async function podFetch<T>(
   user: User,
@@ -62,6 +63,11 @@ export async function uploadProofOfDeliveryFile(
     onProgress?: (percent: number) => void;
   }
 ): Promise<ProofOfDeliveryFile> {
+  // Compress before asking Drive for an upload URL so size/mime match the bytes we PUT.
+  input.onProgress?.(2);
+  const { file } = await compressEvidenceFile(input.file);
+  input.onProgress?.(8);
+
   const start = await podFetch<{
     uploadUrl: string;
     file: ProofOfDeliveryFile;
@@ -74,9 +80,9 @@ export async function uploadProofOfDeliveryFile(
       inventoryRequestId: input.inventoryRequestId || null,
       inventoryItemId: input.inventoryItemId || null,
       purpose: input.purpose || null,
-      fileName: input.file.name,
-      mimeType: input.file.type || "application/octet-stream",
-      sizeBytes: input.file.size,
+      fileName: file.name,
+      mimeType: file.type || "application/octet-stream",
+      sizeBytes: file.size,
     }),
   });
 
@@ -86,16 +92,18 @@ export async function uploadProofOfDeliveryFile(
       xhr.open("PUT", start.uploadUrl);
       xhr.setRequestHeader(
         "Content-Type",
-        input.file.type || "application/octet-stream"
+        file.type || "application/octet-stream"
       );
       xhr.setRequestHeader(
         "Content-Range",
-        `bytes 0-${Math.max(0, input.file.size - 1)}/${input.file.size}`
+        `bytes 0-${Math.max(0, file.size - 1)}/${file.size}`
       );
       xhr.timeout = 30 * 60 * 1000;
       xhr.upload.onprogress = (event) => {
         if (event.lengthComputable) {
-          input.onProgress?.(Math.round((event.loaded / event.total) * 100));
+          // Reserve ~0–8% for compression; map upload into 8–100.
+          const uploadPct = Math.round((event.loaded / event.total) * 92);
+          input.onProgress?.(Math.min(100, 8 + uploadPct));
         }
       };
       xhr.onerror = () =>
@@ -119,7 +127,7 @@ export async function uploadProofOfDeliveryFile(
           );
         }
       };
-      xhr.send(input.file);
+      xhr.send(file);
     });
     input.onProgress?.(100);
     const completed = await podFetch<{ file: ProofOfDeliveryFile }>(

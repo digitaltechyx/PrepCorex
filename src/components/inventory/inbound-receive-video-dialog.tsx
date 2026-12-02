@@ -28,7 +28,8 @@ import {
 } from "@/lib/warehouse-camera-types";
 
 type Props = {
-  requestId: string;
+  /** When omitted, lists this client’s receive sessions (admin ad-hoc evidence). */
+  requestId?: string;
   clientUserId?: string;
   compact?: boolean;
   triggerLabel?: string;
@@ -116,7 +117,7 @@ export function InboundReceiveVideoDialog({
     if (!activeOnly) setLoading(true);
     try {
       const rows = await listWarehouseCameraSessions(user, {
-        requestId,
+        ...(requestId ? { requestId } : {}),
         clientUserId,
         jobType: "receive",
         activeOnly,

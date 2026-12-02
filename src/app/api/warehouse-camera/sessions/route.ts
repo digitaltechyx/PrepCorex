@@ -173,7 +173,9 @@ export async function POST(request: NextRequest) {
       { status: 400 }
     );
   }
-  if (jobType === "receive" && inventoryRequestIds.length === 0) {
+  // Ops receive still needs an inbound request; admins may start ad-hoc live evidence
+  // sessions from Inventory without a pending inbound (requestSummaries supplied).
+  if (jobType === "receive" && inventoryRequestIds.length === 0 && !auth.isAdmin) {
     return NextResponse.json(
       { error: "Inbound request is required for receive recording" },
       { status: 400 }
@@ -218,24 +220,47 @@ export async function POST(request: NextRequest) {
     ];
     inventoryRequestLabels = inventoryRequestSummaries.map(warehouseCameraRequestLabel);
   } else if (jobType === "receive") {
-    const requestSnaps = await Promise.all(
-      inventoryRequestIds.map((id) =>
-        adminDb().collection("users").doc(clientUserId).collection("inventoryRequests").doc(id).get()
-      )
-    );
-    if (requestSnaps.some((snap) => !snap.exists)) {
-      return NextResponse.json(
-        { error: "One or more inbound requests were not found for this client" },
-        { status: 404 }
+    if (inventoryRequestIds.length === 0) {
+      const clientSummaries = Array.isArray(body.requestSummaries)
+        ? (body.requestSummaries as WarehouseCameraRequestSummary[])
+        : [];
+      inventoryRequestSummaries =
+        clientSummaries.length > 0
+          ? clientSummaries.map((row, index) =>
+              summarizeWarehouseCameraRequest(row, String(row?.id || `admin-evidence-${index}`))
+            )
+          : [
+              summarizeWarehouseCameraRequest(
+                {
+                  id: "admin-evidence",
+                  productName: String(body.clientDisplayName || "Inbound evidence"),
+                  sku: null,
+                  quantity: 0,
+                },
+                "admin-evidence"
+              ),
+            ];
+      inventoryRequestLabels = inventoryRequestSummaries.map(warehouseCameraRequestLabel);
+    } else {
+      const requestSnaps = await Promise.all(
+        inventoryRequestIds.map((id) =>
+          adminDb().collection("users").doc(clientUserId).collection("inventoryRequests").doc(id).get()
+        )
       );
+      if (requestSnaps.some((snap) => !snap.exists)) {
+        return NextResponse.json(
+          { error: "One or more inbound requests were not found for this client" },
+          { status: 404 }
+        );
+      }
+      inventoryRequestSummaries = requestSnaps.map((snap, index) =>
+        summarizeWarehouseCameraRequest(
+          { id: inventoryRequestIds[index], ...(snap.data() ?? {}) },
+          inventoryRequestIds[index]
+        )
+      );
+      inventoryRequestLabels = inventoryRequestSummaries.map(warehouseCameraRequestLabel);
     }
-    inventoryRequestSummaries = requestSnaps.map((snap, index) =>
-      summarizeWarehouseCameraRequest(
-        { id: inventoryRequestIds[index], ...(snap.data() ?? {}) },
-        inventoryRequestIds[index]
-      )
-    );
-    inventoryRequestLabels = inventoryRequestSummaries.map(warehouseCameraRequestLabel);
   } else {
     const shipmentSnaps = await Promise.all(
       shipmentRequestIds.map((id) =>

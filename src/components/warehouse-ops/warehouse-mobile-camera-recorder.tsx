@@ -276,15 +276,19 @@ export function WarehouseMobileCameraRecorder({
     useState<HandsFreeStopMethod | null>(null);
 
   const refreshLists = useCallback(async () => {
-    if (!user || linkedIds.length === 0) return;
+    if (!user) return;
     const [local, remote] = await Promise.all([
-      isOutbound
-        ? listLocalWarehouseCameraClipsByShipment(linkedIds)
-        : listLocalWarehouseCameraClips(linkedIds),
+      linkedIds.length === 0
+        ? Promise.resolve([] as LocalWarehouseCameraClip[])
+        : isOutbound
+          ? listLocalWarehouseCameraClipsByShipment(linkedIds)
+          : listLocalWarehouseCameraClips(linkedIds),
       listWarehouseCameraSessions(user, {
-        ...(isOutbound
-          ? { shipmentRequestId: linkedIds[0] }
-          : { requestId: linkedIds[0] }),
+        ...(linkedIds.length > 0
+          ? isOutbound
+            ? { shipmentRequestId: linkedIds[0] }
+            : { requestId: linkedIds[0] }
+          : {}),
         clientUserId,
         jobType,
       }),
@@ -694,7 +698,11 @@ export function WarehouseMobileCameraRecorder({
         clientDisplayName,
         inventoryRequestIds: isOutbound ? [] : inventoryRequestIds,
         shipmentRequestIds: isOutbound ? shipmentRequestIds : [],
-        requestSummaries: isOutbound ? requestSummaries : undefined,
+        // Outbound always sends summaries; inbound admins may start without request ids.
+        requestSummaries:
+          isOutbound || (inventoryRequestIds.length === 0 && requestSummaries.length > 0)
+            ? requestSummaries
+            : undefined,
         warehouseId,
         warehouseLabel,
         clipNumber: Math.max(serverSessions.length, localClips.length) + 1,

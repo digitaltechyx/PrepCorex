@@ -118,9 +118,13 @@ export function InboundEvidenceDialog({
   const canCapture = Boolean(requestId || itemId);
 
   useEffect(() => {
-    if (!warehouseId && activeWarehouses.length === 1) {
-      setWarehouseId(activeWarehouses[0].id);
-    }
+    if (warehouseId || activeWarehouses.length === 0) return;
+    const nj02 = activeWarehouses.find((w) => {
+      const code = String(w.code || "").trim().toLowerCase();
+      const name = String(w.name || "").trim().toLowerCase();
+      return code === "nj02" || name === "nj02" || code.includes("nj02") || name.includes("nj02");
+    });
+    setWarehouseId((nj02 || activeWarehouses[0]).id);
   }, [activeWarehouses, warehouseId]);
 
   const stopStream = useCallback(() => {
@@ -229,7 +233,7 @@ export function InboundEvidenceDialog({
     if (!ctx) return;
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
     const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob(resolve, "image/jpeg", 0.92)
+      canvas.toBlob(resolve, "image/jpeg", 0.7)
     );
     stopStream();
     setPhotoArmed(false);
@@ -384,27 +388,37 @@ export function InboundEvidenceDialog({
               ))}
             </SelectContent>
           </Select>
-          {requestId && selectedWarehouse ? (
+          {selectedWarehouse ? (
             <div className="pt-2 space-y-2">
               <WarehouseMobileCameraRecorder
                 jobType="receive"
                 clientUserId={clientUserId}
                 clientDisplayName={clientDisplayName}
-                inventoryRequestIds={[requestId]}
+                inventoryRequestIds={requestId ? [requestId] : []}
+                requestSummaries={
+                  requestId
+                    ? undefined
+                    : [
+                        {
+                          id: itemId || `admin-evidence-${clientUserId}`,
+                          productName: productLabel || "Inbound evidence",
+                          sku: null,
+                          quantity: 0,
+                        },
+                      ]
+                }
                 warehouseId={selectedWarehouse.id}
                 warehouseLabel={selectedWarehouse.code || selectedWarehouse.name || selectedWarehouse.id}
               />
               <InboundReceiveVideoDialog
-                requestId={requestId}
+                requestId={requestId || undefined}
                 clientUserId={clientUserId}
                 triggerLabel="Watch live / uploaded receive video"
               />
             </div>
           ) : (
             <p className="text-xs text-muted-foreground pt-1">
-              {requestId
-                ? "Select a warehouse to start a live receive session."
-                : "Live receive needs an inbound request id on this row. You can still capture photos/files below."}
+              Select a warehouse to start a live receive session.
             </p>
           )}
         </div>
@@ -412,8 +426,8 @@ export function InboundEvidenceDialog({
         {canCapture ? (
           <div className="space-y-3 rounded-md border p-3">
             <p className="text-xs text-muted-foreground">
-              Take a photo, record a short video, or upload pictures / videos / PDF / Office files to
-              Google Drive.
+              Take a photo, record a short video, or upload pictures / videos / PDF / Office files.
+              Files are compressed as much as possible before Google Drive upload.
             </p>
             <video
               ref={photoVideoRef}

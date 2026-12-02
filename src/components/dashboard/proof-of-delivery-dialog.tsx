@@ -202,7 +202,7 @@ export function ProofOfDeliveryDialog({
     if (!ctx) return;
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
     const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob(resolve, "image/jpeg", 0.92)
+      canvas.toBlob(resolve, "image/jpeg", 0.7)
     );
     stopStream();
     setPhotoArmed(false);
@@ -335,7 +335,7 @@ export function ProofOfDeliveryDialog({
           <DialogDescription>
             {orderLabel ? `Order ${orderLabel}` : "Shipment files"}
             {canUpload
-              ? " — photos, videos, PDFs and other files go to Google Drive. Client can view them here."
+              ? " — photos, videos, PDFs and other files are compressed then uploaded to Google Drive. Client can view them here."
               : " — files uploaded by PrepCorex for this shipment."}
           </DialogDescription>
         </DialogHeader>
