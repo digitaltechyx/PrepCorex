@@ -71,6 +71,11 @@ type Props = {
   warehouseId: string;
   warehouseLabel: string;
   onRecordingChange?: (active: boolean) => void;
+  /**
+   * Admin Inbound Evidence: short copy, hide ops instructions, and only show
+   * recent clips for this request (not full product/client history).
+   */
+  adminCompact?: boolean;
 };
 
 type CameraFacingMode = "environment" | "user";
@@ -207,6 +212,10 @@ function statusLabel(status: WarehouseCameraSession["status"]): string {
   return "Discarded";
 }
 
+/** Admin dialog: only clips started in the last hour for this request. */
+const ADMIN_HISTORY_WINDOW_MS = 60 * 60 * 1000;
+const ADMIN_HISTORY_LIMIT = 3;
+
 export function WarehouseMobileCameraRecorder({
   jobType = "receive",
   clientUserId,
@@ -217,12 +226,21 @@ export function WarehouseMobileCameraRecorder({
   warehouseId,
   warehouseLabel,
   onRecordingChange,
+  adminCompact = false,
 }: Props) {
   const { user } = useAuth();
   const { toast } = useToast();
   const jobLabel = warehouseCameraJobTypeLabel(jobType);
   const isOutbound = jobType !== "receive";
   const linkedIds = isOutbound ? shipmentRequestIds : inventoryRequestIds;
+  const scopeRequestIds = new Set(
+    (isOutbound ? shipmentRequestIds : inventoryRequestIds)
+      .map((id) => String(id || "").trim())
+      .filter(Boolean)
+  );
+  const scopeSummaryIds = new Set(
+    requestSummaries.map((row) => String(row.id || "").trim()).filter(Boolean)
+  );
   const previewRef = useRef<HTMLVideoElement | null>(null);
   const roomRef = useRef<Room | null>(null);
   const videoTrackRef = useRef<LocalVideoTrack | null>(null);
@@ -1018,30 +1036,69 @@ export function WarehouseMobileCameraRecorder({
   }
 
   const sessionById = new Map(serverSessions.map((row) => [row.id, row]));
-  const localSessionIds = new Set(localClips.map((clip) => clip.sessionId));
-  const serverOnlySessions = serverSessions.filter(
-    (row) => row.id !== session?.id && !localSessionIds.has(row.id) && row.status !== "discarded"
-  );
+  const historyCutoff = Date.now() - ADMIN_HISTORY_WINDOW_MS;
+
+  function sessionMatchesAdminScope(row: WarehouseCameraSession): boolean {
+    const requestIds = [
+      ...(row.inventoryRequestIds || []),
+      ...(row.shipmentRequestIds || []),
+    ]
+      .map((id) => String(id || "").trim())
+      .filter(Boolean);
+    const summaryIds = (row.inventoryRequestSummaries || [])
+      .map((s) => String(s.id || "").trim())
+      .filter(Boolean);
+
+    // Prefer exact inbound/outbound request match — never widen to other
+    // requests for the same product.
+    if (scopeRequestIds.size > 0) {
+      return requestIds.some((id) => scopeRequestIds.has(id));
+    }
+    if (scopeSummaryIds.size > 0) {
+      return summaryIds.some((id) => scopeSummaryIds.has(id));
+    }
+    return false;
+  }
+
+  const visibleLocalClips = adminCompact
+    ? localClips.filter((clip) => {
+        const created = new Date(clip.createdAt).getTime();
+        return Number.isFinite(created) && created >= historyCutoff;
+      })
+    : localClips;
+  const localSessionIds = new Set(visibleLocalClips.map((clip) => clip.sessionId));
+  const serverOnlySessions = serverSessions
+    .filter(
+      (row) => row.id !== session?.id && !localSessionIds.has(row.id) && row.status !== "discarded"
+    )
+    .filter((row) => {
+      if (!adminCompact) return true;
+      const started = new Date(row.startedAt).getTime();
+      if (!Number.isFinite(started) || started < historyCutoff) return false;
+      return sessionMatchesAdminScope(row);
+    })
+    .slice(0, adminCompact ? ADMIN_HISTORY_LIMIT : 50);
 
   return (
     <>
       <Card className="border-blue-200 bg-blue-50/40 dark:border-blue-900 dark:bg-blue-950/20">
-        <CardHeader>
+        <CardHeader className={adminCompact ? "pb-3" : undefined}>
           <CardTitle className="flex items-center gap-2 text-base">
             <Video className="h-5 w-5" />
-            {jobLabel} video
-            <Badge variant="outline" className="text-[10px] font-normal">
-              Optional
-            </Badge>
+            {adminCompact ? "Live session" : `${jobLabel} video`}
+            {!adminCompact ? (
+              <Badge variant="outline" className="text-[10px] font-normal">
+                Optional
+              </Badge>
+            ) : null}
           </CardTitle>
-          <CardDescription>
-            Record this {jobLabel.toLowerCase()} with the phone camera if you want. After a 10
-            second countdown the client can watch live for up to 2 minutes. Completed clips stay on
-            this device until you upload to Google Drive (now or later from Gallery / dispatch).
-            Hold an open palm for 2 seconds or say &quot;End session&quot; / &quot;Stop
-            recording&quot; to stop
-            hands-free.
-          </CardDescription>
+          {adminCompact ? (
+            <CardDescription>Live up to 2 min · upload when done.</CardDescription>
+          ) : (
+            <CardDescription>
+              {`Record this ${jobLabel.toLowerCase()} with the phone camera if you want. After a 10 second countdown the client can watch live for up to 2 minutes. Completed clips stay on this device until you upload to Google Drive (now or later from Gallery / dispatch). Hold an open palm for 2 seconds or say "End session" / "Stop recording" to stop hands-free.`}
+            </CardDescription>
+          )}
         </CardHeader>
         <CardContent className="space-y-4">
           {session || countdownRemaining !== null ? (
@@ -1164,7 +1221,7 @@ export function WarehouseMobileCameraRecorder({
                 </Button>
               </div>
               )}
-              {session && session.status !== "paused" ? (
+              {session && session.status !== "paused" && !adminCompact ? (
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   <Badge variant="outline" className="gap-1">
                     <Hand className="h-3 w-3" />
@@ -1200,12 +1257,36 @@ export function WarehouseMobileCameraRecorder({
                   ) : null}
                 </div>
               ) : null}
-              {handsFreeStopMethod ? (
+              {handsFreeStopMethod && !adminCompact ? (
                 <p className="text-xs text-muted-foreground">
                   Last session ended by {handsFreeStopMethod === "gesture" ? "palm gesture" : "voice command"}.
                 </p>
               ) : null}
             </>
+          ) : adminCompact ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  setCameraFacingMode((current) =>
+                    current === "environment" ? "user" : "environment"
+                  )
+                }
+              >
+                <SwitchCamera className="mr-2 h-4 w-4" />
+                {cameraFacingMode === "environment" ? "Back" : "Front"}
+              </Button>
+              <Button onClick={() => void startRecording()} disabled={starting}>
+                {starting ? (
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                ) : (
+                  <Video className="mr-2 h-4 w-4" />
+                )}
+                Start live
+              </Button>
+            </div>
           ) : (
             <Alert>
               <Video className="h-4 w-4" />
@@ -1261,10 +1342,12 @@ export function WarehouseMobileCameraRecorder({
             </Alert>
           )}
 
-          {localClips.length > 0 ? (
+          {visibleLocalClips.length > 0 ? (
             <div className="space-y-2">
-              <p className="text-sm font-medium">Clips on this phone</p>
-              {localClips.map((clip) => {
+              <p className="text-sm font-medium">
+                {adminCompact ? "Ready to upload" : "Clips on this phone"}
+              </p>
+              {visibleLocalClips.map((clip) => {
                 const remote = sessionById.get(clip.sessionId);
                 const uploading = uploadingId === clip.sessionId;
                 return (
@@ -1327,7 +1410,9 @@ export function WarehouseMobileCameraRecorder({
           ) : null}
           {serverOnlySessions.length > 0 ? (
             <div className="space-y-2">
-              <p className="text-sm font-medium">{jobLabel} session history</p>
+              <p className="text-sm font-medium">
+                {adminCompact ? "Current sessions" : `${jobLabel} session history`}
+              </p>
               {serverOnlySessions.map((row) => (
                 <div
                   key={row.id}
@@ -1359,11 +1444,11 @@ export function WarehouseMobileCameraRecorder({
       <AlertDialog open={Boolean(uploadPrompt)} onOpenChange={(open) => !open && setUploadPrompt(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Upload this video to Google Drive?</AlertDialogTitle>
+            <AlertDialogTitle>Upload to Google Drive?</AlertDialogTitle>
             <AlertDialogDescription>
-              The clip is safely stored on this phone for now. Upload places it in the admin
-              PrepCorex Warehouse Ops Recordings folder. You can also upload later from Gallery or this
-              screen.
+              {adminCompact
+                ? "Clip is saved on this device. Upload now or later from this screen."
+                : "The clip is safely stored on this phone for now. Upload places it in the admin PrepCorex Warehouse Ops Recordings folder. You can also upload later from Gallery or this screen."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

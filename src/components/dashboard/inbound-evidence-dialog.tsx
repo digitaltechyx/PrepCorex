@@ -366,9 +366,7 @@ export function InboundEvidenceDialog({
         <DialogHeader>
           <DialogTitle>Inbound Evidence</DialogTitle>
           <DialogDescription>
-            {productLabel ? productLabel : "Inventory item"}
-            {requestId ? ` · request ${requestId.slice(0, 8)}…` : ""}
-            {" — live receive session, record video, take pictures, or upload files."}
+            {productLabel || "Inventory item"}
           </DialogDescription>
         </DialogHeader>
 
@@ -395,20 +393,17 @@ export function InboundEvidenceDialog({
                 clientUserId={clientUserId}
                 clientDisplayName={clientDisplayName}
                 inventoryRequestIds={requestId ? [requestId] : []}
-                requestSummaries={
-                  requestId
-                    ? undefined
-                    : [
-                        {
-                          id: itemId || `admin-evidence-${clientUserId}`,
-                          productName: productLabel || "Inbound evidence",
-                          sku: null,
-                          quantity: 0,
-                        },
-                      ]
-                }
+                requestSummaries={[
+                  {
+                    id: requestId || itemId || `admin-evidence-${clientUserId}`,
+                    productName: productLabel || "Inbound evidence",
+                    sku: null,
+                    quantity: 0,
+                  },
+                ]}
                 warehouseId={selectedWarehouse.id}
                 warehouseLabel={selectedWarehouse.code || selectedWarehouse.name || selectedWarehouse.id}
+                adminCompact
               />
               <InboundReceiveVideoDialog
                 requestId={requestId || undefined}
@@ -426,8 +421,7 @@ export function InboundEvidenceDialog({
         {canCapture ? (
           <div className="space-y-3 rounded-md border p-3">
             <p className="text-xs text-muted-foreground">
-              Take a photo, record a short video, or upload pictures / videos / PDF / Office files.
-              Files are compressed as much as possible before Google Drive upload.
+              Photo, short video, or file upload (auto-compressed to Drive).
             </p>
             <video
               ref={photoVideoRef}
