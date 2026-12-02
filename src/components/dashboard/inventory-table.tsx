@@ -2784,7 +2784,7 @@ export function InventoryTable({
                           triggerLabel="Watch receiving video"
                         />
                       ) : null}
-                      {hasAdminActions && effectiveUserId ? (
+                      {effectiveUserId ? (
                         <InboundEvidenceDialog
                           clientUserId={String(effectiveUserId)}
                           clientDisplayName={effectiveUserName}
@@ -2795,6 +2795,7 @@ export function InventoryTable({
                               : String((item as any).id || "").trim() || null
                           }
                           productLabel={String(item.productName || "")}
+                          canUpload={hasAdminActions}
                         />
                       ) : null}
                     </div>
@@ -2833,11 +2834,9 @@ export function InventoryTable({
                 <TableHead className="text-xs sm:text-sm">Status</TableHead>
                 <TableHead className="text-xs sm:text-sm text-center w-[88px]">Tracking</TableHead>
                 <TableHead className="text-xs sm:text-sm text-center w-[72px]">History</TableHead>
-                {hasAdminActions && (
-                  <TableHead className="text-xs sm:text-sm text-center min-w-[8.5rem]">
-                    Inbound Evidence
-                  </TableHead>
-                )}
+                <TableHead className="text-xs sm:text-sm text-center min-w-[8.5rem]">
+                  Inbound Evidence
+                </TableHead>
                 {hasAdminActions && (
                   <TableHead className="text-xs sm:text-sm text-right">Actions</TableHead>
                 )}
@@ -3161,10 +3160,10 @@ export function InventoryTable({
                         <span className="text-xs text-muted-foreground">—</span>
                       )}
                     </TableCell>
-                    {hasAdminActions && (
-                      <TableCell className="text-center whitespace-nowrap">
+                    <TableCell className="text-center whitespace-nowrap">
+                      {effectiveUserId ? (
                         <InboundEvidenceDialog
-                          clientUserId={String(effectiveUserId || "")}
+                          clientUserId={String(effectiveUserId)}
                           clientDisplayName={effectiveUserName}
                           inventoryRequestId={inboundVideoRequestId(item as any)}
                           inventoryItemId={
@@ -3173,10 +3172,13 @@ export function InventoryTable({
                               : String((item as any).id || "").trim() || null
                           }
                           productLabel={String(item.productName || "")}
+                          canUpload={hasAdminActions}
                           compact
                         />
-                      </TableCell>
-                    )}
+                      ) : (
+                        <span className="text-xs text-muted-foreground">—</span>
+                      )}
+                    </TableCell>
                     {hasAdminActions && (
                       <TableCell className="whitespace-nowrap text-right">
                         {!(item as any).isRequest ? (
@@ -3247,7 +3249,7 @@ export function InventoryTable({
                 })
               ) : (
                 <TableRow>
-                  <TableCell colSpan={hasAdminActions ? 13 : 11} className="text-center py-8">
+                  <TableCell colSpan={hasAdminActions ? 13 : 12} className="text-center py-8">
                     <div className="text-xs sm:text-sm text-gray-500">
                       {combinedData.length === 0 ? "No inventory items or requests found." : "No items match your search criteria."}
                     </div>

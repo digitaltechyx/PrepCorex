@@ -55,6 +55,8 @@ type Props = {
   inventoryRequestId?: string | null;
   inventoryItemId?: string | null;
   productLabel?: string;
+  /** Admin capture/upload; clients get view-only files + receive video. */
+  canUpload?: boolean;
   compact?: boolean;
   triggerLabel?: string;
 };
@@ -82,6 +84,7 @@ export function InboundEvidenceDialog({
   inventoryRequestId,
   inventoryItemId,
   productLabel,
+  canUpload = true,
   compact = false,
   triggerLabel,
 }: Props) {
@@ -90,8 +93,8 @@ export function InboundEvidenceDialog({
   const fileInputId = useId();
   const { data: warehouses } = useCollection<WarehouseDoc>("warehouses");
   const activeWarehouses = useMemo(
-    () => warehouses.filter((w) => w.active !== false),
-    [warehouses]
+    () => (canUpload ? warehouses.filter((w) => w.active !== false) : []),
+    [canUpload, warehouses]
   );
 
   const [open, setOpen] = useState(false);
@@ -169,7 +172,7 @@ export function InboundEvidenceDialog({
   useEffect(() => () => stopStream(), [stopStream]);
 
   const uploadOne = async (file: File) => {
-    if (!user || !canCapture) return;
+    if (!user || !canUpload || !canCapture) return;
     const err = validateProofOfDeliveryFile(file);
     if (err) {
       toast({ variant: "destructive", title: "File not accepted", description: err });
@@ -347,7 +350,11 @@ export function InboundEvidenceDialog({
   const readyCount = files.filter((f) => f.status === "ready").length;
   const label =
     triggerLabel ||
-    (readyCount > 0 ? `Evidence (${readyCount})` : "Inbound Evidence");
+    (readyCount > 0
+      ? `Evidence (${readyCount})`
+      : canUpload
+        ? "Inbound Evidence"
+        : "Inbound evidence");
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -367,58 +374,69 @@ export function InboundEvidenceDialog({
           <DialogTitle>Inbound Evidence</DialogTitle>
           <DialogDescription>
             {productLabel || "Inventory item"}
+            {!canUpload ? " — files shared by the warehouse." : ""}
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-2 rounded-md border p-3">
-          <Label className="text-xs uppercase tracking-wide text-muted-foreground">
-            Warehouse (for live session)
-          </Label>
-          <Select value={warehouseId || undefined} onValueChange={setWarehouseId}>
-            <SelectTrigger>
-              <SelectValue placeholder="Select warehouse" />
-            </SelectTrigger>
-            <SelectContent>
-              {activeWarehouses.map((w) => (
-                <SelectItem key={w.id} value={w.id}>
-                  {w.code || w.name || w.id}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          {selectedWarehouse ? (
-            <div className="pt-2 space-y-2">
-              <WarehouseMobileCameraRecorder
-                jobType="receive"
-                clientUserId={clientUserId}
-                clientDisplayName={clientDisplayName}
-                inventoryRequestIds={requestId ? [requestId] : []}
-                requestSummaries={[
-                  {
-                    id: requestId || itemId || `admin-evidence-${clientUserId}`,
-                    productName: productLabel || "Inbound evidence",
-                    sku: null,
-                    quantity: 0,
-                  },
-                ]}
-                warehouseId={selectedWarehouse.id}
-                warehouseLabel={selectedWarehouse.code || selectedWarehouse.name || selectedWarehouse.id}
-                adminCompact
-              />
-              <InboundReceiveVideoDialog
-                requestId={requestId || undefined}
-                clientUserId={clientUserId}
-                triggerLabel="Watch live / uploaded receive video"
-              />
-            </div>
-          ) : (
-            <p className="text-xs text-muted-foreground pt-1">
-              Select a warehouse to start a live receive session.
-            </p>
-          )}
-        </div>
+        {canUpload ? (
+          <div className="space-y-2 rounded-md border p-3">
+            <Label className="text-xs uppercase tracking-wide text-muted-foreground">
+              Warehouse (for live session)
+            </Label>
+            <Select value={warehouseId || undefined} onValueChange={setWarehouseId}>
+              <SelectTrigger>
+                <SelectValue placeholder="Select warehouse" />
+              </SelectTrigger>
+              <SelectContent>
+                {activeWarehouses.map((w) => (
+                  <SelectItem key={w.id} value={w.id}>
+                    {w.code || w.name || w.id}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {selectedWarehouse ? (
+              <div className="pt-2 space-y-2">
+                <WarehouseMobileCameraRecorder
+                  jobType="receive"
+                  clientUserId={clientUserId}
+                  clientDisplayName={clientDisplayName}
+                  inventoryRequestIds={requestId ? [requestId] : []}
+                  requestSummaries={[
+                    {
+                      id: requestId || itemId || `admin-evidence-${clientUserId}`,
+                      productName: productLabel || "Inbound evidence",
+                      sku: null,
+                      quantity: 0,
+                    },
+                  ]}
+                  warehouseId={selectedWarehouse.id}
+                  warehouseLabel={selectedWarehouse.code || selectedWarehouse.name || selectedWarehouse.id}
+                  adminCompact
+                />
+                <InboundReceiveVideoDialog
+                  requestId={requestId || undefined}
+                  clientUserId={clientUserId}
+                  triggerLabel="Watch live / uploaded receive video"
+                />
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground pt-1">
+                Select a warehouse to start a live receive session.
+              </p>
+            )}
+          </div>
+        ) : canCapture ? (
+          <div className="rounded-md border p-3">
+            <InboundReceiveVideoDialog
+              requestId={requestId || undefined}
+              clientUserId={clientUserId}
+              triggerLabel="Watch receive video"
+            />
+          </div>
+        ) : null}
 
-        {canCapture ? (
+        {canUpload && canCapture ? (
           <div className="space-y-3 rounded-md border p-3">
             <p className="text-xs text-muted-foreground">
               Photo, short video, or file upload (auto-compressed to Drive).
@@ -509,15 +527,17 @@ export function InboundEvidenceDialog({
               </p>
             ) : null}
           </div>
-        ) : (
+        ) : canUpload && !canCapture ? (
           <p className="text-sm text-muted-foreground">
             This row has no inbound request or inventory item id to attach evidence to.
           </p>
-        )}
+        ) : null}
 
         <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <p className="text-sm font-medium">Uploaded files</p>
+            <p className="text-sm font-medium">
+              {canUpload ? "Uploaded files" : "Shared files"}
+            </p>
             <Button
               type="button"
               variant="ghost"
@@ -535,7 +555,11 @@ export function InboundEvidenceDialog({
               Loading…
             </p>
           ) : files.length === 0 ? (
-            <p className="text-sm text-muted-foreground py-4">No inbound evidence files yet.</p>
+            <p className="text-sm text-muted-foreground py-4">
+              {canUpload
+                ? "No inbound evidence files yet."
+                : "No inbound evidence shared yet."}
+            </p>
           ) : (
             <ul className="space-y-2">
               {files.map((file) => (
@@ -549,9 +573,11 @@ export function InboundEvidenceDialog({
                       <Badge variant="outline" className="text-[10px]">
                         {proofOfDeliveryKindLabel(file.kind)}
                       </Badge>
-                      <Badge variant="outline" className="text-[10px]">
-                        {file.status}
-                      </Badge>
+                      {canUpload ? (
+                        <Badge variant="outline" className="text-[10px]">
+                          {file.status}
+                        </Badge>
+                      ) : null}
                       <span className="text-[11px] text-muted-foreground">
                         {formatBytes(file.sizeBytes)}
                         {file.createdAt
@@ -577,16 +603,18 @@ export function InboundEvidenceDialog({
                         )}
                       </Button>
                     ) : null}
-                    <Button
-                      type="button"
-                      size="icon"
-                      variant="ghost"
-                      className="h-8 w-8 text-destructive"
-                      title="Remove from list"
-                      onClick={() => void removeFile(file)}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
+                    {canUpload ? (
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        className="h-8 w-8 text-destructive"
+                        title="Remove from list"
+                        onClick={() => void removeFile(file)}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    ) : null}
                   </div>
                 </li>
               ))}
@@ -623,6 +651,14 @@ export function InboundEvidenceDialog({
                 className="w-full h-72 rounded-md border bg-white"
               />
             )}
+            <a
+              href={viewing.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-xs text-blue-600 underline"
+            >
+              Open in new tab
+            </a>
           </div>
         ) : null}
       </DialogContent>
