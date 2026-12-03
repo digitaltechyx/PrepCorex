@@ -12,9 +12,15 @@ import { filterActivitiesByReportType, moduleLabel } from "@/lib/admin-reports-m
 import { buildAdminReport } from "@/lib/admin-reports-server";
 import type { AdminReportType } from "@/lib/admin-reports-types";
 import {
+  buildLexiClientAffiliateReport,
+  buildLexiClientBuyLabelsReport,
+  buildLexiClientDisposeReport,
   buildLexiClientInboundReport,
   buildLexiClientInventoryReport,
+  buildLexiClientInvoiceReport,
   buildLexiClientOutboundReport,
+  buildLexiClientRestockReport,
+  buildLexiClientReturnsReport,
 } from "@/lib/lexi/lexi-client-module-report";
 import type { LexiReportAttachment } from "@/lib/lexi/types";
 import type { UserProfile } from "@/types";
@@ -32,6 +38,74 @@ const REPORT_TYPES = new Set<AdminReportType>([
   "dispose",
   "audit",
 ]);
+
+/** Normalize client Lexi reportType aliases to a canonical key. */
+function normalizeClientReportType(raw: string): string {
+  const t = String(raw || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (t === "stock" || t === "inventory_products") return "inventory";
+  if (
+    t === "invoice" ||
+    t === "invoices" ||
+    t === "monthly_invoice" ||
+    t === "monthly_invoices" ||
+    t === "billing"
+  ) {
+    return "invoices";
+  }
+  if (t === "buy_label" || t === "buy_labels" || t === "labels" || t === "label_purchases") {
+    return "buy_labels";
+  }
+  if (t === "product_return" || t === "product_returns" || t === "return") return "returns";
+  if (t === "disposed" || t === "disposal") return "dispose";
+  if (t === "restock_history" || t === "restocks") return "restock";
+  if (t === "affiliate" || t === "affiliates" || t === "commission" || t === "commissions") {
+    return "affiliate";
+  }
+  if (t === "shipped" || t === "shipments") return "outbound";
+  return t;
+}
+
+function wrapSimpleClientReport(
+  reportType: string,
+  built: {
+    label: string;
+    periodLabel: string;
+    rowCount: number;
+    metrics: Record<string, number | string>;
+    csv: string;
+    rows: Array<Record<string, unknown>>;
+  },
+  scopeName: string,
+  scopeId: string
+): { summary: Record<string, unknown>; report: LexiReportAttachment } {
+  const filename = `lexi-${reportType}-${scopeName || scopeId}-${Date.now()}.csv`.replace(
+    /\s+/g,
+    "-"
+  );
+  const isEmpty = built.rowCount === 0;
+  return {
+    summary: {
+      reportType,
+      label: built.label,
+      period: built.periodLabel,
+      scope: scopeName || scopeId,
+      scopeClientId: scopeId,
+      activityRowCount: built.rowCount,
+      rowCount: built.rowCount,
+      ...built.metrics,
+      sampleRows: built.rows.slice(0, 10),
+      isEmpty,
+      note: isEmpty
+        ? `No ${built.label.toLowerCase()} rows in ${built.periodLabel}.`
+        : `Found ${built.rowCount} ${built.label.toLowerCase()} row(s) in ${built.periodLabel}. CSV is ready — do NOT say there are no records.`,
+    },
+    report: {
+      title: `${built.label} — ${built.periodLabel}`,
+      filename,
+      csv: built.csv,
+    },
+  };
+}
 
 const MONTH_ALIASES: Record<string, number> = {
   jan: 0,
@@ -201,7 +275,7 @@ export async function lexiGenerateReport(
     clientUserName?: string;
   }
 ): Promise<{ summary: Record<string, unknown>; report: LexiReportAttachment }> {
-  const rawType = String(args.reportType || "overview").toLowerCase();
+  const rawType = normalizeClientReportType(String(args.reportType || "overview"));
   const period = resolvePeriod(args.period, args.from, args.to);
 
   let clientId: string | undefined;
@@ -217,7 +291,7 @@ export async function lexiGenerateReport(
     clientName = client.name;
   }
 
-  if (rawType === "inventory" || rawType === "stock") {
+  if (rawType === "inventory") {
     if (!clientId) {
       throw new Error("Inventory/stock reports need a client. Ask which client, then generate again.");
     }
@@ -238,6 +312,7 @@ export async function lexiGenerateReport(
         scope: clientName,
         period: inventory.periodLabel,
         rowCount: inventory.rowCount,
+        activityRowCount: inventory.rowCount,
         unitsOnHandInPeriod: inventory.unitsOnHandInPeriod,
         currentStockOnHand: inventory.currentStockOnHand,
         includes: "inventory_products_only",
@@ -263,100 +338,151 @@ export async function lexiGenerateReport(
     };
   }
 
+  // Client-scoped module reports (accurate path collections — not empty collectionGroup admin scans).
+  if (clientId) {
+    const scopeName = clientName || clientId;
+    const common = {
+      clientUserId: clientId,
+      clientUserName: scopeName,
+      from: period.from,
+      to: period.to,
+      allTime: period.allTime,
+    };
+
+    if (rawType === "inbound") {
+      const inbound = await buildLexiClientInboundReport(common);
+      const activityRowCount = inbound.rows.length;
+      const isEmpty = activityRowCount === 0;
+      const filename = `lexi-inbound-${scopeName}-${Date.now()}.csv`.replace(/\s+/g, "-");
+      return {
+        summary: {
+          reportType: "inbound",
+          label: "Inbound",
+          period: inbound.periodLabel,
+          scope: scopeName,
+          scopeClientId: clientId,
+          activityRowCount,
+          inventoryRequests: inbound.inventoryRequestCount,
+          unitsReceived: inbound.unitsReceived,
+          currentStockOnHand: inbound.currentStockOnHand,
+          includes: "inbound_requests_only",
+          excludes: "inventory_table_products",
+          sampleActivities: inbound.rows.slice(0, 10).map((row) => ({
+            type: row.type,
+            description: row.description,
+            sku: row.sku,
+            quantity: row.quantity,
+            status: row.status,
+            occurredAt: row.occurredAt,
+            dateAdded: row.dateAdded,
+            receivingDate: row.receivingDate,
+          })),
+          isEmpty,
+          note: isEmpty
+            ? `No inbound requests in ${inbound.periodLabel}. Current stock on hand is ${inbound.currentStockOnHand}. If they wanted Inventory table products, use reportType inventory.`
+            : `Found ${inbound.inventoryRequestCount} inbound request(s) in ${inbound.periodLabel}. CSV is inbound-requests-only (no Inventory table products). Do NOT say there are no records.`,
+        },
+        report: {
+          title: `Inbound requests — ${inbound.periodLabel}`,
+          filename,
+          csv: inbound.csv,
+        },
+      };
+    }
+
+    if (rawType === "outbound") {
+      const outbound = await buildLexiClientOutboundReport(common);
+      const activityRowCount = outbound.rows.length;
+      const isEmpty = activityRowCount === 0;
+      const filename = `lexi-outbound-${scopeName}-${Date.now()}.csv`.replace(/\s+/g, "-");
+      return {
+        summary: {
+          reportType: "outbound",
+          label: "Outbound",
+          period: outbound.periodLabel,
+          scope: scopeName,
+          scopeClientId: clientId,
+          activityRowCount,
+          unitsShipped: outbound.unitsShipped,
+          shipmentRequests: outbound.shipmentRequestCount,
+          sampleActivities: outbound.rows.slice(0, 10).map((row) => ({
+            type: row.type,
+            description: row.description,
+            sku: row.sku,
+            quantity: row.quantity,
+            status: row.status,
+            occurredAt: row.occurredAt,
+          })),
+          isEmpty,
+          note: isEmpty
+            ? `No outbound activity in ${outbound.periodLabel}.`
+            : `Found ${activityRowCount} outbound row(s) in ${outbound.periodLabel}. CSV is ready — do NOT say there are no records.`,
+        },
+        report: {
+          title: `Outbound — ${outbound.periodLabel}`,
+          filename,
+          csv: outbound.csv,
+        },
+      };
+    }
+
+    if (rawType === "invoices") {
+      return wrapSimpleClientReport(
+        "invoices",
+        await buildLexiClientInvoiceReport(common),
+        scopeName,
+        clientId
+      );
+    }
+    if (rawType === "buy_labels") {
+      return wrapSimpleClientReport(
+        "buy_labels",
+        await buildLexiClientBuyLabelsReport(common),
+        scopeName,
+        clientId
+      );
+    }
+    if (rawType === "returns") {
+      return wrapSimpleClientReport(
+        "returns",
+        await buildLexiClientReturnsReport(common),
+        scopeName,
+        clientId
+      );
+    }
+    if (rawType === "dispose") {
+      return wrapSimpleClientReport(
+        "dispose",
+        await buildLexiClientDisposeReport(common),
+        scopeName,
+        clientId
+      );
+    }
+    if (rawType === "restock") {
+      return wrapSimpleClientReport(
+        "restock",
+        await buildLexiClientRestockReport(common),
+        scopeName,
+        clientId
+      );
+    }
+    if (rawType === "affiliate") {
+      return wrapSimpleClientReport(
+        "affiliate",
+        await buildLexiClientAffiliateReport(common),
+        scopeName,
+        clientId
+      );
+    }
+  }
+
   const reportType: AdminReportType = REPORT_TYPES.has(rawType as AdminReportType)
     ? (rawType as AdminReportType)
-    : "overview";
-
-  // Single-client inbound/outbound: read that user's collections directly so Lexi
-  // matches Inventory Date Added / Receiving Date (collectionGroup admin reports were empty).
-  if (clientId && reportType === "inbound") {
-    const inbound = await buildLexiClientInboundReport({
-      clientUserId: clientId,
-      clientUserName: clientName || clientId,
-      from: period.from,
-      to: period.to,
-      allTime: period.allTime,
-    });
-    const activityRowCount = inbound.rows.length;
-    const isEmpty = activityRowCount === 0;
-    const filename = `lexi-inbound-${clientName || clientId}-${Date.now()}.csv`.replace(/\s+/g, "-");
-    return {
-      summary: {
-        reportType: "inbound",
-        label: "Inbound",
-        period: inbound.periodLabel,
-        scope: clientName || clientId,
-        scopeClientId: clientId,
-        activityRowCount,
-        inventoryRequests: inbound.inventoryRequestCount,
-        unitsReceived: inbound.unitsReceived,
-        currentStockOnHand: inbound.currentStockOnHand,
-        includes: "inbound_requests_only",
-        excludes: "inventory_table_products",
-        sampleActivities: inbound.rows.slice(0, 10).map((row) => ({
-          type: row.type,
-          description: row.description,
-          sku: row.sku,
-          quantity: row.quantity,
-          status: row.status,
-          occurredAt: row.occurredAt,
-          dateAdded: row.dateAdded,
-          receivingDate: row.receivingDate,
-        })),
-        isEmpty,
-        note: isEmpty
-          ? `No inbound requests in ${inbound.periodLabel}. Current stock on hand is ${inbound.currentStockOnHand}. If they wanted Inventory table products, use reportType inventory.`
-          : `Found ${inbound.inventoryRequestCount} inbound request(s) in ${inbound.periodLabel}. CSV is inbound-requests-only (no Inventory table products). Do NOT say there are no records.`,
-      },
-      report: {
-        title: `Inbound requests — ${inbound.periodLabel}`,
-        filename,
-        csv: inbound.csv,
-      },
-    };
-  }
-
-  if (clientId && reportType === "outbound") {
-    const outbound = await buildLexiClientOutboundReport({
-      clientUserId: clientId,
-      clientUserName: clientName || clientId,
-      from: period.from,
-      to: period.to,
-      allTime: period.allTime,
-    });
-    const activityRowCount = outbound.rows.length;
-    const isEmpty = activityRowCount === 0;
-    const filename = `lexi-outbound-${clientName || clientId}-${Date.now()}.csv`.replace(/\s+/g, "-");
-    return {
-      summary: {
-        reportType: "outbound",
-        label: "Outbound",
-        period: outbound.periodLabel,
-        scope: clientName || clientId,
-        scopeClientId: clientId,
-        activityRowCount,
-        unitsShipped: outbound.unitsShipped,
-        shipmentRequests: outbound.shipmentRequestCount,
-        sampleActivities: outbound.rows.slice(0, 10).map((row) => ({
-          type: row.type,
-          description: row.description,
-          sku: row.sku,
-          quantity: row.quantity,
-          status: row.status,
-          occurredAt: row.occurredAt,
-        })),
-        isEmpty,
-        note: isEmpty
-          ? `No outbound activity in ${outbound.periodLabel}.`
-          : `Found ${activityRowCount} outbound row(s) in ${outbound.periodLabel}. CSV is ready — do NOT say there are no records.`,
-      },
-      report: {
-        title: `Outbound — ${outbound.periodLabel}`,
-        filename,
-        csv: outbound.csv,
-      },
-    };
-  }
+    : rawType === "affiliate"
+      ? "commission"
+      : rawType === "invoices"
+        ? "financial"
+        : "overview";
 
   const summary = await buildAdminReport({
     from: period.from,

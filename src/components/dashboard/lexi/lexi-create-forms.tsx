@@ -708,11 +708,15 @@ export function LexiReportGenerateForm({
             disabled={disabled || submitting}
             onChange={(e) => setReportType(e.target.value)}
           >
-            <option value="inventory">Inventory products only</option>
-            <option value="inbound">Inbound requests only</option>
+            <option value="invoices">Monthly invoices</option>
+            <option value="inbound">Inbound requests</option>
             <option value="outbound">Outbound / shipped</option>
-            <option value="returns">Returns</option>
+            <option value="buy_labels">Buy Labels</option>
+            <option value="returns">Product returns</option>
             <option value="dispose">Dispose</option>
+            <option value="restock">Restock history</option>
+            <option value="affiliate">Affiliate / commission</option>
+            <option value="inventory">Inventory products</option>
           </select>
         </Field>
 

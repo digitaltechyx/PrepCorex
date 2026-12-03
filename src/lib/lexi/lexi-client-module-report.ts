@@ -416,3 +416,481 @@ export async function buildLexiClientOutboundReport(input: {
     periodLabel,
   };
 }
+
+type SimpleClientReport = {
+  rows: Array<Record<string, string | number | null>>;
+  rowCount: number;
+  metrics: Record<string, number | string>;
+  csv: string;
+  periodLabel: string;
+  label: string;
+};
+
+function buildSimpleCsv(input: {
+  label: string;
+  periodLabel: string;
+  clientUserName: string;
+  includes: string;
+  metrics: Array<[string, string]>;
+  headers: string[];
+  rows: Array<Array<string>>;
+}): string {
+  return [
+    ["Report Type", input.label].map(csvEscape).join(","),
+    ["Period", input.periodLabel].map(csvEscape).join(","),
+    ["Scope", input.clientUserName].map(csvEscape).join(","),
+    ["Includes", input.includes].map(csvEscape).join(","),
+    "",
+    ["Metric", "Value"].map(csvEscape).join(","),
+    ...input.metrics.map(([k, v]) => [k, v].map(csvEscape).join(",")),
+    "",
+    input.headers.map(csvEscape).join(","),
+    ...input.rows.map((row) => row.map(csvEscape).join(",")),
+  ].join("\r\n");
+}
+
+/** Client invoices (monthly / period billing) — PrepCorex invoices only. */
+export async function buildLexiClientInvoiceReport(input: {
+  clientUserId: string;
+  clientUserName: string;
+  from: Date;
+  to: Date;
+  allTime?: boolean;
+}): Promise<SimpleClientReport> {
+  const allTime = input.allTime ?? false;
+  const from = reportStartOfDay(input.from);
+  const to = reportEndOfDay(input.to);
+  const periodLabel = periodLabelFor(from, to, allTime);
+  const snap = await adminDb().collection(`users/${input.clientUserId}/invoices`).get();
+
+  const rows: Array<Record<string, string | number | null>> = [];
+  let totalBilled = 0;
+  let totalPaid = 0;
+
+  for (const doc of snap.docs) {
+    const data = doc.data() as Record<string, unknown>;
+    const occurredMs = pickReportDateMs(data, ["createdAt", "date", "invoiceDate", "dueDate"]);
+    if (!occurredMs || !isInReportRange(new Date(occurredMs), from, to, allTime)) continue;
+    const grand = Number(data.grandTotal ?? data.total ?? data.amount) || 0;
+    const status = String(data.status || "");
+    totalBilled += grand;
+    if (/paid|settled|complete/i.test(status)) totalPaid += grand;
+    rows.push({
+      invoiceNumber: String(data.invoiceNumber ?? data.number ?? doc.id),
+      date: isoDay(occurredMs),
+      status,
+      subtotal: Number(data.subtotal) || 0,
+      grandTotal: grand,
+      orderNumber: data.orderNumber != null ? String(data.orderNumber) : "",
+    });
+  }
+
+  rows.sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+  const label = "Monthly invoices";
+  const csv = buildSimpleCsv({
+    label,
+    periodLabel,
+    clientUserName: input.clientUserName,
+    includes: "PrepCorex client invoices (not Buy Labels)",
+    metrics: [
+      ["Invoices in period", String(rows.length)],
+      ["Total billed", totalBilled.toFixed(2)],
+      ["Marked paid (approx)", totalPaid.toFixed(2)],
+    ],
+    headers: ["Invoice #", "Date", "Status", "Subtotal", "Grand Total", "Order #"],
+    rows: rows.map((r) => [
+      String(r.invoiceNumber || ""),
+      String(r.date || ""),
+      String(r.status || ""),
+      Number(r.subtotal || 0).toFixed(2),
+      Number(r.grandTotal || 0).toFixed(2),
+      String(r.orderNumber || ""),
+    ]),
+  });
+
+  return {
+    rows,
+    rowCount: rows.length,
+    metrics: { invoiceCount: rows.length, totalBilled, totalPaid },
+    csv,
+    periodLabel,
+    label,
+  };
+}
+
+/** Buy Labels purchases. */
+export async function buildLexiClientBuyLabelsReport(input: {
+  clientUserId: string;
+  clientUserName: string;
+  from: Date;
+  to: Date;
+  allTime?: boolean;
+}): Promise<SimpleClientReport> {
+  const allTime = input.allTime ?? false;
+  const from = reportStartOfDay(input.from);
+  const to = reportEndOfDay(input.to);
+  const periodLabel = periodLabelFor(from, to, allTime);
+  const snap = await adminDb().collection(`users/${input.clientUserId}/labelPurchases`).get();
+
+  const rows: Array<Record<string, string | number | null>> = [];
+  let totalSpend = 0;
+
+  for (const doc of snap.docs) {
+    const data = doc.data() as Record<string, unknown>;
+    const occurredMs = pickReportDateMs(data, ["createdAt", "labelPurchasedAt", "paidAt"]);
+    if (!occurredMs || !isInReportRange(new Date(occurredMs), from, to, allTime)) continue;
+    const amount = Number(data.paymentAmount) || 0;
+    totalSpend += amount;
+    const rate =
+      data.selectedRate && typeof data.selectedRate === "object"
+        ? (data.selectedRate as Record<string, unknown>)
+        : {};
+    rows.push({
+      purchaseId: doc.id,
+      status: String(data.status || ""),
+      paymentStatus: String(data.paymentStatus || ""),
+      amount,
+      currency: String(data.paymentCurrency || "USD"),
+      carrier: rate.provider != null ? String(rate.provider) : "",
+      service: rate.serviceLevel != null ? String(rate.serviceLevel) : "",
+      tracking: data.trackingNumber != null ? String(data.trackingNumber) : "",
+      date: isoDay(occurredMs),
+    });
+  }
+
+  rows.sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+  const label = "Buy Labels";
+  const csv = buildSimpleCsv({
+    label,
+    periodLabel,
+    clientUserName: input.clientUserName,
+    includes: "Buy Labels purchases (not prep invoices)",
+    metrics: [
+      ["Purchases in period", String(rows.length)],
+      ["Total payment amount", totalSpend.toFixed(2)],
+    ],
+    headers: [
+      "Purchase ID",
+      "Date",
+      "Status",
+      "Payment status",
+      "Amount",
+      "Currency",
+      "Carrier",
+      "Service",
+      "Tracking",
+    ],
+    rows: rows.map((r) => [
+      String(r.purchaseId || ""),
+      String(r.date || ""),
+      String(r.status || ""),
+      String(r.paymentStatus || ""),
+      Number(r.amount || 0).toFixed(2),
+      String(r.currency || ""),
+      String(r.carrier || ""),
+      String(r.service || ""),
+      String(r.tracking || ""),
+    ]),
+  });
+
+  return {
+    rows,
+    rowCount: rows.length,
+    metrics: { purchaseCount: rows.length, totalSpend },
+    csv,
+    periodLabel,
+    label,
+  };
+}
+
+/** Product returns. */
+export async function buildLexiClientReturnsReport(input: {
+  clientUserId: string;
+  clientUserName: string;
+  from: Date;
+  to: Date;
+  allTime?: boolean;
+}): Promise<SimpleClientReport> {
+  const allTime = input.allTime ?? false;
+  const from = reportStartOfDay(input.from);
+  const to = reportEndOfDay(input.to);
+  const periodLabel = periodLabelFor(from, to, allTime);
+  const snap = await adminDb().collection(`users/${input.clientUserId}/productReturns`).get();
+
+  const rows: Array<Record<string, string | number | null>> = [];
+  let units = 0;
+
+  for (const doc of snap.docs) {
+    const data = doc.data() as Record<string, unknown>;
+    const occurredMs = pickReportDateMs(data, ["requestedAt", "createdAt", "approvedAt", "completedAt"]);
+    if (!occurredMs || !isInReportRange(new Date(occurredMs), from, to, allTime)) continue;
+    const qty = Math.max(0, Number(data.quantity) || Number(data.requestedQuantity) || 0);
+    units += qty;
+    rows.push({
+      requestId: doc.id,
+      productName: String(data.productName || data.newProductName || "Return"),
+      sku: data.sku != null ? String(data.sku) : "",
+      quantity: qty,
+      status: String(data.status || ""),
+      date: isoDay(occurredMs),
+    });
+  }
+
+  rows.sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+  const label = "Product returns";
+  const csv = buildSimpleCsv({
+    label,
+    periodLabel,
+    clientUserName: input.clientUserName,
+    includes: "Product return requests only",
+    metrics: [
+      ["Return requests in period", String(rows.length)],
+      ["Units requested", String(units)],
+    ],
+    headers: ["Request ID", "Product", "SKU", "Quantity", "Status", "Date"],
+    rows: rows.map((r) => [
+      String(r.requestId || ""),
+      String(r.productName || ""),
+      String(r.sku || ""),
+      String(r.quantity ?? ""),
+      String(r.status || ""),
+      String(r.date || ""),
+    ]),
+  });
+
+  return {
+    rows,
+    rowCount: rows.length,
+    metrics: { returnCount: rows.length, units },
+    csv,
+    periodLabel,
+    label,
+  };
+}
+
+/** Dispose requests. */
+export async function buildLexiClientDisposeReport(input: {
+  clientUserId: string;
+  clientUserName: string;
+  from: Date;
+  to: Date;
+  allTime?: boolean;
+}): Promise<SimpleClientReport> {
+  const allTime = input.allTime ?? false;
+  const from = reportStartOfDay(input.from);
+  const to = reportEndOfDay(input.to);
+  const periodLabel = periodLabelFor(from, to, allTime);
+  const snap = await adminDb().collection(`users/${input.clientUserId}/disposeRequests`).get();
+
+  const rows: Array<Record<string, string | number | null>> = [];
+  let units = 0;
+
+  for (const doc of snap.docs) {
+    const data = doc.data() as Record<string, unknown>;
+    const occurredMs = pickReportDateMs(data, ["requestedAt", "createdAt", "approvedAt", "completedAt"]);
+    if (!occurredMs || !isInReportRange(new Date(occurredMs), from, to, allTime)) continue;
+    const qty = Math.max(0, Number(data.quantity) || 0);
+    units += qty;
+    rows.push({
+      requestId: doc.id,
+      productName: String(data.productName || "Dispose"),
+      sku: data.sku != null ? String(data.sku) : "",
+      quantity: qty,
+      status: String(data.status || ""),
+      date: isoDay(occurredMs),
+    });
+  }
+
+  rows.sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+  const label = "Dispose";
+  const csv = buildSimpleCsv({
+    label,
+    periodLabel,
+    clientUserName: input.clientUserName,
+    includes: "Dispose requests only",
+    metrics: [
+      ["Dispose requests in period", String(rows.length)],
+      ["Units", String(units)],
+    ],
+    headers: ["Request ID", "Product", "SKU", "Quantity", "Status", "Date"],
+    rows: rows.map((r) => [
+      String(r.requestId || ""),
+      String(r.productName || ""),
+      String(r.sku || ""),
+      String(r.quantity ?? ""),
+      String(r.status || ""),
+      String(r.date || ""),
+    ]),
+  });
+
+  return {
+    rows,
+    rowCount: rows.length,
+    metrics: { disposeCount: rows.length, units },
+    csv,
+    periodLabel,
+    label,
+  };
+}
+
+/** Restock history. */
+export async function buildLexiClientRestockReport(input: {
+  clientUserId: string;
+  clientUserName: string;
+  from: Date;
+  to: Date;
+  allTime?: boolean;
+}): Promise<SimpleClientReport> {
+  const allTime = input.allTime ?? false;
+  const from = reportStartOfDay(input.from);
+  const to = reportEndOfDay(input.to);
+  const periodLabel = periodLabelFor(from, to, allTime);
+  const snap = await adminDb().collection(`users/${input.clientUserId}/restockHistory`).get();
+
+  const rows: Array<Record<string, string | number | null>> = [];
+  let units = 0;
+
+  for (const doc of snap.docs) {
+    const data = doc.data() as Record<string, unknown>;
+    const occurredMs = pickReportDateMs(data, ["restockedAt", "createdAt", "date"]);
+    if (!occurredMs || !isInReportRange(new Date(occurredMs), from, to, allTime)) continue;
+    const qty = Math.max(0, Number(data.restockedQuantity) || Number(data.quantity) || 0);
+    units += qty;
+    rows.push({
+      id: doc.id,
+      productName: String(data.productName || "Restock"),
+      sku: data.sku != null ? String(data.sku) : "",
+      restockedQuantity: qty,
+      newQuantity: data.newQuantity != null ? Number(data.newQuantity) || 0 : null,
+      restockedBy: data.restockedBy != null ? String(data.restockedBy) : "",
+      date: isoDay(occurredMs),
+    });
+  }
+
+  rows.sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+  const label = "Restock";
+  const csv = buildSimpleCsv({
+    label,
+    periodLabel,
+    clientUserName: input.clientUserName,
+    includes: "Restock history entries only",
+    metrics: [
+      ["Restock events in period", String(rows.length)],
+      ["Units restocked", String(units)],
+    ],
+    headers: ["ID", "Product", "SKU", "Restocked qty", "New qty", "By", "Date"],
+    rows: rows.map((r) => [
+      String(r.id || ""),
+      String(r.productName || ""),
+      String(r.sku || ""),
+      String(r.restockedQuantity ?? ""),
+      r.newQuantity != null ? String(r.newQuantity) : "",
+      String(r.restockedBy || ""),
+      String(r.date || ""),
+    ]),
+  });
+
+  return {
+    rows,
+    rowCount: rows.length,
+    metrics: { restockCount: rows.length, units },
+    csv,
+    periodLabel,
+    label,
+  };
+}
+
+/**
+ * Affiliate / commission rows linked to this client (as referred client)
+ * or earned by this uid as commission agent.
+ */
+export async function buildLexiClientAffiliateReport(input: {
+  clientUserId: string;
+  clientUserName: string;
+  from: Date;
+  to: Date;
+  allTime?: boolean;
+}): Promise<SimpleClientReport> {
+  const allTime = input.allTime ?? false;
+  const from = reportStartOfDay(input.from);
+  const to = reportEndOfDay(input.to);
+  const periodLabel = periodLabelFor(from, to, allTime);
+  const uid = input.clientUserId;
+  const snap = await adminDb().collection("commissions").get();
+
+  const rows: Array<Record<string, string | number | null>> = [];
+  let totalEarned = 0;
+  let totalPending = 0;
+  let totalPaid = 0;
+
+  for (const doc of snap.docs) {
+    const data = doc.data() as Record<string, unknown>;
+    const clientId = String(data.clientId || data.userId || "").trim();
+    const agentId = String(data.agentId || data.commissionAgentId || "").trim();
+    if (clientId !== uid && agentId !== uid) continue;
+
+    const occurredMs = pickReportDateMs(data, ["createdAt", "paidAt", "date"]);
+    if (!occurredMs || !isInReportRange(new Date(occurredMs), from, to, allTime)) continue;
+
+    const amount = Number(data.commissionAmount) || 0;
+    const status = String(data.status || "");
+    totalEarned += amount;
+    if (/paid/i.test(status)) totalPaid += amount;
+    else totalPending += amount;
+
+    rows.push({
+      id: doc.id,
+      role: agentId === uid ? "agent" : "referred_client",
+      invoiceNumber: data.invoiceNumber != null ? String(data.invoiceNumber) : "",
+      invoiceAmount: Number(data.invoiceAmount) || 0,
+      commissionAmount: amount,
+      commissionRate: data.commissionRate != null ? Number(data.commissionRate) || 0 : null,
+      status,
+      date: isoDay(occurredMs),
+    });
+  }
+
+  rows.sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+  const label = "Affiliate / commission";
+  const csv = buildSimpleCsv({
+    label,
+    periodLabel,
+    clientUserName: input.clientUserName,
+    includes: "Commission rows where you are the agent or the referred client",
+    metrics: [
+      ["Commission rows in period", String(rows.length)],
+      ["Total commission", totalEarned.toFixed(2)],
+      ["Pending", totalPending.toFixed(2)],
+      ["Paid", totalPaid.toFixed(2)],
+    ],
+    headers: [
+      "ID",
+      "Role",
+      "Invoice #",
+      "Invoice amount",
+      "Commission",
+      "Rate %",
+      "Status",
+      "Date",
+    ],
+    rows: rows.map((r) => [
+      String(r.id || ""),
+      String(r.role || ""),
+      String(r.invoiceNumber || ""),
+      Number(r.invoiceAmount || 0).toFixed(2),
+      Number(r.commissionAmount || 0).toFixed(2),
+      r.commissionRate != null ? String(r.commissionRate) : "",
+      String(r.status || ""),
+      String(r.date || ""),
+    ]),
+  });
+
+  return {
+    rows,
+    rowCount: rows.length,
+    metrics: { commissionCount: rows.length, totalEarned, totalPending, totalPaid },
+    csv,
+    periodLabel,
+    label,
+  };
+}

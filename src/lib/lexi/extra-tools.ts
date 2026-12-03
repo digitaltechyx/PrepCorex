@@ -148,7 +148,7 @@ export const LEXI_EXTRA_TOOLS: OpenAI.Chat.Completions.ChatCompletionTool[] = [
     function: {
       name: "generate_report",
       description:
-        "Generate a PrepCorex admin report from live data (read-only, no Confirm). Use when the admin asks for a report, CSV, or summary of inbound, outbound, stock, invoices, returns, dispose, operations, or financials. If the data is not in PrepCorex, say so.",
+        "Generate a PrepCorex report CSV (read-only, no Confirm). For a specific client use invoices, inbound, outbound, buy_labels, returns, dispose, restock, affiliate, inventory. Platform-wide: overview, financial, commission, operations, audit.",
       parameters: {
         type: "object",
         properties: {
@@ -159,12 +159,16 @@ export const LEXI_EXTRA_TOOLS: OpenAI.Chat.Completions.ChatCompletionTool[] = [
               "full",
               "financial",
               "commission",
+              "affiliate",
               "client_activity",
               "operations",
               "inbound",
               "outbound",
               "returns",
               "dispose",
+              "restock",
+              "buy_labels",
+              "invoices",
               "audit",
               "inventory",
             ],

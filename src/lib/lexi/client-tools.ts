@@ -184,19 +184,23 @@ export const LEXI_CLIENT_OPENAI_TOOLS: OpenAI.Chat.Completions.ChatCompletionToo
     function: {
       name: "generate_report",
       description:
-        "Generate a CSV for THIS client only (read-only). Pick reportType EXACTLY from the ask: inventory=Inventory table products only; inbound=inbound requests only; outbound=shipped/requests. Never mix inventory with inbound. For months use period september/october/sep and october or from+to. Trust isEmpty/rowCount/activityRowCount.",
+        "Generate a CSV for THIS client only (read-only). Pick reportType EXACTLY: invoices (monthly invoices), inbound, outbound, buy_labels, returns, dispose, restock, affiliate, inventory. Never mix types. For months use period september/october or from+to. Trust isEmpty/rowCount/activityRowCount.",
       parameters: {
         type: "object",
         properties: {
           reportType: {
             type: "string",
             enum: [
-              "overview",
+              "invoices",
               "inbound",
               "outbound",
+              "buy_labels",
               "returns",
               "dispose",
+              "restock",
+              "affiliate",
               "inventory",
+              "overview",
               "financial",
               "operations",
             ],
