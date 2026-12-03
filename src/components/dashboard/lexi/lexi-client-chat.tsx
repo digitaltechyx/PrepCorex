@@ -6,6 +6,8 @@ import {
   Download,
   Loader2,
   Maximize2,
+  Mic,
+  MicOff,
   Minimize2,
   PanelRight,
   Send,
@@ -17,6 +19,7 @@ import { LexiReportGenerateForm } from "@/components/dashboard/lexi/lexi-create-
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/hooks/use-auth";
+import { useLexiVoiceInput } from "@/hooks/use-lexi-voice-input";
 import { auth } from "@/lib/firebase";
 import { lexiRunClientAction } from "@/lib/lexi/run-client";
 import {
@@ -115,7 +118,29 @@ export function LexiClientChat() {
   const [activeForm, setActiveForm] = useState<LexiUiForm | null>(null);
   const [loading, setLoading] = useState(false);
   const [executing, setExecuting] = useState(false);
+  const [voiceInterim, setVoiceInterim] = useState("");
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  const appendVoiceTranscript = useCallback((text: string) => {
+    const piece = String(text || "").trim();
+    if (!piece) return;
+    setInput((prev) => {
+      const base = String(prev || "").trim();
+      return base ? `${base} ${piece}` : piece;
+    });
+  }, []);
+
+  const {
+    supported: voiceSupported,
+    listening: voiceListening,
+    errorMessage: voiceError,
+    toggle: toggleVoice,
+    stop: stopVoice,
+  } = useLexiVoiceInput({
+    enabled: enabled && open,
+    onTranscript: appendVoiceTranscript,
+    onInterim: setVoiceInterim,
+  });
 
   useEffect(() => {
     setLayout(readStoredLayout());
@@ -272,6 +297,8 @@ export function LexiClientChat() {
   const handleSend = async () => {
     const text = input.trim();
     if (!text || loading) return;
+    stopVoice();
+    setVoiceInterim("");
     setInput("");
     await sendUserText(text);
   };
@@ -579,7 +606,11 @@ export function LexiClientChat() {
                 <Textarea
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
-                  placeholder="Ask Lexi about your inventory or requests…"
+                  placeholder={
+                    voiceListening
+                      ? "Listening… speak now"
+                      : "Ask Lexi about your inventory or requests…"
+                  }
                   rows={2}
                   className="min-h-[48px] resize-none rounded-xl border-slate-200 bg-white shadow-sm dark:border-slate-700"
                   onKeyDown={(e) => {
@@ -589,6 +620,23 @@ export function LexiClientChat() {
                     }
                   }}
                 />
+                {voiceSupported ? (
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant={voiceListening ? "destructive" : "outline"}
+                    className="h-12 w-12 shrink-0 rounded-xl"
+                    title={voiceListening ? "Stop voice input" : "Start voice input"}
+                    disabled={loading || executing}
+                    onClick={() => toggleVoice()}
+                  >
+                    {voiceListening ? (
+                      <MicOff className="h-4 w-4" />
+                    ) : (
+                      <Mic className="h-4 w-4" />
+                    )}
+                  </Button>
+                ) : null}
                 <Button
                   type="button"
                   size="icon"
@@ -599,6 +647,14 @@ export function LexiClientChat() {
                   <Send className="h-4 w-4" />
                 </Button>
               </div>
+              {voiceListening && voiceInterim ? (
+                <p className="mt-1 truncate text-[11px] text-violet-700 dark:text-violet-300">
+                  {voiceInterim}
+                </p>
+              ) : null}
+              {voiceError ? (
+                <p className="mt-1 text-[11px] text-destructive">{voiceError}</p>
+              ) : null}
               <p className="mt-2 text-center text-[10px] text-muted-foreground">
                 LEXI™ · Your account only · Confirm before changes
               </p>
