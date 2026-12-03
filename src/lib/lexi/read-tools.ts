@@ -72,6 +72,63 @@ export async function lexiFindProducts(
   }));
 }
 
+/** Full inventory counts — never truncated. Use for "how many SKUs" / My inventory. */
+export async function lexiSummarizeInventory(
+  adminProfile: UserProfile,
+  clientUserId: string
+): Promise<Record<string, unknown>> {
+  await assertLexiCanManageClient(adminProfile, clientUserId);
+  const snap = await adminDb().collection(`users/${clientUserId}/inventory`).get();
+  let totalUnits = 0;
+  let inStockSkus = 0;
+  let outOfStockSkus = 0;
+  const outOfStockExamples: Array<{ productName: string; sku?: string; quantity: number }> = [];
+  const lowStockExamples: Array<{
+    productName: string;
+    sku?: string;
+    quantity: number;
+  }> = [];
+
+  for (const doc of snap.docs) {
+    const data = doc.data() as {
+      productName?: string;
+      sku?: string;
+      quantity?: number;
+    };
+    const qty = Math.max(0, Number(data.quantity) || 0);
+    totalUnits += qty;
+    const row = {
+      productName: String(data.productName ?? "Unknown"),
+      sku: data.sku ? String(data.sku) : undefined,
+      quantity: qty,
+    };
+    if (qty <= 0) {
+      outOfStockSkus += 1;
+      if (outOfStockExamples.length < 15) outOfStockExamples.push(row);
+    } else {
+      inStockSkus += 1;
+      if (qty > 0 && qty <= 5 && lowStockExamples.length < 10) {
+        lowStockExamples.push(row);
+      }
+    }
+  }
+
+  const totalSkus = snap.size;
+  return {
+    clientUserId,
+    totalSkus,
+    totalUnits,
+    inStockSkus,
+    outOfStockSkus,
+    outOfStockExamples,
+    lowStockExamples,
+    note:
+      "These totals scan the full Inventory table (not capped). find_products only returns up to 15 search matches — never use that list length as total SKU count.",
+    accuracyRule:
+      "When reporting inventory size, ALWAYS use totalSkus / totalUnits / outOfStockSkus from this summary.",
+  };
+}
+
 export async function lexiGetInboundRequest(
   adminProfile: UserProfile,
   clientUserId: string,
@@ -493,6 +550,70 @@ export async function lexiListPending(
     Number(topups.count) +
     Number(apiFees.count);
 
+  const sections = [
+    {
+      heading: "Pending inbounds",
+      count: Number(inbound.count) || 0,
+      items: (inbound.items || []).slice(0, 10),
+    },
+    {
+      heading: "Pending inbound batches",
+      count: Number(inboundBatches.count) || 0,
+      items: (inboundBatches.items || []).slice(0, 10),
+    },
+    {
+      heading: "Pending outbounds",
+      count: Number(outbound.count) || 0,
+      items: (outbound.items || []).slice(0, 10),
+    },
+    {
+      heading: "Pending product returns",
+      count: Number(returns.count) || 0,
+      items: (returns.items || []).slice(0, 10),
+    },
+    {
+      heading: "Pending dispose",
+      count: Number(dispose.count) || 0,
+      items: (dispose.items || []).slice(0, 10),
+    },
+    {
+      heading: "Pending dispose batches",
+      count: Number(disposeBatches.count) || 0,
+      items: (disposeBatches.items || []).slice(0, 10),
+    },
+    {
+      heading: "Pending delete requests",
+      count: Number(deletes.count) || 0,
+      items: (deletes.items || []).slice(0, 10),
+    },
+    {
+      heading: "Pending quarantine",
+      count: Number(quarantine.count) || 0,
+      items: (quarantine.items || []).slice(0, 10),
+    },
+    {
+      heading: "Pending label refunds",
+      count: Number(refunds.count) || 0,
+      items: (refunds.items || []).slice(0, 10),
+    },
+    {
+      heading: "Pending wallet top-ups",
+      count: Number(topups.count) || 0,
+      items: (topups.items || []).slice(0, 10),
+    },
+    {
+      heading: "Pending API fee payments",
+      count: Number(apiFees.count) || 0,
+      items: (apiFees.items || []).slice(0, 10),
+    },
+    {
+      heading: "Awaiting warehouse receive",
+      count: Number(pendingReceive.count) || 0,
+      items: (pendingReceive.items || []).slice(0, 10),
+      note: "Approved inbound still waiting for warehouse receive (not in totalPending).",
+    },
+  ].filter((section) => section.count > 0);
+
   return {
     clientUserId: uid,
     totalPending,
@@ -508,6 +629,9 @@ export async function lexiListPending(
     labelRefunds: refunds,
     labelTopups: topups,
     labelApiFees: apiFees,
+    sections,
+    replyFormat:
+      "Present professionally: start with totalPending, then each sections[].heading as a markdown heading, then bullet each item (product/name, qty, status, requestId). Skip empty sections. Mention awaiting warehouse receive separately if present.",
     note:
       "totalPending matches Admin → Notifications → Pending tab (awaiting approval). pendingReceive is separate (approved inbound awaiting warehouse receive). Outbound quantity comes from shipment lines, not the parent doc. Notifications rows labeled Unknown are orphaned under a wrong user path.",
   };
@@ -727,7 +851,8 @@ export async function lexiLookupClientRecords(
         restockedAt: toIso(d.restockedAt),
       }));
     case "inventory":
-      return lexiFindProducts(adminProfile, uid, query ?? "");
+      // Full accurate counts — not the capped find_products search list.
+      return lexiSummarizeInventory(adminProfile, uid);
     case "returns":
       return recent(`users/${uid}/productReturns`, 10, (id, d) => ({
         requestId: id,

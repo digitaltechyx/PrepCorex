@@ -582,7 +582,7 @@ export function inboundBulkRowToFirestoreDoc(
   return doc;
 }
 
-export function downloadInboundBulkTemplate(): void {
+export function buildInboundBulkTemplateCsv(): string {
   const examples: InboundBulkCsvRow[] = [
     {
       "Inventory Type": "product",
@@ -709,7 +709,11 @@ export function downloadInboundBulkTemplate(): void {
     INBOUND_BULK_CSV_HEADERS.join(","),
     ...examples.map((row) => INBOUND_BULK_CSV_HEADERS.map((h) => escape(row[h])).join(",")),
   ];
-  downloadCSV("\uFEFF" + lines.join("\n"), "inbound-inventory-template.csv");
+  return "\uFEFF" + lines.join("\n");
+}
+
+export function downloadInboundBulkTemplate(): void {
+  downloadCSV(buildInboundBulkTemplateCsv(), "inbound-inventory-template.csv");
 }
 
 export function collectExistingStorageNames(

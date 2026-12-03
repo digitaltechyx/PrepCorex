@@ -9,8 +9,13 @@ import {
   lexiListPending,
   lexiLookupClientRecords,
   lexiLookupOutboundBilling,
+  lexiSummarizeInventory,
 } from "@/lib/lexi/read-tools";
 import { prepareLexiOutboundCreate } from "@/lib/lexi/outbound-create-server";
+import { buildInboundBulkTemplateCsv } from "@/lib/inbound-bulk-import";
+import { buildOutboundBulkTemplateCsv } from "@/lib/outbound-bulk-import";
+import { adminDb } from "@/lib/firebase-admin";
+import { hasFeature } from "@/lib/permissions";
 import type {
   LexiCancelPayload,
   LexiInboundCreatePayload,
@@ -18,7 +23,7 @@ import type {
   LexiPendingAction,
   LexiReportAttachment,
 } from "@/lib/lexi/types";
-import type { UserProfile } from "@/types";
+import type { InventoryItem, UserProfile } from "@/types";
 
 const uidProp = {
   type: "string" as const,
@@ -30,7 +35,8 @@ export const LEXI_CLIENT_OPENAI_TOOLS: OpenAI.Chat.Completions.ChatCompletionToo
     type: "function",
     function: {
       name: "find_products",
-      description: "Search this client's inventory by name or SKU (read-only).",
+      description:
+        "Search this client's inventory by name or SKU (read-only). Returns up to 15 matches for picking a productId — NEVER treat the list length as total SKU count. For totals use summarize_inventory.",
       parameters: {
         type: "object",
         properties: {
@@ -39,6 +45,43 @@ export const LEXI_CLIENT_OPENAI_TOOLS: OpenAI.Chat.Completions.ChatCompletionToo
           query: { type: "string" },
         },
         required: ["clientUserId", "query"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "summarize_inventory",
+      description:
+        "Full accurate inventory summary for this client (read-only): totalSkus, totalUnits, inStockSkus, outOfStockSkus. Always call this for My inventory / how many SKUs / stock counts.",
+      parameters: {
+        type: "object",
+        properties: {
+          clientUserId: uidProp,
+          clientUserName: { type: "string" },
+        },
+        required: ["clientUserId"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "get_bulk_import_template",
+      description:
+        "Provide the PrepCorex bulk CSV template for inbound or outbound (permission-gated). Ask the client which template they want first. Returns a downloadable CSV when allowed.",
+      parameters: {
+        type: "object",
+        properties: {
+          clientUserId: uidProp,
+          clientUserName: { type: "string" },
+          templateType: {
+            type: "string",
+            enum: ["inbound", "outbound"],
+            description: "inbound = inventory bulk CSV; outbound = shipment bulk CSV",
+          },
+        },
+        required: ["clientUserId", "templateType"],
       },
     },
   },
@@ -80,7 +123,8 @@ export const LEXI_CLIENT_OPENAI_TOOLS: OpenAI.Chat.Completions.ChatCompletionToo
     type: "function",
     function: {
       name: "list_pending_requests",
-      description: "List this client's pending requests awaiting PrepCorex approval.",
+      description:
+        "List this client's pending requests. Returns sections with professional headings (inbounds, outbounds, returns, dispose, refunds, etc.). Follow replyFormat when presenting.",
       parameters: {
         type: "object",
         properties: {
@@ -182,7 +226,7 @@ export const LEXI_CLIENT_OPENAI_TOOLS: OpenAI.Chat.Completions.ChatCompletionToo
     function: {
       name: "propose_inbound_create",
       description:
-        "Propose creating a pending product inbound for this client (requires Confirm). Collect required fields first, then ask optional expiry, UPC/retail id, tracking, unit size/weight. Photos and box/pallet/container: guide to Inventory → Inbound Shipment.",
+        "Propose creating a pending product inbound for this client (requires Confirm). First present the full required vs optional field list matching Inventory → Inbound Shipment (product), collect answers, then propose. Photos / box / pallet / container / variants grid: guide to the form UI.",
       parameters: {
         type: "object",
         properties: {
@@ -359,7 +403,88 @@ export async function runLexiClientTool(
   switch (name) {
     case "find_products": {
       const results = await lexiFindProducts(clientProfile, selfUid, String(args.query ?? ""));
-      return { toolResult: JSON.stringify({ clientUserId: selfUid, products: results }) };
+      return {
+        toolResult: JSON.stringify({
+          clientUserId: selfUid,
+          products: results,
+          matchCount: results.length,
+          note: "Search matches only (max 15). For total SKUs / units call summarize_inventory.",
+        }),
+      };
+    }
+    case "summarize_inventory": {
+      const summary = await lexiSummarizeInventory(clientProfile, selfUid);
+      return { toolResult: JSON.stringify(summary) };
+    }
+    case "get_bulk_import_template": {
+      const templateType = String(args.templateType || "").trim().toLowerCase();
+      if (templateType === "inbound") {
+        const allowed =
+          hasFeature(clientProfile, "csv_import_inbound") ||
+          hasFeature(clientProfile, "view_inventory");
+        if (!allowed) {
+          return {
+            toolResult: JSON.stringify({
+              error: "You do not have permission to download the inbound bulk template.",
+              uiPath: "Inventory → Inbound Shipment → CSV import (if enabled for your account)",
+            }),
+          };
+        }
+        const csv = buildInboundBulkTemplateCsv();
+        return {
+          toolResult: JSON.stringify({
+            templateType: "inbound",
+            filename: "inbound-inventory-template.csv",
+            allowed: true,
+            note: "Download the CSV, fill rows, then upload via Inventory → Inbound Shipment → bulk/CSV import.",
+            uiPath: "Inventory → Inbound Shipment",
+          }),
+          report: {
+            title: "Inbound bulk template",
+            filename: "inbound-inventory-template.csv",
+            csv,
+          },
+        };
+      }
+      if (templateType === "outbound") {
+        const allowed =
+          hasFeature(clientProfile, "csv_import_outbound") ||
+          hasFeature(clientProfile, "create_shipment");
+        if (!allowed) {
+          return {
+            toolResult: JSON.stringify({
+              error: "You do not have permission to download the outbound bulk template.",
+              uiPath: "Outbound Shipment → bulk import (if enabled for your account)",
+            }),
+          };
+        }
+        const snap = await adminDb().collection(`users/${selfUid}/inventory`).get();
+        const inventory = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<InventoryItem, "id">),
+        })) as InventoryItem[];
+        const csv = buildOutboundBulkTemplateCsv(inventory);
+        return {
+          toolResult: JSON.stringify({
+            templateType: "outbound",
+            filename: "outbound-shipment-template.csv",
+            allowed: true,
+            productRows: inventory.length,
+            note: "Download the CSV (products prefilled where eligible). Upload via Outbound Shipment → bulk import. Excel template with dropdowns is also available in the UI.",
+            uiPath: "Outbound Shipment → Create shipment with labels → Bulk import",
+          }),
+          report: {
+            title: "Outbound bulk template",
+            filename: "outbound-shipment-template.csv",
+            csv,
+          },
+        };
+      }
+      return {
+        toolResult: JSON.stringify({
+          error: 'templateType must be "inbound" or "outbound". Ask the client which they need.',
+        }),
+      };
     }
     case "get_inbound_request": {
       const client = await resolveLexiClientForInbound(clientProfile, {

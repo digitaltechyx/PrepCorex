@@ -1551,8 +1551,8 @@ export async function downloadOutboundBulkTemplate(inventory: InventoryItem[]): 
   downloadExcelBuffer(buffer, "outbound-shipment-template.xlsx");
 }
 
-/** Legacy CSV template (no dropdowns) — kept for tooling/tests. */
-export function downloadOutboundBulkTemplateCsv(inventory: InventoryItem[]): void {
+/** Legacy CSV template (no dropdowns) — kept for tooling/tests / Lexi download. */
+export function buildOutboundBulkTemplateCsv(inventory: InventoryItem[]): string {
   const eligible = inventory
     .filter(isOutboundTemplateEligible)
     .sort((a, b) => String(a.productName || "").localeCompare(String(b.productName || "")));
@@ -1588,5 +1588,9 @@ export function downloadOutboundBulkTemplateCsv(inventory: InventoryItem[]): voi
     }),
   ];
 
-  downloadCSV("\uFEFF" + lines.join("\n"), "outbound-shipment-template.csv");
+  return "\uFEFF" + lines.join("\n");
+}
+
+export function downloadOutboundBulkTemplateCsv(inventory: InventoryItem[]): void {
+  downloadCSV(buildOutboundBulkTemplateCsv(inventory), "outbound-shipment-template.csv");
 }

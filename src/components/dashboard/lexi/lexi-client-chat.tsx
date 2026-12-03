@@ -41,34 +41,40 @@ const WELCOME =
   "Hi — I'm LEXI™, powered by PrepCorex. I can check your inventory and requests, export CSV, and help create or update inbound/outbound in chat — I'll ask for the details, then you Confirm before anything changes.";
 
 const SUGGESTIONS = [
-  { label: "What's pending?", prompt: "What requests do I have pending?", form: null as LexiUiForm | null },
   {
     label: "My inventory",
-    prompt: "Summarize my inventory and offer an inventory CSV export.",
+    prompt:
+      "Call summarize_inventory and report my exact totalSkus, totalUnits, inStockSkus, and outOfStockSkus. Do not use find_products list length. Then offer an inventory CSV if useful.",
     form: null as LexiUiForm | null,
   },
   {
-    label: "Generate report",
-    prompt: "Open the report form.",
-    form: "report_generate" as LexiUiForm,
+    label: "What's pending?",
+    prompt:
+      "Call list_pending_requests and present my pending items professionally: open with totalPending, then markdown headings from sections (Pending inbounds, Pending outbounds, Pending product returns, dispose, refunds, etc.) with bullets under each.",
+    form: null as LexiUiForm | null,
   },
   {
     label: "Create inbound",
     prompt:
-      "Help me create a product inbound. Ask for new vs restock, product, quantity, then optional SKU, expiry date, UPC/retail id, tracking, unit size/weight, and remarks before proposing.",
-    form: null as LexiUiForm | null,
-  },
-  {
-    label: "Update inbound",
-    prompt:
-      "I want to update a pending inbound request (for example add unit size). Look up my pending inbound, ask which fields to change, and propose an update — do not cancel and recreate.",
+      "Help me create a product inbound. First list required vs optional fields matching Inventory → Inbound Shipment (product), then collect answers and propose_inbound_create. Photos/box/pallet/variants → guide to the form.",
     form: null as LexiUiForm | null,
   },
   {
     label: "Create outbound",
     prompt:
-      "Help me create an outbound. Ask for products (with pack size), service FBA/WFS/TFS or DTC/FBM, box or pallet, then optional ship-to and remarks before proposing.",
+      "Help me create an outbound. First list required vs optional fields matching Outbound Shipment, then collect product lines (find_products), service, box/pallet, optional ship-to/remarks, and propose_outbound_create.",
     form: null as LexiUiForm | null,
+  },
+  {
+    label: "Templates",
+    prompt:
+      "I need a bulk import template. Ask whether I want inbound or outbound, then call get_bulk_import_template for that type if I have permission, and explain how to upload it in PrepCorex.",
+    form: null as LexiUiForm | null,
+  },
+  {
+    label: "Summary",
+    prompt: "Open the report form so I can pick a report type and period.",
+    form: "report_generate" as LexiUiForm,
   },
 ] as const;
 
