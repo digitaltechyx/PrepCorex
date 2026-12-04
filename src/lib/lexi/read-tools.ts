@@ -1,5 +1,7 @@
 import { adminDb } from "@/lib/firebase-admin";
+import { isIntegrationInventorySource } from "@/lib/integration-inventory-sources";
 import { assertLexiCanManageClient, loadManagedClientProfiles } from "@/lib/lexi/access";
+import { getInboundShippingName } from "@/lib/inbound-shipping-name";
 import {
   isPendingReceiveInventoryRequest,
   pendingReceiveRemainingQty,
@@ -57,9 +59,12 @@ export async function lexiFindProducts(
     productName?: string;
     sku?: string;
     quantity?: number;
+    source?: string;
   }>;
 
   const filtered = items.filter((item) => {
+    // Match Inventory page / outbound pickers — warehouse stock only (not Other Resources).
+    if (isIntegrationInventorySource(item.source)) return false;
     if (!q) return true;
     return norm(item.productName).includes(q) || norm(item.sku).includes(q);
   });
@@ -75,13 +80,17 @@ export async function lexiFindProducts(
 /** Full inventory counts — never truncated. Use for "how many SKUs" / My inventory. */
 export async function lexiSummarizeInventory(
   adminProfile: UserProfile,
-  clientUserId: string
+  clientUserId: string,
+  opts?: { includeMarketplace?: boolean }
 ): Promise<Record<string, unknown>> {
   await assertLexiCanManageClient(adminProfile, clientUserId);
   const snap = await adminDb().collection(`users/${clientUserId}/inventory`).get();
+  const includeMarketplace = opts?.includeMarketplace === true;
   let totalUnits = 0;
   let inStockSkus = 0;
   let outOfStockSkus = 0;
+  let marketplaceSkusExcluded = 0;
+  let marketplaceUnitsExcluded = 0;
   const outOfStockExamples: Array<{ productName: string; sku?: string; quantity: number }> = [];
   const lowStockExamples: Array<{
     productName: string;
@@ -94,8 +103,14 @@ export async function lexiSummarizeInventory(
       productName?: string;
       sku?: string;
       quantity?: number;
+      source?: string;
     };
     const qty = Math.max(0, Number(data.quantity) || 0);
+    if (!includeMarketplace && isIntegrationInventorySource(data.source)) {
+      marketplaceSkusExcluded += 1;
+      marketplaceUnitsExcluded += qty;
+      continue;
+    }
     totalUnits += qty;
     const row = {
       productName: String(data.productName ?? "Unknown"),
@@ -113,19 +128,25 @@ export async function lexiSummarizeInventory(
     }
   }
 
-  const totalSkus = snap.size;
+  const totalSkus = inStockSkus + outOfStockSkus;
   return {
     clientUserId,
+    scope: includeMarketplace
+      ? "all_inventory_including_marketplace_other_resources"
+      : "warehouse_inventory_only",
     totalSkus,
     totalUnits,
     inStockSkus,
     outOfStockSkus,
+    marketplaceSkusExcluded,
+    marketplaceUnitsExcluded,
     outOfStockExamples,
     lowStockExamples,
-    note:
-      "These totals scan the full Inventory table (not capped). find_products only returns up to 15 search matches — never use that list length as total SKU count.",
+    note: includeMarketplace
+      ? "Totals include marketplace Other Resources (Shopify/eBay/Amazon/etc.). find_products is still capped at 15 search matches."
+      : "Totals match the Inventory page: warehouse stock only. Marketplace Other Resources (Shopify/eBay/Amazon/etc.) are excluded. find_products only returns up to 15 search matches — never use that list length as total SKU count.",
     accuracyRule:
-      "When reporting inventory size, ALWAYS use totalSkus / totalUnits / outOfStockSkus from this summary.",
+      "When reporting inventory size, ALWAYS use totalSkus / totalUnits / outOfStockSkus from this summary. Default is warehouse-only unless the client explicitly asks to include marketplace / Other Resources.",
   };
 }
 
@@ -747,14 +768,89 @@ export async function lexiGetClientProfile(
   const d = snap.data()!;
   const billing = d.outboundBilling as { prepcorexCreateInvoice?: boolean } | undefined;
   const prepcorexCreateInvoice = billing?.prepcorexCreateInvoice !== false;
+  const locationIds = Array.isArray(d.locations)
+    ? d.locations
+        .map((id: unknown) => String(id || "").trim())
+        .filter(Boolean)
+    : [];
+  const shippingName = getInboundShippingName({
+    inboundShippingName:
+      typeof d.inboundShippingName === "string" ? d.inboundShippingName : null,
+  });
+  const clientId = String(d.clientId ?? "").trim();
+
+  const locationRows = await Promise.all(
+    locationIds.map(async (locationId) => {
+      const locationSnap = await adminDb().collection("locations").doc(locationId).get();
+      if (!locationSnap.exists) {
+        return {
+          locationId,
+          missing: true,
+        };
+      }
+      const loc = locationSnap.data() as Record<string, unknown>;
+      const stateRaw = String(loc.stateOrProvince ?? loc.state ?? "").trim();
+      const street2WithClientId = [String(loc.street2 ?? "").trim(), clientId]
+        .filter(Boolean)
+        .join(", ");
+      const displayAddress = [
+        shippingName,
+        String(loc.street1 ?? "").trim(),
+        street2WithClientId,
+        String(loc.city ?? "").trim(),
+        stateRaw,
+        String(loc.zip ?? "").trim(),
+        String(loc.country ?? "").trim(),
+      ]
+        .filter(Boolean)
+        .join(", ");
+      return {
+        locationId,
+        locationName: String(loc.name ?? locationId),
+        active: loc.active !== false,
+        street1: String(loc.street1 ?? "").trim() || null,
+        street2: String(loc.street2 ?? "").trim() || null,
+        city: String(loc.city ?? "").trim() || null,
+        state: stateRaw || null,
+        zip: String(loc.zip ?? "").trim() || null,
+        country: String(loc.country ?? "").trim() || null,
+        shippingName,
+        clientId: clientId || null,
+        displayAddress: displayAddress || null,
+      };
+    })
+  );
+  const primaryLocation =
+    locationRows.find(
+      (row) =>
+        !("missing" in row) &&
+        row.active &&
+        Boolean(row.street1 || row.city || row.state || row.zip || row.country)
+    ) ||
+    locationRows.find(
+      (row) =>
+        !("missing" in row) &&
+        Boolean(row.street1 || row.city || row.state || row.zip || row.country)
+    ) ||
+    null;
+
   return {
     uid: snap.id,
     name: d.name ?? null,
     email: d.email ?? null,
     companyName: d.companyName ?? null,
     phone: d.phone ?? null,
+    address: d.address ?? null,
+    city: d.city ?? null,
+    state: d.state ?? null,
+    zipCode: d.zipCode ?? null,
+    country: d.country ?? null,
     status: d.status ?? d.accountStatus ?? null,
     roles: d.roles ?? null,
+    shippingName,
+    assignedLocationIds: locationIds,
+    shipmentAddress: primaryLocation,
+    shipmentAddresses: locationRows,
     outboundBilling: {
       prepcorexCreateInvoice,
       mode: prepcorexCreateInvoice ? "prepcorex" : "crm_draft",

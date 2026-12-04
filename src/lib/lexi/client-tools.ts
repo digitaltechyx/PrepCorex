@@ -145,7 +145,7 @@ export const LEXI_CLIENT_OPENAI_TOOLS: OpenAI.Chat.Completions.ChatCompletionToo
     function: {
       name: "lookup_client_records",
       description:
-        "Read-only lookup of this client's profile, inventory, invoices, shipped, restock history, returns, or purchased shipping labels (Buy Labels). Use topic labels for label purchase counts/status — never send the client to Invoices for labels.",
+        "Read-only lookup of this client's profile, inventory, invoices, shipped, restock history, returns, or purchased shipping labels (Buy Labels). Profile includes shipping name and shipment address/location details from dashboard. Use topic labels for label purchase counts/status — never send the client to Invoices for labels.",
       parameters: {
         type: "object",
         properties: {
@@ -189,7 +189,7 @@ export const LEXI_CLIENT_OPENAI_TOOLS: OpenAI.Chat.Completions.ChatCompletionToo
     function: {
       name: "generate_report",
       description:
-        "Generate a CSV for THIS client only (read-only). Pick reportType EXACTLY: invoices (monthly invoices), inbound, outbound, buy_labels, returns, dispose, restock, affiliate, inventory. Never mix types. For months use period september/october or from+to. Trust isEmpty/rowCount/activityRowCount.",
+        "Generate a CSV for THIS client only (read-only). ALWAYS call before answering report/total questions. Pick reportType EXACTLY: invoices, inbound, outbound, buy_labels, returns, dispose, restock, affiliate, inventory. Never mix types. For months use period september/october/YYYY-MM. Summarize ONLY named metric fields; sampleRows are illustrations (sampleOnly) — never use sample length as totals. For outbound use shippedCount+unitsShipped (not activityRowCount alone).",
       parameters: {
         type: "object",
         properties: {

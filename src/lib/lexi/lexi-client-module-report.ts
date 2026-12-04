@@ -8,6 +8,7 @@ import {
   reportEndOfDay,
   reportStartOfDay,
 } from "@/lib/admin-reports-utils";
+import { isIntegrationInventorySource } from "@/lib/integration-inventory-sources";
 
 export type LexiModuleReportRow = {
   type: string;
@@ -123,6 +124,10 @@ export async function buildLexiClientInventoryReport(input: {
 
   for (const doc of snap.docs) {
     const data = doc.data() as Record<string, unknown>;
+    // Match Inventory page: warehouse stock only (exclude marketplace Other Resources).
+    if (isIntegrationInventorySource(data.source != null ? String(data.source) : undefined)) {
+      continue;
+    }
     const qty = Math.max(0, Math.floor(Number(data.quantity) || 0));
     currentStockOnHand += qty;
 
@@ -150,12 +155,17 @@ export async function buildLexiClientInventoryReport(input: {
     ["Report Type", "Inventory"].map(csvEscape).join(","),
     ["Period", periodLabel].map(csvEscape).join(","),
     ["Scope", input.clientUserName].map(csvEscape).join(","),
-    ["Includes", "Inventory products only (no inbound requests)"].map(csvEscape).join(","),
+    ["Includes", "Warehouse inventory only (excludes marketplace Other Resources; no inbound requests)"].map(csvEscape).join(","),
     "",
     ["Metric", "Count"].map(csvEscape).join(","),
     ["Inventory products in period", String(rows.length)].map(csvEscape).join(","),
-    ["Units on hand (those products)", String(unitsOnHandInPeriod)].map(csvEscape).join(","),
-    ["Current stock on hand (all)", String(currentStockOnHand)].map(csvEscape).join(","),
+    [
+      "Current qty of products added/received in period (not period inflow)",
+      String(unitsOnHandInPeriod),
+    ]
+      .map(csvEscape)
+      .join(","),
+    ["Current warehouse stock on hand (all SKUs)", String(currentStockOnHand)].map(csvEscape).join(","),
     "",
     [
       "Product",
@@ -214,6 +224,8 @@ export async function buildLexiClientInboundReport(input: {
   inventoryRequestCount: number;
   inventoryItemCount: number;
   currentStockOnHand: number;
+  pendingRequestCount: number;
+  approvedRequestCount: number;
   csv: string;
   periodLabel: string;
 }> {
@@ -230,12 +242,18 @@ export async function buildLexiClientInboundReport(input: {
 
   let currentStockOnHand = 0;
   for (const doc of inventorySnap.docs) {
-    currentStockOnHand += Math.max(0, Math.floor(Number(doc.data().quantity) || 0));
+    const data = doc.data() as Record<string, unknown>;
+    if (isIntegrationInventorySource(data.source != null ? String(data.source) : undefined)) {
+      continue;
+    }
+    currentStockOnHand += Math.max(0, Math.floor(Number(data.quantity) || 0));
   }
 
   const rows: LexiModuleReportRow[] = [];
   let unitsReceived = 0;
   let inventoryRequestCount = 0;
+  let pendingRequestCount = 0;
+  let approvedRequestCount = 0;
 
   for (const doc of requestSnap.docs) {
     const data = doc.data() as Record<string, unknown>;
@@ -250,11 +268,17 @@ export async function buildLexiClientInboundReport(input: {
     if (!occurredMs || !isInReportRange(new Date(occurredMs), from, to, allTime)) continue;
 
     inventoryRequestCount += 1;
+    if (status === "pending") pendingRequestCount += 1;
+    if (status === "approved" || status === "completed" || status === "received") {
+      approvedRequestCount += 1;
+    }
     const qty =
-      status === "approved"
+      status === "approved" || status === "completed" || status === "received"
         ? inboundReceivedQuantity(data)
         : Math.max(0, Number(data.requestedQuantity) || Number(data.quantity) || 0);
-    if (status === "approved") unitsReceived += qty;
+    if (status === "approved" || status === "completed" || status === "received") {
+      unitsReceived += qty;
+    }
 
     rows.push({
       type: "Inbound request",
@@ -278,8 +302,10 @@ export async function buildLexiClientInboundReport(input: {
     "",
     ["Metric", "Count"].map(csvEscape).join(","),
     ["Inbound requests in period", String(inventoryRequestCount)].map(csvEscape).join(","),
-    ["Units received (approved)", String(unitsReceived)].map(csvEscape).join(","),
-    ["Current stock on hand", String(currentStockOnHand)].map(csvEscape).join(","),
+    ["Pending requests", String(pendingRequestCount)].map(csvEscape).join(","),
+    ["Approved/completed requests", String(approvedRequestCount)].map(csvEscape).join(","),
+    ["Units received (approved/completed)", String(unitsReceived)].map(csvEscape).join(","),
+    ["Current warehouse stock on hand", String(currentStockOnHand)].map(csvEscape).join(","),
     "",
     ["Type", "Product", "SKU", "Quantity", "Status", "Request date", "Date Added", "Receiving Date"]
       .map(csvEscape)
@@ -306,6 +332,8 @@ export async function buildLexiClientInboundReport(input: {
     inventoryRequestCount,
     inventoryItemCount: 0,
     currentStockOnHand,
+    pendingRequestCount,
+    approvedRequestCount,
     csv,
     periodLabel,
   };
@@ -323,6 +351,7 @@ export async function buildLexiClientOutboundReport(input: {
 }): Promise<{
   rows: LexiModuleReportRow[];
   unitsShipped: number;
+  shippedCount: number;
   shipmentRequestCount: number;
   csv: string;
   periodLabel: string;
@@ -340,13 +369,15 @@ export async function buildLexiClientOutboundReport(input: {
 
   const rows: LexiModuleReportRow[] = [];
   let unitsShipped = 0;
+  let shippedCount = 0;
 
   for (const doc of shippedSnap.docs) {
     const data = doc.data() as Record<string, unknown>;
     const occurredMs = pickReportDateMs(data, ["date", "createdAt", "dispatchedAt"]);
     if (!occurredMs || !isInReportRange(new Date(occurredMs), from, to, allTime)) continue;
-    const qty =
-      Number(data.shippedQty) || Number(data.totalUnits) || Number(data.boxesShipped) || 0;
+    shippedCount += 1;
+    // Match admin reports: shippedQty || totalUnits (not boxesShipped alone).
+    const qty = Number(data.shippedQty) || Number(data.totalUnits) || 0;
     if (qty > 0) unitsShipped += qty;
     rows.push({
       type: "Shipped",
@@ -387,9 +418,10 @@ export async function buildLexiClientOutboundReport(input: {
     ["Report Type", "Outbound"].map(csvEscape).join(","),
     ["Period", periodLabel].map(csvEscape).join(","),
     ["Scope", input.clientUserName].map(csvEscape).join(","),
-    ["Includes", "Shipped rows and outbound shipment requests only"].map(csvEscape).join(","),
+    ["Includes", "Shipped rows and outbound shipment requests (listed separately)"].map(csvEscape).join(","),
     "",
     ["Metric", "Count"].map(csvEscape).join(","),
+    ["Shipped orders in period", String(shippedCount)].map(csvEscape).join(","),
     ["Units shipped", String(unitsShipped)].map(csvEscape).join(","),
     ["Shipment requests in period", String(shipmentRequestCount)].map(csvEscape).join(","),
     "",
@@ -411,6 +443,7 @@ export async function buildLexiClientOutboundReport(input: {
   return {
     rows,
     unitsShipped,
+    shippedCount,
     shipmentRequestCount,
     csv,
     periodLabel,
@@ -474,7 +507,8 @@ export async function buildLexiClientInvoiceReport(input: {
     const grand = Number(data.grandTotal ?? data.total ?? data.amount) || 0;
     const status = String(data.status || "");
     totalBilled += grand;
-    if (/paid|settled|complete/i.test(status)) totalPaid += grand;
+    // Match admin financial reports: exact "paid" only (not settled/complete).
+    if (status.trim().toLowerCase() === "paid") totalPaid += grand;
     rows.push({
       invoiceNumber: String(data.invoiceNumber ?? data.number ?? doc.id),
       date: isoDay(occurredMs),
@@ -495,7 +529,7 @@ export async function buildLexiClientInvoiceReport(input: {
     metrics: [
       ["Invoices in period", String(rows.length)],
       ["Total billed", totalBilled.toFixed(2)],
-      ["Marked paid (approx)", totalPaid.toFixed(2)],
+      ["Paid (status=paid)", totalPaid.toFixed(2)],
     ],
     headers: ["Invoice #", "Date", "Status", "Subtotal", "Grand Total", "Order #"],
     rows: rows.map((r) => [
@@ -619,6 +653,9 @@ export async function buildLexiClientReturnsReport(input: {
 
   const rows: Array<Record<string, string | number | null>> = [];
   let units = 0;
+  let closedCount = 0;
+  let closedUnits = 0;
+  let pendingCount = 0;
 
   for (const doc of snap.docs) {
     const data = doc.data() as Record<string, unknown>;
@@ -626,12 +663,19 @@ export async function buildLexiClientReturnsReport(input: {
     if (!occurredMs || !isInReportRange(new Date(occurredMs), from, to, allTime)) continue;
     const qty = Math.max(0, Number(data.quantity) || Number(data.requestedQuantity) || 0);
     units += qty;
+    const status = String(data.status || "");
+    const statusLc = status.toLowerCase();
+    if (statusLc === "closed" || statusLc === "completed") {
+      closedCount += 1;
+      closedUnits += qty;
+    }
+    if (statusLc === "pending") pendingCount += 1;
     rows.push({
       requestId: doc.id,
       productName: String(data.productName || data.newProductName || "Return"),
       sku: data.sku != null ? String(data.sku) : "",
       quantity: qty,
-      status: String(data.status || ""),
+      status,
       date: isoDay(occurredMs),
     });
   }
@@ -642,10 +686,13 @@ export async function buildLexiClientReturnsReport(input: {
     label,
     periodLabel,
     clientUserName: input.clientUserName,
-    includes: "Product return requests only",
+    includes: "Product return requests (all statuses; closed counts listed separately)",
     metrics: [
-      ["Return requests in period", String(rows.length)],
-      ["Units requested", String(units)],
+      ["Return requests in period (all statuses)", String(rows.length)],
+      ["Pending", String(pendingCount)],
+      ["Closed/completed", String(closedCount)],
+      ["Units requested (all)", String(units)],
+      ["Units closed/completed", String(closedUnits)],
     ],
     headers: ["Request ID", "Product", "SKU", "Quantity", "Status", "Date"],
     rows: rows.map((r) => [
@@ -661,7 +708,13 @@ export async function buildLexiClientReturnsReport(input: {
   return {
     rows,
     rowCount: rows.length,
-    metrics: { returnCount: rows.length, units },
+    metrics: {
+      returnCount: rows.length,
+      units,
+      pendingCount,
+      closedCount,
+      closedUnits,
+    },
     csv,
     periodLabel,
     label,
@@ -684,6 +737,9 @@ export async function buildLexiClientDisposeReport(input: {
 
   const rows: Array<Record<string, string | number | null>> = [];
   let units = 0;
+  let approvedCount = 0;
+  let approvedUnits = 0;
+  let pendingCount = 0;
 
   for (const doc of snap.docs) {
     const data = doc.data() as Record<string, unknown>;
@@ -691,12 +747,19 @@ export async function buildLexiClientDisposeReport(input: {
     if (!occurredMs || !isInReportRange(new Date(occurredMs), from, to, allTime)) continue;
     const qty = Math.max(0, Number(data.quantity) || 0);
     units += qty;
+    const status = String(data.status || "");
+    const statusLc = status.toLowerCase();
+    if (statusLc === "approved" || statusLc === "completed") {
+      approvedCount += 1;
+      approvedUnits += qty;
+    }
+    if (statusLc === "pending") pendingCount += 1;
     rows.push({
       requestId: doc.id,
       productName: String(data.productName || "Dispose"),
       sku: data.sku != null ? String(data.sku) : "",
       quantity: qty,
-      status: String(data.status || ""),
+      status,
       date: isoDay(occurredMs),
     });
   }
@@ -707,10 +770,13 @@ export async function buildLexiClientDisposeReport(input: {
     label,
     periodLabel,
     clientUserName: input.clientUserName,
-    includes: "Dispose requests only",
+    includes: "Dispose requests (all statuses; approved counts listed separately)",
     metrics: [
-      ["Dispose requests in period", String(rows.length)],
-      ["Units", String(units)],
+      ["Dispose requests in period (all statuses)", String(rows.length)],
+      ["Pending", String(pendingCount)],
+      ["Approved/completed", String(approvedCount)],
+      ["Units (all)", String(units)],
+      ["Units approved/completed", String(approvedUnits)],
     ],
     headers: ["Request ID", "Product", "SKU", "Quantity", "Status", "Date"],
     rows: rows.map((r) => [
@@ -726,7 +792,13 @@ export async function buildLexiClientDisposeReport(input: {
   return {
     rows,
     rowCount: rows.length,
-    metrics: { disposeCount: rows.length, units },
+    metrics: {
+      disposeCount: rows.length,
+      units,
+      pendingCount,
+      approvedCount,
+      approvedUnits,
+    },
     csv,
     periodLabel,
     label,

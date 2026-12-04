@@ -148,7 +148,7 @@ export const LEXI_EXTRA_TOOLS: OpenAI.Chat.Completions.ChatCompletionTool[] = [
     function: {
       name: "generate_report",
       description:
-        "Generate a PrepCorex report CSV (read-only, no Confirm). For a specific client use invoices, inbound, outbound, buy_labels, returns, dispose, restock, affiliate, inventory. Platform-wide: overview, financial, commission, operations, audit.",
+        "Generate a PrepCorex report CSV (read-only, no Confirm). ALWAYS call before answering report/total questions. Summarize ONLY named metric fields; sampleActivities are illustrations — never use sample length as totals. Client-scoped: invoices, inbound, outbound, buy_labels, returns, dispose, restock, affiliate, inventory (buy_labels/restock/affiliate/inventory require clientUserId). Platform-wide: overview, financial, commission, operations, audit. Outbound: use shippedCount+unitsShipped, not activityRowCount alone.",
       parameters: {
         type: "object",
         properties: {

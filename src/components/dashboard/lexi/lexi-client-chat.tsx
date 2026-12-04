@@ -762,7 +762,10 @@ export function LexiClientChat() {
               </div>
             </div>
 
-            <div ref={scrollRef} className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
+            <div
+              ref={scrollRef}
+              className="flex-1 space-y-3 overflow-y-scroll px-4 py-4 [scrollbar-gutter:stable]"
+            >
               {messages.map((m) => {
                 const isUser = m.role === "user";
                 const isConfirmMeta = isUser && m.content.startsWith("[Confirmed ");

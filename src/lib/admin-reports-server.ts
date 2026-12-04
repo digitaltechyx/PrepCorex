@@ -26,6 +26,7 @@ import {
 } from "@/lib/admin-reports-utils";
 import { getAffiliateAuditTrail } from "@/lib/affiliate-audit-trail-server";
 import { getAffiliateAuditEventLabel } from "@/lib/affiliate-audit-trail-display";
+import { isIntegrationInventorySource } from "@/lib/integration-inventory-sources";
 
 export type BuildAdminReportInput = {
   from: Date;
@@ -190,7 +191,12 @@ async function loadCurrentStockOnHand(allowedUserIds: Set<string>): Promise<numb
     for (const doc of snap.docs) {
       const uid = uidFromFirestorePath(doc.ref.path);
       if (!allowedUserIds.has(uid)) continue;
-      total += Math.max(0, Number(doc.data().quantity) || 0);
+      const data = doc.data();
+      // Match Inventory page / Lexi: warehouse stock only (exclude marketplace Other Resources).
+      if (isIntegrationInventorySource(data.source != null ? String(data.source) : undefined)) {
+        continue;
+      }
+      total += Math.max(0, Number(data.quantity) || 0);
     }
 
     lastDoc = snap.docs[snap.docs.length - 1];

@@ -94,10 +94,14 @@ function wrapSimpleClientReport(
       rowCount: built.rowCount,
       ...built.metrics,
       sampleRows: built.rows.slice(0, 10),
+      sampleOnly: true,
+      sampleLimit: 10,
       isEmpty,
+      accuracyRule:
+        "Cite ONLY named metric fields (rowCount, invoiceCount, returnCount, etc.). sampleRows are illustrations — never treat sample length as the total. Never invent numbers.",
       note: isEmpty
         ? `No ${built.label.toLowerCase()} rows in ${built.periodLabel}.`
-        : `Found ${built.rowCount} ${built.label.toLowerCase()} row(s) in ${built.periodLabel}. CSV is ready — do NOT say there are no records.`,
+        : `Found ${built.rowCount} ${built.label.toLowerCase()} row(s) in ${built.periodLabel}. CSV is ready — do NOT say there are no records. Do NOT use sampleRows length as the total.`,
     },
     report: {
       title: `${built.label} — ${built.periodLabel}`,
@@ -195,7 +199,13 @@ function resolveNamedMonth(period?: string): { from: Date; to: Date; label: stri
     if (MONTH_ALIASES[part] != null) months.push(MONTH_ALIASES[part]);
   }
   if (months.length === 0) return null;
-  const y = year ?? now.getFullYear();
+  // If no year and the month is still ahead of "now", use previous year
+  // (e.g. in Jan 2027, "December" means Dec 2026).
+  let y = year ?? now.getFullYear();
+  if (year == null) {
+    const latestAsked = Math.max(...months);
+    if (latestAsked > now.getMonth()) y = now.getFullYear() - 1;
+  }
   const startMonth = Math.min(...months);
   const endMonth = Math.max(...months);
   const from = startOfMonth(new Date(y, startMonth, 1));
@@ -214,6 +224,61 @@ function resolvePeriod(period?: string, fromIso?: string, toIso?: string): {
   label: string;
 } {
   const now = new Date();
+  const periodRaw = String(period || "").trim();
+  const named = resolveNamedMonth(periodRaw || undefined);
+
+  // Prefer an explicit named/relative period over from/to so stale ISO ranges
+  // from the model cannot override "September" / "this_month".
+  if (named) {
+    return { ...named, allTime: false };
+  }
+
+  const periodKey = periodRaw.toLowerCase() || "this_month";
+  if (
+    periodKey === "all_time" ||
+    periodKey === "today" ||
+    periodKey === "last_7_days" ||
+    periodKey === "last_30_days" ||
+    periodKey === "last_month" ||
+    periodKey === "this_year" ||
+    periodKey === "this_month"
+  ) {
+    switch (periodKey) {
+      case "all_time":
+        return { from: new Date(2020, 0, 1), to: now, allTime: true, label: "All time" };
+      case "today":
+        return { from: now, to: now, allTime: false, label: "Today" };
+      case "last_7_days":
+        return { from: subDays(now, 6), to: now, allTime: false, label: "Last 7 days" };
+      case "last_30_days":
+        return { from: subDays(now, 29), to: now, allTime: false, label: "Last 30 days" };
+      case "last_month": {
+        const d = subMonths(now, 1);
+        return {
+          from: startOfMonth(d),
+          to: endOfMonth(d),
+          allTime: false,
+          label: format(d, "MMMM yyyy"),
+        };
+      }
+      case "this_year":
+        return {
+          from: startOfYear(now),
+          to: now,
+          allTime: false,
+          label: `This year through ${format(now, "MMM d yyyy")} (MTD-style)`,
+        };
+      case "this_month":
+      default:
+        return {
+          from: startOfMonth(now),
+          to: now,
+          allTime: false,
+          label: `${format(now, "MMMM yyyy")} through ${format(now, "MMM d")} (month to date)`,
+        };
+    }
+  }
+
   if (fromIso || toIso) {
     const from = parseFlexibleDate(String(fromIso || ""), false);
     const to = parseFlexibleDate(String(toIso || fromIso || ""), true);
@@ -228,40 +293,13 @@ function resolvePeriod(period?: string, fromIso?: string, toIso?: string): {
     }
   }
 
-  const named = resolveNamedMonth(period);
-  if (named) {
-    return { ...named, allTime: false };
-  }
-
-  switch (String(period || "this_month").toLowerCase()) {
-    case "all_time":
-      return { from: new Date(2020, 0, 1), to: now, allTime: true, label: "All time" };
-    case "today":
-      return { from: now, to: now, allTime: false, label: "Today" };
-    case "last_7_days":
-      return { from: subDays(now, 7), to: now, allTime: false, label: "Last 7 days" };
-    case "last_30_days":
-      return { from: subDays(now, 30), to: now, allTime: false, label: "Last 30 days" };
-    case "last_month": {
-      const d = subMonths(now, 1);
-      return {
-        from: startOfMonth(d),
-        to: endOfMonth(d),
-        allTime: false,
-        label: format(d, "MMMM yyyy"),
-      };
-    }
-    case "this_year":
-      return { from: startOfYear(now), to: now, allTime: false, label: "This year" };
-    case "this_month":
-    default:
-      return {
-        from: startOfMonth(now),
-        to: now,
-        allTime: false,
-        label: format(now, "MMMM yyyy"),
-      };
-  }
+  // Default: month to date
+  return {
+    from: startOfMonth(now),
+    to: now,
+    allTime: false,
+    label: `${format(now, "MMMM yyyy")} through ${format(now, "MMM d")} (month to date)`,
+  };
 }
 
 export async function lexiGenerateReport(
@@ -314,8 +352,10 @@ export async function lexiGenerateReport(
         rowCount: inventory.rowCount,
         activityRowCount: inventory.rowCount,
         unitsOnHandInPeriod: inventory.unitsOnHandInPeriod,
+        unitsOnHandInPeriodMeaning:
+          "Current quantity of warehouse products whose dateAdded or receivingDate falls in the period — not units received during the period.",
         currentStockOnHand: inventory.currentStockOnHand,
-        includes: "inventory_products_only",
+        includes: "warehouse_inventory_only_excludes_marketplace_other_resources",
         excludes: "inbound_requests",
         sampleRows: inventory.rows.slice(0, 10).map((row) => ({
           productName: row.productName,
@@ -324,11 +364,15 @@ export async function lexiGenerateReport(
           dateAdded: row.dateAdded,
           receivingDate: row.receivingDate,
         })),
+        sampleOnly: true,
+        sampleLimit: 10,
         isEmpty: inventory.rowCount === 0,
+        accuracyRule:
+          "Cite rowCount, unitsOnHandInPeriod, currentStockOnHand only. sampleRows are illustrations — never treat sample length as totals.",
         note:
           inventory.rowCount > 0
-            ? `Found ${inventory.rowCount} inventory product(s) in ${inventory.periodLabel}. CSV is inventory-only (no inbound requests). Do NOT say there are no records.`
-            : `No inventory products matched ${inventory.periodLabel}. Current stock on hand (all) is ${inventory.currentStockOnHand}.`,
+            ? `Found ${inventory.rowCount} warehouse inventory product(s) in ${inventory.periodLabel}. CSV is warehouse-only (excludes marketplace Other Resources; no inbound requests). Do NOT say there are no records. Do NOT use sampleRows length as the total.`
+            : `No warehouse inventory products matched ${inventory.periodLabel}. Current warehouse stock on hand is ${inventory.currentStockOnHand}.`,
       },
       report: {
         title: `Inventory — ${inventory.periodLabel}`,
@@ -363,8 +407,11 @@ export async function lexiGenerateReport(
           scopeClientId: clientId,
           activityRowCount,
           inventoryRequests: inbound.inventoryRequestCount,
+          pendingRequests: inbound.pendingRequestCount,
+          approvedOrCompletedRequests: inbound.approvedRequestCount,
           unitsReceived: inbound.unitsReceived,
           currentStockOnHand: inbound.currentStockOnHand,
+          currentStockOnHandScope: "warehouse_inventory_only",
           includes: "inbound_requests_only",
           excludes: "inventory_table_products",
           sampleActivities: inbound.rows.slice(0, 10).map((row) => ({
@@ -377,10 +424,14 @@ export async function lexiGenerateReport(
             dateAdded: row.dateAdded,
             receivingDate: row.receivingDate,
           })),
+          sampleOnly: true,
+          sampleLimit: 10,
           isEmpty,
+          accuracyRule:
+            "Lead with inventoryRequests / unitsReceived. currentStockOnHand is warehouse stock context only — not inbound units. Never use sampleActivities length as the total.",
           note: isEmpty
-            ? `No inbound requests in ${inbound.periodLabel}. Current stock on hand is ${inbound.currentStockOnHand}. If they wanted Inventory table products, use reportType inventory.`
-            : `Found ${inbound.inventoryRequestCount} inbound request(s) in ${inbound.periodLabel}. CSV is inbound-requests-only (no Inventory table products). Do NOT say there are no records.`,
+            ? `No inbound requests in ${inbound.periodLabel}. Current warehouse stock on hand is ${inbound.currentStockOnHand}. If they wanted Inventory table products, use reportType inventory.`
+            : `Found ${inbound.inventoryRequestCount} inbound request(s) in ${inbound.periodLabel} (${inbound.pendingRequestCount} pending, ${inbound.approvedRequestCount} approved/completed; ${inbound.unitsReceived} units received). CSV is inbound-requests-only. Do NOT say there are no records.`,
         },
         report: {
           title: `Inbound requests — ${inbound.periodLabel}`,
@@ -403,6 +454,7 @@ export async function lexiGenerateReport(
           scope: scopeName,
           scopeClientId: clientId,
           activityRowCount,
+          shippedCount: outbound.shippedCount,
           unitsShipped: outbound.unitsShipped,
           shipmentRequests: outbound.shipmentRequestCount,
           sampleActivities: outbound.rows.slice(0, 10).map((row) => ({
@@ -413,10 +465,14 @@ export async function lexiGenerateReport(
             status: row.status,
             occurredAt: row.occurredAt,
           })),
+          sampleOnly: true,
+          sampleLimit: 10,
           isEmpty,
+          accuracyRule:
+            "Lead with shippedCount and unitsShipped for shipped totals; shipmentRequests is separate. activityRowCount = shipped + requests combined — do not call that 'shipments'. Never use sampleActivities length as the total.",
           note: isEmpty
             ? `No outbound activity in ${outbound.periodLabel}.`
-            : `Found ${activityRowCount} outbound row(s) in ${outbound.periodLabel}. CSV is ready — do NOT say there are no records.`,
+            : `Found ${outbound.shippedCount} shipped order(s) (${outbound.unitsShipped} units) and ${outbound.shipmentRequestCount} shipment request(s) in ${outbound.periodLabel}. Do NOT report activityRowCount (${activityRowCount}) as shipped orders alone.`,
         },
         report: {
           title: `Outbound — ${outbound.periodLabel}`,
@@ -476,6 +532,15 @@ export async function lexiGenerateReport(
     }
   }
 
+  // These have no accurate all-client admin path — require a client instead of
+  // silently falling through to overview numbers.
+  const clientRequiredTypes = new Set(["inventory", "buy_labels", "restock", "affiliate"]);
+  if (clientRequiredTypes.has(rawType) && !clientId) {
+    throw new Error(
+      `${rawType} reports need a client. Ask which client (name or uid), then call generate_report again with clientUserId.`
+    );
+  }
+
   const reportType: AdminReportType = REPORT_TYPES.has(rawType as AdminReportType)
     ? (rawType as AdminReportType)
     : rawType === "affiliate"
@@ -505,7 +570,14 @@ export async function lexiGenerateReport(
   const csv = buildAdminReportCsv(summary, reportType);
   const scope = summary.scope.allClients ? "all-clients" : summary.scope.clientName || "client";
   const filename = `lexi-${reportType}-${scope}-${Date.now()}.csv`.replace(/\s+/g, "-");
-  const isEmpty = activityRowCount === 0 && summary.clientActivity.inventoryRequests === 0;
+  const financialHasRows =
+    (summary.financial?.invoiceCount ?? 0) > 0 || (summary.financial?.commissionCount ?? 0) > 0;
+  const isEmpty =
+    reportType === "financial" || reportType === "commission"
+      ? !financialHasRows
+      : activityRowCount === 0 &&
+        summary.clientActivity.inventoryRequests === 0 &&
+        !financialHasRows;
 
   return {
     summary: {
@@ -531,10 +603,14 @@ export async function lexiGenerateReport(
         status: row.status ?? null,
         occurredAt: row.occurredAt,
       })),
+      sampleOnly: true,
+      sampleLimit: 8,
       isEmpty,
+      accuracyRule:
+        "Cite only named metric fields for this reportType. sampleActivities are illustrations — never treat sample length as totals. For inbound, rows are inventory requests only (not Inventory table products).",
       note: isEmpty
         ? `No ${moduleLabel(reportType).toLowerCase()} activity rows in ${summary.period.label} for this scope. CSV still attached (headers/summary only).`
-        : `Found ${activityRowCount} activity row(s) in ${summary.period.label}. CSV is ready to download. Summarize these numbers — do NOT say there are no records.`,
+        : `Found ${activityRowCount} activity row(s) in ${summary.period.label}. CSV is ready to download. Summarize these numbers — do NOT say there are no records. Do NOT use sampleActivities length as the total.`,
     },
     report: {
       title: `${moduleLabel(reportType)} — ${summary.period.label}`,

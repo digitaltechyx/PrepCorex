@@ -1,7 +1,8 @@
 import type { AdminReportActivityRow, AdminReportType } from "@/lib/admin-reports-types";
 
 export const MODULE_ACTIVITY_TYPES: Record<string, string[]> = {
-  inbound: ["Inventory Received", "Inventory Request"],
+  // Inbound reports = inventoryRequests only. "Inventory Received" is Inventory-table stock (use inventory/overview).
+  inbound: ["Inventory Request"],
   outbound: ["Units Shipped", "Shipment Request"],
   returns: ["Product Return"],
   dispose: ["Dispose Request"],

@@ -668,9 +668,10 @@ export function LexiFloatingChat() {
               {voiceError ? (
                 <p className="mt-1 text-[11px] text-destructive">{voiceError}</p>
               ) : null}
-              <p className="mt-2 text-center text-[10px] text-muted-foreground">
-                LEXI™ · Powered by PrepCorex · Layout: {layout}
-              </p>
+              <div className="mt-2 space-y-0.5 text-center text-[10px] leading-snug text-muted-foreground">
+                <p>LEXI™ · Powered by PrepCorex · Layout: {layout}</p>
+                <p>LEXI can be wrong — please review details before you Confirm.</p>
+              </div>
             </div>
           </div>
         </>
