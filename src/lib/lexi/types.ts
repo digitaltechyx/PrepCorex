@@ -200,8 +200,16 @@ export type LexiOutboundCreatePayload = {
   service: string;
   shipmentPreference: "box" | "pallet";
   productType?: string;
+  /** YYYY-MM-DD requested shipping date. */
+  shippingDate?: string;
+  customDimensions?: string;
   shipTo?: string;
   remarks?: string;
+  bubbleWrapFeet?: number;
+  stickerRemovalItems?: number;
+  warningLabels?: number;
+  /** Optional shipping label URL(s), comma-separated when multiple. */
+  labelUrl?: string;
   lines: LexiOutboundLinePayload[];
   fbaLabelWorkflow: boolean;
 };

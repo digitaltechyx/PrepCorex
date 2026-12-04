@@ -15,12 +15,23 @@ import {
   X,
 } from "lucide-react";
 import { LexiMarkdown } from "@/components/admin/lexi/lexi-markdown";
-import { LexiReportGenerateForm } from "@/components/dashboard/lexi/lexi-create-forms";
+import {
+  LexiInboundCreateForm,
+  LexiReportGenerateForm,
+} from "@/components/dashboard/lexi/lexi-create-forms";
+import { LexiOutboundGuidedWizard } from "@/components/dashboard/lexi/lexi-outbound-guided-wizard";
+import { CreateShipmentWithLabelsForm } from "@/components/dashboard/create-shipment-with-labels-form";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/hooks/use-auth";
+import { useCollection } from "@/hooks/use-collection";
 import { useLexiVoiceInput } from "@/hooks/use-lexi-voice-input";
 import { auth } from "@/lib/firebase";
+import { isIntegrationInventorySource } from "@/lib/integration-inventory-sources";
+import {
+  parseOutboundIntent,
+  type ParsedOutboundIntent,
+} from "@/lib/lexi/parse-outbound-intent";
 import { lexiRunClientAction } from "@/lib/lexi/run-client";
 import {
   LEXI_ENDUSER_BROWSER_ACTION_TYPES,
@@ -29,22 +40,33 @@ import {
   type LexiReportAttachment,
 } from "@/lib/lexi/types";
 import { hasFeature, hasRole } from "@/lib/permissions";
+import type { InventoryItem } from "@/types";
 import { cn } from "@/lib/utils";
 
-type UiMessage = LexiChatMessage & { id: string; report?: LexiReportAttachment };
+type UiMessage = LexiChatMessage & {
+  id: string;
+  report?: LexiReportAttachment;
+  /** Friendly label shown in the bubble (e.g. shortcut name). API still uses `content`. */
+  displayContent?: string;
+};
 type LexiLayoutMode = "floating" | "drawer" | "expanded";
-type LexiUiForm = "report_generate";
+type LexiUiForm =
+  | "report_generate"
+  | "inbound_create"
+  | "outbound_create"
+  | "outbound_guided";
 
 const LAYOUT_STORAGE_KEY = "prepcorex.lexi.client.layout";
-const FORM_TAG_RE = /\[LEXI_FORM:report_generate\]/i;
+const FORM_TAG_RE =
+  /\[LEXI_FORM:(report_generate|inbound_create|outbound_create|outbound_guided)(?:\s+hint="([^"]*)")?\]/i;
 const WELCOME =
-  "Hi — I'm LEXI™, powered by PrepCorex. I can check your inventory and requests, export CSV, and help create or update inbound/outbound in chat — I'll ask for the details, then you Confirm before anything changes.";
+  "Hi — I'm LEXI™, powered by PrepCorex. I can check inventory, run reports, open your full outbound form, or walk you step-by-step to create a shipment (multi-SKU) with Confirm.";
 
 const SUGGESTIONS = [
   {
     label: "My inventory",
     prompt:
-      "Call summarize_inventory and report my exact totalSkus, totalUnits, inStockSkus, and outOfStockSkus. Do not use find_products list length. Then offer an inventory CSV if useful.",
+      "Call summarize_inventory (warehouse only — do not set includeMarketplace). Report exact totalSkus, totalUnits, inStockSkus, and outOfStockSkus. These match the Inventory page and exclude marketplace Other Resources. Do not use find_products list length. Then offer an inventory CSV if useful.",
     form: null as LexiUiForm | null,
   },
   {
@@ -55,15 +77,18 @@ const SUGGESTIONS = [
   },
   {
     label: "Create inbound",
-    prompt:
-      "Help me create a product inbound. First list required vs optional fields matching Inventory → Inbound Shipment (product), then collect answers and propose_inbound_create. Photos/box/pallet/variants → guide to the form.",
-    form: null as LexiUiForm | null,
+    prompt: "Open the inbound create form.",
+    form: "inbound_create" as LexiUiForm,
   },
   {
     label: "Create outbound",
-    prompt:
-      "Help me create an outbound. First list required vs optional fields matching Outbound Shipment, then collect product lines (find_products), service, box/pallet, optional ship-to/remarks, and propose_outbound_create.",
-    form: null as LexiUiForm | null,
+    prompt: "Open the outbound create form.",
+    form: "outbound_create" as LexiUiForm,
+  },
+  {
+    label: "Ship with Lexi",
+    prompt: "Help me create an outbound step by step.",
+    form: "outbound_guided" as LexiUiForm,
   },
   {
     label: "Templates",
@@ -82,8 +107,51 @@ function stripFormTag(content: string): string {
   return content.replace(FORM_TAG_RE, "").trim();
 }
 
-function detectReportForm(content: string): boolean {
-  return FORM_TAG_RE.test(content);
+/** Remove invented markdown download links (sandbox:/ etc.) — real CSV uses the Download button. */
+function stripFakeDownloadLinks(content: string): string {
+  return content
+    .replace(/\[[^\]]*\]\(\s*sandbox:[^)]+\)/gi, "")
+    .replace(/\[[^\]]*\]\(\s*(?:file|blob|attachment):[^)]+\)/gi, "")
+    .replace(/^[ \t]*[-*•]\s*$/gm, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function detectUiForm(content: string): { form: LexiUiForm; hint?: string } | null {
+  const match = content.match(FORM_TAG_RE);
+  if (!match?.[1]) return null;
+  const kind = match[1].toLowerCase();
+  if (
+    kind === "report_generate" ||
+    kind === "inbound_create" ||
+    kind === "outbound_create" ||
+    kind === "outbound_guided"
+  ) {
+    const hint = match[2] ? String(match[2]).trim() : undefined;
+    return { form: kind, ...(hint ? { hint } : {}) };
+  }
+  return null;
+}
+
+function summarizeOutboundIntent(intent: ParsedOutboundIntent): string {
+  const lineText =
+    intent.lines.length > 0
+      ? intent.lines
+          .map((line) => `${line.hint} × ${line.quantity}${line.packOf > 1 ? ` (pack ${line.packOf})` : ""}`)
+          .join("; ")
+      : "products still needed";
+  const known = [
+    intent.service ? `service ${intent.service}` : null,
+    intent.shipmentPreference
+      ? intent.shipmentPreference === "box"
+        ? "Box (SPD)"
+        : "Pallet (LTL)"
+      : null,
+    intent.productType ? `type ${intent.productType}` : null,
+    intent.shippingDate ? `ship date ${intent.shippingDate}` : null,
+  ].filter(Boolean);
+  const knownText = known.length ? ` Also noted: ${known.join(", ")}.` : "";
+  return `Got it — I'll use: ${lineText}.${knownText} Next I'll ask only the remaining required outbound details (remarks stay optional).`;
 }
 
 function newId(): string {
@@ -125,7 +193,24 @@ export function LexiClientChat() {
   const [loading, setLoading] = useState(false);
   const [executing, setExecuting] = useState(false);
   const [voiceInterim, setVoiceInterim] = useState("");
+  const [outboundProductHint, setOutboundProductHint] = useState("");
+  const [outboundIntent, setOutboundIntent] = useState<ParsedOutboundIntent | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const layoutBeforeOutboundRef = useRef<LexiLayoutMode>("floating");
+
+  const { data: inventoryData, loading: inventoryLoading } = useCollection<InventoryItem>(
+    enabled && activeForm === "outbound_create" && userProfile?.uid
+      ? `users/${userProfile.uid}/inventory`
+      : ""
+  );
+
+  const outboundInventory = useMemo(
+    () =>
+      (inventoryData || []).filter(
+        (item) => !isIntegrationInventorySource((item as { source?: string }).source)
+      ),
+    [inventoryData]
+  );
 
   const appendVoiceTranscript = useCallback((text: string) => {
     const piece = String(text || "").trim();
@@ -166,6 +251,9 @@ export function LexiClientChat() {
     if (loading) return "Looking up your account…";
     if (pendingAction) return "Waiting for your Confirm";
     if (activeForm === "report_generate") return "Report form";
+    if (activeForm === "inbound_create") return "Inbound form";
+    if (activeForm === "outbound_create") return "Outbound form";
+    if (activeForm === "outbound_guided") return "Outbound assistant";
     return "Online";
   }, [activeForm, executing, loading, pendingAction]);
 
@@ -200,20 +288,44 @@ export function LexiClientChat() {
         if (!res.ok) throw new Error(data.error || "LEXI request failed.");
 
         const reply = String(data.reply ?? "");
-        const openReport = detectReportForm(reply);
+        const detected = detectUiForm(reply);
+        const formKind = detected?.form ?? null;
+        const formHint =
+          formKind === "outbound_create"
+            ? "Your Create Outbound Shipment form is below — same PrepCorex form, inside Lexi."
+            : formKind === "outbound_guided"
+              ? "I'll walk you through outbound step by step — pick products/SKUs with dropdowns, then Confirm."
+              : formKind === "inbound_create"
+                ? "Use the inbound form below — fill the fields, then Review & Confirm."
+                : formKind === "report_generate"
+                  ? "Choose the report type and period below."
+                  : "";
         setMessages((prev) => [
           ...prev,
           {
             id: newId(),
             role: "assistant",
-            content:
-              stripFormTag(reply) ||
-              (openReport ? "Choose the report type and period below." : ""),
+            content: stripFakeDownloadLinks(stripFormTag(reply)) || formHint,
             report: data.report ?? undefined,
           },
         ]);
         setPendingAction(data.pendingAction ?? null);
-        if (openReport && !data.pendingAction) setActiveForm("report_generate");
+        if (formKind && !data.pendingAction) {
+          if (formKind === "outbound_create") {
+            layoutBeforeOutboundRef.current = layout;
+            setLayoutMode("expanded");
+          }
+          if (formKind === "outbound_guided") {
+            const hint = detected?.hint || "";
+            setOutboundProductHint(hint);
+            setOutboundIntent(
+              hint
+                ? { lines: [{ hint, quantity: 1, packOf: 1 }] }
+                : null
+            );
+          }
+          setActiveForm(formKind);
+        }
         scrollToBottom();
       } catch (error) {
         const text = error instanceof Error ? error.message : "LEXI request failed.";
@@ -225,25 +337,97 @@ export function LexiClientChat() {
         setLoading(false);
       }
     },
-    [getToken, scrollToBottom]
+    [getToken, layout, scrollToBottom, setLayoutMode]
+  );
+
+  const openUiForm = useCallback(
+    (form: LexiUiForm, userLabel: string, assistantHint: string) => {
+      if (loading || executing) return;
+      setPendingAction(null);
+      setActiveForm(form);
+      setMessages((prev) => [
+        ...prev,
+        { id: newId(), role: "user", content: userLabel, displayContent: userLabel },
+        {
+          id: newId(),
+          role: "assistant",
+          content: assistantHint,
+        },
+      ]);
+      scrollToBottom();
+    },
+    [executing, loading, scrollToBottom]
   );
 
   const openReportForm = useCallback(() => {
+    openUiForm(
+      "report_generate",
+      "Summary",
+      "Use the form below — choose the report type and period, then Generate CSV."
+    );
+  }, [openUiForm]);
+
+  const openInboundForm = useCallback(() => {
+    openUiForm(
+      "inbound_create",
+      "Create inbound",
+      "Fill the inbound form below — same fields as Inventory → Inbound Shipment. Then Review & Confirm."
+    );
+  }, [openUiForm]);
+
+  const closeOutboundForm = useCallback(() => {
+    setActiveForm(null);
+    setLayoutMode(layoutBeforeOutboundRef.current || "floating");
+  }, [setLayoutMode]);
+
+  const openOutboundForm = useCallback(() => {
     if (loading || executing) return;
-    setPendingAction(null);
-    setActiveForm("report_generate");
-    setMessages((prev) => [
-      ...prev,
-      { id: newId(), role: "user", content: "Generate report" },
-      {
-        id: newId(),
-        role: "assistant",
-        content:
-          "Use the form below — choose Inventory vs Inbound vs Outbound and the period, then Generate CSV.",
-      },
-    ]);
-    scrollToBottom();
-  }, [executing, loading, scrollToBottom]);
+    layoutBeforeOutboundRef.current = layout;
+    setLayoutMode("expanded");
+    openUiForm(
+      "outbound_create",
+      "Create outbound",
+      "Your Create Outbound Shipment form is below — same PrepCorex form (products, box/pallet, labels, services, dates). Submit when ready."
+    );
+  }, [executing, layout, loading, openUiForm, setLayoutMode]);
+
+  const openOutboundGuided = useCallback(
+    (sourceText?: string, displayLabel?: string) => {
+      if (loading || executing) return;
+      const intent = sourceText ? parseOutboundIntent(sourceText) : null;
+      const hint = intent?.lines?.[0]?.hint || "";
+      setOutboundIntent(intent);
+      setOutboundProductHint(hint);
+      const label =
+        displayLabel ||
+        (intent?.lines?.length
+          ? `Create outbound (${intent.lines.length} line${intent.lines.length > 1 ? "s" : ""})`
+          : "Ship with Lexi");
+      const assistantText = intent?.lines?.length
+        ? summarizeOutboundIntent(intent)
+        : "I'll create the outbound with you step by step — tell me products/SKUs and quantities if you know them. I'll ask only what's still required (remarks optional), then Confirm.";
+      openUiForm("outbound_guided", label, assistantText);
+    },
+    [executing, loading, openUiForm]
+  );
+
+  const handleOutboundSuccess = useCallback(
+    (ctx: { requestIds: string[]; totalRequestsCreated: number }) => {
+      closeOutboundForm();
+      const ids = ctx.requestIds.filter(Boolean);
+      const idText = ids.length ? ` Request ID(s): ${ids.join(", ")}.` : "";
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: newId(),
+          role: "assistant",
+          content: `Outbound submitted — ${ctx.totalRequestsCreated} shipment request(s) created.${idText} Stock is reserved until warehouse dispatch or cancel.`,
+        },
+      ]);
+      scrollToBottom();
+    },
+    [closeOutboundForm, scrollToBottom]
+  );
 
   const submitReportForm = useCallback(
     async (fields: { reportType: string; period?: string; from?: string; to?: string }) => {
@@ -265,7 +449,7 @@ export function LexiClientChat() {
         {
           id: newId(),
           role: "assistant",
-          content: String(data.reply ?? "CSV ready."),
+          content: stripFakeDownloadLinks(String(data.reply ?? "CSV ready.")),
           report: data.report ?? undefined,
         },
       ]);
@@ -274,16 +458,89 @@ export function LexiClientChat() {
     [getToken, scrollToBottom]
   );
 
+  const submitCreateForm = useCallback(
+    async (kind: "inbound_create" | "outbound_create", fields: Record<string, unknown>) => {
+      const token = await getToken();
+      const res = await fetch("/api/client/lexi/propose", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ kind, fields }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Could not prepare that request.");
+
+      setActiveForm(null);
+      setOutboundProductHint("");
+      setOutboundIntent(null);
+      if (kind === "outbound_create") {
+        setLayoutMode(layoutBeforeOutboundRef.current || "floating");
+      }
+      setPendingAction(data.pendingAction ?? null);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: newId(),
+          role: "assistant",
+          content: String(
+            data.reply ??
+              (kind === "outbound_create"
+                ? "Outbound ready — Confirm below to create the pending shipment."
+                : "Inbound ready — Confirm below to create the pending request.")
+          ),
+        },
+      ]);
+      scrollToBottom();
+    },
+    [getToken, scrollToBottom, setLayoutMode]
+  );
+
   const sendUserText = useCallback(
-    async (text: string) => {
+    async (text: string, displayText?: string) => {
       const trimmed = text.trim();
       if (!trimmed || loading) return;
 
       const lower = trimmed.toLowerCase();
       const wantsReportForm =
         (/\b(generate|export|download)\b/.test(lower) && /\b(report|csv)\b/.test(lower) && /\bform\b/.test(lower)) ||
-        (/\breport\b/.test(lower) && /\bform\b/.test(lower));
+        (/\breport\b/.test(lower) && /\bform\b/.test(lower)) ||
+        lower === "summary" ||
+        lower === "generate report";
+      const wantsOutboundFullForm =
+        /\boutbound\s+form\b/.test(lower) ||
+        /\b(open|show|full)\b.*\boutbound\b/.test(lower) ||
+        lower === "create outbound";
+      const parsedOutbound = parseOutboundIntent(trimmed);
+      const wantsOutboundGuided =
+        Boolean(parsedOutbound?.lines?.length) ||
+        /\b(help me|for me|step by step|walk me|ask me)\b.*\boutbound\b/.test(lower) ||
+        /\boutbound\b.*\b(for me|step by step|help)\b/.test(lower) ||
+        /\b(create|ship|send)\b.*\boutbound\b.*\b(for|sku|product|unit)\b/.test(lower) ||
+        /\b(create|ship)\b.*\b(sku|product)\b/.test(lower) ||
+        /\bship\s+[a-z0-9]/i.test(lower) ||
+        lower === "ship with lexi" ||
+        lower === "help me create an outbound step by step.";
+      const wantsInboundForm =
+        (/\b(create|new|start|make|open|submit|add)\b/.test(lower) &&
+          /\binbound\b/.test(lower) &&
+          !/\b(report|csv|pending|status|cancel|evidence)\b/.test(lower)) ||
+        /\binbound\s+form\b/.test(lower) ||
+        lower === "create inbound";
 
+      if (wantsOutboundGuided) {
+        openOutboundGuided(trimmed, displayText || undefined);
+        return;
+      }
+      if (wantsOutboundFullForm) {
+        openOutboundForm();
+        return;
+      }
+      if (wantsInboundForm) {
+        openInboundForm();
+        return;
+      }
       if (wantsReportForm) {
         openReportForm();
         return;
@@ -291,13 +548,28 @@ export function LexiClientChat() {
 
       setPendingAction(null);
       setActiveForm(null);
-      const userMsg: UiMessage = { id: newId(), role: "user", content: trimmed };
+      const shown = String(displayText || "").trim();
+      const userMsg: UiMessage = {
+        id: newId(),
+        role: "user",
+        content: trimmed,
+        ...(shown && shown !== trimmed ? { displayContent: shown } : {}),
+      };
       const next = [...messages, userMsg];
       setMessages(next);
       scrollToBottom();
       await sendToLexi(next);
     },
-    [loading, messages, openReportForm, scrollToBottom, sendToLexi]
+    [
+      loading,
+      messages,
+      openInboundForm,
+      openOutboundForm,
+      openOutboundGuided,
+      openReportForm,
+      scrollToBottom,
+      sendToLexi,
+    ]
   );
 
   const handleSend = async () => {
@@ -392,6 +664,10 @@ export function LexiClientChat() {
     layout === "drawer" &&
       "fixed inset-y-0 right-0 h-full w-[min(440px,100vw)] rounded-none border-l shadow-[-12px_0_40px_rgba(15,23,42,0.12)]",
     layout === "expanded" &&
+      activeForm === "outbound_create" &&
+      "fixed inset-2 sm:inset-4 h-auto max-h-[calc(100vh-1rem)] w-auto max-w-6xl rounded-2xl sm:left-1/2 sm:right-auto sm:w-full sm:-translate-x-1/2",
+    layout === "expanded" &&
+      activeForm !== "outbound_create" &&
       "fixed inset-3 sm:inset-6 h-auto max-h-[calc(100vh-1.5rem)] w-auto max-w-3xl rounded-2xl sm:left-1/2 sm:right-auto sm:w-full sm:-translate-x-1/2"
   );
 
@@ -505,7 +781,9 @@ export function LexiClientChat() {
                       </div>
                     ) : isUser ? (
                       <div className="rounded-2xl rounded-br-md bg-violet-600 px-3.5 py-2.5 text-white shadow-sm">
-                        <p className="whitespace-pre-wrap text-[13px] leading-relaxed">{m.content}</p>
+                        <p className="whitespace-pre-wrap text-[13px] leading-relaxed">
+                          {m.displayContent ?? m.content}
+                        </p>
                       </div>
                     ) : (
                       <div className="rounded-2xl rounded-bl-md border border-slate-200/80 bg-white px-3.5 py-2.5 text-slate-800 shadow-sm dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
@@ -544,13 +822,77 @@ export function LexiClientChat() {
                       disabled={loading}
                       onClick={() => {
                         if (s.form === "report_generate") openReportForm();
-                        else void sendUserText(s.prompt);
+                        else if (s.form === "outbound_create") openOutboundForm();
+                        else if (s.form === "outbound_guided") openOutboundGuided(s.prompt, s.label);
+                        else if (s.form === "inbound_create") openInboundForm();
+                        else void sendUserText(s.prompt, s.label);
                       }}
                       className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-medium text-slate-700 shadow-sm transition hover:border-violet-300 hover:bg-violet-50 hover:text-violet-900 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
                     >
                       {s.label}
                     </button>
                   ))}
+                </div>
+              ) : null}
+
+              {activeForm === "outbound_guided" && !pendingAction && userProfile?.uid ? (
+                <div className="pt-1">
+                  <LexiOutboundGuidedWizard
+                    key={JSON.stringify(outboundIntent || outboundProductHint || "guided")}
+                    userId={userProfile.uid}
+                    disabled={loading || executing}
+                    initialProductHint={outboundProductHint}
+                    initialIntent={outboundIntent}
+                    onCancel={() => {
+                      setActiveForm(null);
+                      setOutboundProductHint("");
+                      setOutboundIntent(null);
+                    }}
+                    onSubmit={(fields) => submitCreateForm("outbound_create", fields)}
+                  />
+                </div>
+              ) : null}
+
+              {activeForm === "outbound_create" && !pendingAction ? (
+                <div className="pt-1">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <p className="text-[12px] font-medium text-slate-600 dark:text-slate-300">
+                      Create Outbound Shipment
+                    </p>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-7 px-2 text-[11px]"
+                      onClick={closeOutboundForm}
+                    >
+                      Close form
+                    </Button>
+                  </div>
+                  {inventoryLoading ? (
+                    <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-4 text-sm text-muted-foreground dark:border-slate-700 dark:bg-slate-900">
+                      <Loader2 className="h-4 w-4 animate-spin text-violet-600" />
+                      Loading your inventory…
+                    </div>
+                  ) : (
+                    <div className="rounded-2xl border border-violet-200 bg-white p-3 shadow-sm dark:border-violet-900 dark:bg-slate-900">
+                      <CreateShipmentWithLabelsForm
+                        inventory={outboundInventory}
+                        onSuccess={handleOutboundSuccess}
+                      />
+                    </div>
+                  )}
+                </div>
+              ) : null}
+
+              {activeForm === "inbound_create" && !pendingAction && userProfile?.uid ? (
+                <div className="pt-1">
+                  <LexiInboundCreateForm
+                    userId={userProfile.uid}
+                    disabled={loading || executing}
+                    onCancel={() => setActiveForm(null)}
+                    onSubmit={(fields) => submitCreateForm("inbound_create", fields)}
+                  />
                 </div>
               ) : null}
 
@@ -661,9 +1003,10 @@ export function LexiClientChat() {
               {voiceError ? (
                 <p className="mt-1 text-[11px] text-destructive">{voiceError}</p>
               ) : null}
-              <p className="mt-2 text-center text-[10px] text-muted-foreground">
-                LEXI™ · Your account only · Confirm before changes
-              </p>
+              <div className="mt-2 space-y-0.5 text-center text-[10px] leading-snug text-muted-foreground">
+                <p>LEXI™ · Your account only · Confirm before changes</p>
+                <p>LEXI can be wrong — please review details before you Confirm.</p>
+              </div>
             </div>
           </div>
         </>

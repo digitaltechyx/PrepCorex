@@ -53,12 +53,17 @@ export const LEXI_CLIENT_OPENAI_TOOLS: OpenAI.Chat.Completions.ChatCompletionToo
     function: {
       name: "summarize_inventory",
       description:
-        "Full accurate inventory summary for this client (read-only): totalSkus, totalUnits, inStockSkus, outOfStockSkus. Always call this for My inventory / how many SKUs / stock counts.",
+        "Full accurate inventory summary for this client (read-only): totalSkus, totalUnits, inStockSkus, outOfStockSkus. Default = warehouse Inventory page only (excludes marketplace Other Resources). Always call this for My inventory / how many SKUs / stock counts.",
       parameters: {
         type: "object",
         properties: {
           clientUserId: uidProp,
           clientUserName: { type: "string" },
+          includeMarketplace: {
+            type: "boolean",
+            description:
+              "Default false. Set true only if the client explicitly asks to include marketplace / Other Resources (Shopify, eBay, Amazon, etc.).",
+          },
         },
         required: ["clientUserId"],
       },
@@ -309,7 +314,7 @@ export const LEXI_CLIENT_OPENAI_TOOLS: OpenAI.Chat.Completions.ChatCompletionToo
     function: {
       name: "propose_outbound_create",
       description:
-        "Propose creating a pending outbound request for this client (requires Confirm). Ask for service and box/pallet unless provided.",
+        "Propose creating a pending product outbound (requires Confirm). Prefer opening [LEXI_FORM:outbound_create] or guided UI. Required: lines, service, shipmentPreference, productType. Optional: shippingDate, shipTo, remarks, customDimensions, bubbleWrapFeet, stickerRemovalItems, warningLabels, labelUrl.",
       parameters: {
         type: "object",
         properties: {
@@ -317,9 +322,18 @@ export const LEXI_CLIENT_OPENAI_TOOLS: OpenAI.Chat.Completions.ChatCompletionToo
           clientUserName: { type: "string" },
           service: { type: "string" },
           shipmentPreference: { type: "string", enum: ["box", "pallet"] },
-          productType: { type: "string" },
+          productType: { type: "string", enum: ["Standard", "Custom"] },
+          shippingDate: { type: "string", description: "YYYY-MM-DD shipping date" },
+          customDimensions: { type: "string" },
           shipTo: { type: "string" },
           remarks: { type: "string" },
+          bubbleWrapFeet: { type: "number" },
+          stickerRemovalItems: { type: "number" },
+          warningLabels: { type: "number" },
+          labelUrl: {
+            type: "string",
+            description: "Optional shipping label URL(s), comma-separated when multiple",
+          },
           fbaLabelWorkflow: { type: "boolean" },
           lines: {
             type: "array",
@@ -417,7 +431,9 @@ export async function runLexiClientTool(
       };
     }
     case "summarize_inventory": {
-      const summary = await lexiSummarizeInventory(clientProfile, selfUid);
+      const summary = await lexiSummarizeInventory(clientProfile, selfUid, {
+        includeMarketplace: args.includeMarketplace === true,
+      });
       return { toolResult: JSON.stringify(summary) };
     }
     case "get_bulk_import_template": {
@@ -440,7 +456,7 @@ export async function runLexiClientTool(
             templateType: "inbound",
             filename: "inbound-inventory-template.csv",
             allowed: true,
-            note: "Download the CSV, fill rows, then upload via Inventory → Inbound Shipment → bulk/CSV import.",
+            note: "A Download CSV button appears in chat — tell the client to use that button. Do NOT invent markdown or sandbox download links. Then upload via Inventory → Inbound Shipment → bulk/CSV import.",
             uiPath: "Inventory → Inbound Shipment",
           }),
           report: {
@@ -474,7 +490,7 @@ export async function runLexiClientTool(
             filename: "outbound-shipment-template.csv",
             allowed: true,
             productRows: inventory.length,
-            note: "Download the CSV (products prefilled where eligible). Upload via Outbound Shipment → bulk import. Excel template with dropdowns is also available in the UI.",
+            note: "A Download CSV button appears in chat — tell the client to use that button. Do NOT invent markdown or sandbox download links. Products are prefilled where eligible. Upload via Outbound Shipment → bulk import.",
             uiPath: "Outbound Shipment → Create shipment with labels → Bulk import",
           }),
           report: {
@@ -711,8 +727,16 @@ export async function runLexiClientTool(
           service: String(args.service ?? ""),
           shipmentPreference: String(args.shipmentPreference ?? ""),
           productType: args.productType ? String(args.productType) : undefined,
+          shippingDate: args.shippingDate ? String(args.shippingDate) : undefined,
+          customDimensions: args.customDimensions ? String(args.customDimensions) : undefined,
           shipTo: args.shipTo ? String(args.shipTo) : undefined,
           remarks: args.remarks ? String(args.remarks) : undefined,
+          bubbleWrapFeet:
+            args.bubbleWrapFeet != null ? Number(args.bubbleWrapFeet) : undefined,
+          stickerRemovalItems:
+            args.stickerRemovalItems != null ? Number(args.stickerRemovalItems) : undefined,
+          warningLabels: args.warningLabels != null ? Number(args.warningLabels) : undefined,
+          labelUrl: args.labelUrl ? String(args.labelUrl) : undefined,
           lines: linesInput,
         });
         const totalUnits = payload.lines.reduce(
@@ -723,7 +747,14 @@ export async function runLexiClientTool(
         const lineText = payload.lines
           .map((line) => `${line.quantity}×pack${line.packOf} ${line.productName}`)
           .join("; ");
-        const summary = `Create outbound: ${lineText}. ${totalUnits} units · $${totalPrice.toFixed(2)} · ${payload.service} · ${payload.shipmentPreference}`;
+        const extras = [
+          payload.shippingDate ? `ship ${payload.shippingDate}` : null,
+          payload.bubbleWrapFeet ? `bubble wrap ${payload.bubbleWrapFeet}ft` : null,
+          payload.stickerRemovalItems ? `sticker removal ×${payload.stickerRemovalItems}` : null,
+          payload.warningLabels ? `warning labels ×${payload.warningLabels}` : null,
+          payload.labelUrl ? "labels attached" : null,
+        ].filter(Boolean);
+        const summary = `Create outbound: ${lineText}. ${totalUnits} units · $${totalPrice.toFixed(2)} · ${payload.service} · ${payload.shipmentPreference} · ${payload.productType || "Standard"}${extras.length ? ` · ${extras.join(" · ")}` : ""}`;
         return pending("outbound_create", summary, payload);
       } catch (error) {
         return {

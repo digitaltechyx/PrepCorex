@@ -32,11 +32,16 @@ export async function lexiCreateOutboundOnClient(
   );
   const shipmentTotal = payload.lines.reduce((sum, line) => sum + line.totalPrice, 0);
 
+  const shippingDate =
+    payload.shippingDate && /^\d{4}-\d{2}-\d{2}$/.test(payload.shippingDate)
+      ? Timestamp.fromDate(new Date(`${payload.shippingDate}T12:00:00`))
+      : now;
+
   const requestData: Record<string, unknown> = {
     userId: payload.clientUserId,
     userName: payload.clientUserName,
     shipments,
-    date: now,
+    date: shippingDate,
     requestedAt: now,
     requestedBy: adminUid,
     status: "pending",
@@ -44,7 +49,7 @@ export async function lexiCreateOutboundOnClient(
     productType: payload.productType || "Standard",
     service: payload.service,
     shipmentPreference: payload.shipmentPreference,
-    labelUrl: "",
+    labelUrl: payload.labelUrl?.trim() || "",
     lexiCreatedBy: adminUid,
     approvalSource: null,
   };
@@ -54,6 +59,18 @@ export async function lexiCreateOutboundOnClient(
   }
   if (payload.shipTo?.trim()) requestData.shipTo = payload.shipTo.trim();
   if (payload.remarks?.trim()) requestData.remarks = payload.remarks.trim();
+  if (payload.customDimensions?.trim()) {
+    requestData.customDimensions = payload.customDimensions.trim();
+  }
+  if (payload.bubbleWrapFeet && payload.bubbleWrapFeet > 0) {
+    requestData.bubbleWrapFeet = payload.bubbleWrapFeet;
+  }
+  if (payload.stickerRemovalItems && payload.stickerRemovalItems > 0) {
+    requestData.stickerRemovalItems = payload.stickerRemovalItems;
+  }
+  if (payload.warningLabels && payload.warningLabels > 0) {
+    requestData.warningLabels = payload.warningLabels;
+  }
 
   const { requestId } = await createOutboundRequestWithClientReserve({
     clientUserId: payload.clientUserId,

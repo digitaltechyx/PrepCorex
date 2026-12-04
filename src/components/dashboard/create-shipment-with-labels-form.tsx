@@ -255,6 +255,13 @@ interface CreateShipmentWithLabelsFormProps {
     ownerId: string;
     ownerName: string;
   }) => Promise<{ successDescription?: string } | void>;
+  /** Fires after a normal client/admin request submit succeeds (Lexi embed, etc.). */
+  onSuccess?: (ctx: {
+    requestIds: string[];
+    ownerId: string;
+    ownerName: string;
+    totalRequestsCreated: number;
+  }) => void;
 }
 
 interface LabelItem {
@@ -277,6 +284,7 @@ export function CreateShipmentWithLabelsForm({
   extraBeforeSubmit,
   validateBeforeSubmit,
   afterRequestsCreated,
+  onSuccess,
 }: CreateShipmentWithLabelsFormProps) {
   const { toast } = useToast();
   const { user, userProfile } = useAuth();
@@ -1399,6 +1407,15 @@ export function CreateShipmentWithLabelsForm({
       });
       setProductSearch("");
       setLabelStates({});
+
+      if (!isQuickShip && onSuccess && totalRequestsCreated > 0) {
+        onSuccess({
+          requestIds: createdRequestIds,
+          ownerId,
+          ownerName: ownerDisplayName,
+          totalRequestsCreated,
+        });
+      }
     } catch (error: any) {
       toast({
         variant: "destructive",

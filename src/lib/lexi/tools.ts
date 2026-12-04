@@ -243,6 +243,10 @@ export const LEXI_OPENAI_TOOLS: OpenAI.Chat.Completions.ChatCompletionTool[] = [
           },
           shipTo: { type: "string", description: "Optional ship-to / destination note." },
           remarks: { type: "string" },
+          labelUrl: {
+            type: "string",
+            description: "Optional shipping label URL(s), comma-separated when multiple.",
+          },
           lines: {
             type: "array",
             description: "One or more product lines. Same product may appear multiple times with different packOf.",
@@ -574,8 +578,16 @@ export async function runLexiTool(
           service: String(args.service ?? ""),
           shipmentPreference: String(args.shipmentPreference ?? ""),
           productType: args.productType ? String(args.productType) : undefined,
+          shippingDate: args.shippingDate ? String(args.shippingDate) : undefined,
+          customDimensions: args.customDimensions ? String(args.customDimensions) : undefined,
           shipTo: args.shipTo ? String(args.shipTo) : undefined,
           remarks: args.remarks ? String(args.remarks) : undefined,
+          bubbleWrapFeet:
+            args.bubbleWrapFeet != null ? Number(args.bubbleWrapFeet) : undefined,
+          stickerRemovalItems:
+            args.stickerRemovalItems != null ? Number(args.stickerRemovalItems) : undefined,
+          warningLabels: args.warningLabels != null ? Number(args.warningLabels) : undefined,
+          labelUrl: args.labelUrl ? String(args.labelUrl) : undefined,
           lines: linesInput,
         });
         const totalUnits = payload.lines.reduce(
@@ -586,7 +598,7 @@ export async function runLexiTool(
         const lineText = payload.lines
           .map((line) => `${line.quantity}×pack${line.packOf} ${line.productName}`)
           .join("; ");
-        const summary = `Create outbound for ${payload.clientUserName}: ${lineText}. ${totalUnits} units · $${totalPrice.toFixed(2)} · ${payload.service} · ${payload.shipmentPreference}${payload.fbaLabelWorkflow ? " · FBA workflow" : ""}`;
+        const summary = `Create outbound for ${payload.clientUserName}: ${lineText}. ${totalUnits} units · $${totalPrice.toFixed(2)} · ${payload.service} · ${payload.shipmentPreference}${payload.fbaLabelWorkflow ? " · FBA workflow" : ""}${payload.labelUrl ? " · labels attached" : ""}`;
         return {
           toolResult: JSON.stringify({
             proposed: true,

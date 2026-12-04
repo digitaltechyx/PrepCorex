@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { db } from "@/lib/firebase";
+import { isIntegrationInventorySource } from "@/lib/integration-inventory-sources";
 import { cn } from "@/lib/utils";
 
 export type LexiFormKind = "inbound_create" | "outbound_create" | "report_generate";
@@ -75,8 +76,10 @@ function useClientInventory(userId: string | undefined) {
               productName: String(data.productName || "Product"),
               sku: data.sku != null ? String(data.sku) : "",
               quantity: Math.max(0, Math.floor(Number(data.quantity) || 0)),
+              source: data.source != null ? String(data.source) : undefined,
             };
           })
+          .filter((item) => !isIntegrationInventorySource(item.source))
           .sort((a, b) => a.productName.localeCompare(b.productName, undefined, { sensitivity: "base" }))
           .slice(0, 400);
         setItems(next);
@@ -386,6 +389,14 @@ export function LexiInboundCreateForm({
   );
 }
 
+function todayYmd(): string {
+  const d = new Date();
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
+}
+
 export function LexiOutboundCreateForm({
   userId,
   disabled,
@@ -400,14 +411,38 @@ export function LexiOutboundCreateForm({
   const { items, loading: inventoryLoading } = useClientInventory(userId);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [shipmentKind, setShipmentKind] = useState<"product" | "forwarding">("product");
   const [service, setService] = useState("FBA/WFS/TFS");
   const [shipmentPreference, setShipmentPreference] = useState<"box" | "pallet">("box");
-  const [productType, setProductType] = useState("");
+  const [productType, setProductType] = useState<"Standard" | "Custom">("Standard");
+  const [customDimensions, setCustomDimensions] = useState("");
+  const [shippingDate, setShippingDate] = useState(todayYmd());
   const [shipTo, setShipTo] = useState("");
   const [remarks, setRemarks] = useState("");
+  const [productQuery, setProductQuery] = useState("");
+  const [bubbleWrap, setBubbleWrap] = useState(false);
+  const [bubbleWrapFeet, setBubbleWrapFeet] = useState("1");
+  const [stickerRemoval, setStickerRemoval] = useState(false);
+  const [stickerRemovalItems, setStickerRemovalItems] = useState("1");
+  const [warningLabelsOn, setWarningLabelsOn] = useState(false);
+  const [warningLabels, setWarningLabels] = useState("1");
   const [lines, setLines] = useState<OutboundLineDraft[]>([
     { key: "1", productId: "", productName: "", sku: "", quantity: "1", packOf: "1" },
   ]);
+
+  const sellableItems = useMemo(
+    () => items.filter((item) => item.quantity > 0),
+    [items]
+  );
+
+  const filteredItems = useMemo(() => {
+    const q = productQuery.trim().toLowerCase();
+    if (!q) return sellableItems;
+    return sellableItems.filter(
+      (item) =>
+        item.productName.toLowerCase().includes(q) || item.sku.toLowerCase().includes(q)
+    );
+  }, [productQuery, sellableItems]);
 
   const updateLine = (key: string, patch: Partial<OutboundLineDraft>) => {
     setLines((prev) => prev.map((line) => (line.key === key ? { ...line, ...patch } : line)));
@@ -425,6 +460,13 @@ export function LexiOutboundCreateForm({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+
+    if (shipmentKind === "forwarding") {
+      setError(
+        "Box / pallet forwarding needs Outbound Shipment in PrepCorex (labels & forwarding flow). Lexi creates product outbounds here."
+      );
+      return;
+    }
 
     const prepared = lines
       .map((line) => ({
@@ -444,15 +486,36 @@ export function LexiOutboundCreateForm({
       setError("Select a service.");
       return;
     }
+    if (!productType) {
+      setError("Select product type / dimension.");
+      return;
+    }
+    if (productType === "Custom" && !customDimensions.trim()) {
+      setError("Enter custom dimensions (L × W × H / weight).");
+      return;
+    }
+    if (!shippingDate) {
+      setError("Shipping date is required.");
+      return;
+    }
 
     setSubmitting(true);
     try {
       await onSubmit({
         service,
         shipmentPreference,
-        productType: productType || undefined,
+        productType,
+        shippingDate,
+        customDimensions: productType === "Custom" ? customDimensions.trim() : undefined,
         shipTo: shipTo.trim() || undefined,
         remarks: remarks.trim() || undefined,
+        bubbleWrapFeet: bubbleWrap ? Math.max(1, Math.floor(Number(bubbleWrapFeet) || 1)) : undefined,
+        stickerRemovalItems: stickerRemoval
+          ? Math.max(1, Math.floor(Number(stickerRemovalItems) || 1))
+          : undefined,
+        warningLabels: warningLabelsOn
+          ? Math.max(1, Math.floor(Number(warningLabels) || 1))
+          : undefined,
         lines: prepared,
       });
     } catch (err) {
@@ -470,165 +533,306 @@ export function LexiOutboundCreateForm({
       <div className="mb-2">
         <p className="text-sm font-semibold text-slate-900 dark:text-slate-50">Create outbound</p>
         <p className="text-[11px] text-slate-500">
-          Pick products and options — then Confirm before the request is created.
+          Same core fields as Outbound Shipment — then Review & Confirm.
         </p>
       </div>
 
       <div className="space-y-2.5">
-        <div className="grid grid-cols-2 gap-2">
-          <Field label="Service" required>
-            <select
-              className={selectClassName()}
-              value={service}
-              disabled={disabled || submitting}
-              onChange={(e) => setService(e.target.value)}
-            >
-              <option value="FBA/WFS/TFS">FBA / WFS / TFS</option>
-              <option value="DTC/FBM">DTC / FBM</option>
-            </select>
-          </Field>
-          <Field label="Shipment" required>
-            <select
-              className={selectClassName()}
-              value={shipmentPreference}
-              disabled={disabled || submitting}
-              onChange={(e) => setShipmentPreference(e.target.value as "box" | "pallet")}
-            >
-              <option value="box">Box (SPD)</option>
-              <option value="pallet">Pallet (LTL)</option>
-            </select>
-          </Field>
-        </div>
-
-        <Field label="Product type">
+        <Field label="Shipment type" required>
           <select
             className={selectClassName()}
-            value={productType}
+            value={shipmentKind}
             disabled={disabled || submitting}
-            onChange={(e) => setProductType(e.target.value)}
+            onChange={(e) => setShipmentKind(e.target.value as "product" | "forwarding")}
           >
-            <option value="">Optional</option>
-            <option value="Standard">Standard</option>
-            <option value="Custom">Custom</option>
-            <option value="Large">Large</option>
+            <option value="product">Product (prep / ship stock)</option>
+            <option value="forwarding">Box / pallet forwarding</option>
           </select>
         </Field>
 
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <Label className="text-[11px] font-medium text-slate-600">Product lines *</Label>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className="h-7 px-2 text-[11px] text-violet-700"
-              disabled={disabled || submitting}
-              onClick={() =>
-                setLines((prev) => [
-                  ...prev,
-                  {
-                    key: `${Date.now()}`,
-                    productId: "",
-                    productName: "",
-                    sku: "",
-                    quantity: "1",
-                    packOf: "1",
-                  },
-                ])
-              }
-            >
-              <Plus className="mr-1 h-3 w-3" />
-              Add line
-            </Button>
+        {shipmentKind === "forwarding" ? (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] text-amber-950 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-50">
+            Box and pallet forwarding (labels, carton/pallet workflows) use{" "}
+            <span className="font-medium">Outbound Shipment</span> in PrepCorex. Switch to{" "}
+            <span className="font-medium">Product</span> here for a normal stock outbound.
           </div>
-
-          {lines.map((line, index) => (
-            <div
-              key={line.key}
-              className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50/80 p-2 dark:border-slate-700 dark:bg-slate-950/40"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-[11px] font-medium text-slate-500">Line {index + 1}</p>
-                {lines.length > 1 ? (
-                  <button
-                    type="button"
-                    className="text-slate-400 hover:text-red-600"
-                    disabled={disabled || submitting}
-                    onClick={() => setLines((prev) => prev.filter((row) => row.key !== line.key))}
-                    aria-label="Remove line"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                ) : null}
-              </div>
-              <select
-                className={selectClassName("bg-white")}
-                value={line.productId}
-                disabled={disabled || submitting || inventoryLoading}
-                onChange={(e) => handleProductPick(line.key, e.target.value)}
-              >
-                <option value="">{inventoryLoading ? "Loading inventory…" : "Select product…"}</option>
-                {items.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.productName}
-                    {item.sku ? ` · ${item.sku}` : ""} · qty {item.quantity}
-                  </option>
-                ))}
-              </select>
-              <div className="grid grid-cols-2 gap-1.5">
-                <Input
-                  type="number"
-                  min={1}
-                  value={line.quantity}
+        ) : (
+          <>
+            <div className="grid grid-cols-2 gap-2">
+              <Field label="Service" required>
+                <select
+                  className={selectClassName()}
+                  value={service}
                   disabled={disabled || submitting}
-                  onChange={(e) => updateLine(line.key, { quantity: e.target.value })}
-                  placeholder="Boxes"
-                  className="h-9 rounded-lg text-[13px]"
-                />
-                <Input
-                  type="number"
-                  min={1}
-                  value={line.packOf}
+                  onChange={(e) => setService(e.target.value)}
+                >
+                  <option value="FBA/WFS/TFS">FBA / WFS / TFS</option>
+                  <option value="DTC/FBM">DTC / FBM</option>
+                </select>
+              </Field>
+              <Field label="SPD / LTL" required>
+                <select
+                  className={selectClassName()}
+                  value={shipmentPreference}
                   disabled={disabled || submitting}
-                  onChange={(e) => updateLine(line.key, { packOf: e.target.value })}
-                  placeholder="Pack of"
-                  className="h-9 rounded-lg text-[13px]"
-                />
-              </div>
+                  onChange={(e) => setShipmentPreference(e.target.value as "box" | "pallet")}
+                >
+                  <option value="box">Box (SPD)</option>
+                  <option value="pallet">Pallet (LTL)</option>
+                </select>
+              </Field>
             </div>
-          ))}
-        </div>
 
-        <Field label="Ship-to / destination">
-          <Input
-            value={shipTo}
-            disabled={disabled || submitting}
-            onChange={(e) => setShipTo(e.target.value)}
-            placeholder="Optional"
-            className="h-9 rounded-lg text-[13px]"
-          />
-        </Field>
+            <div className="grid grid-cols-2 gap-2">
+              <Field label="Product type / dimension" required>
+                <select
+                  className={selectClassName()}
+                  value={productType}
+                  disabled={disabled || submitting}
+                  onChange={(e) => setProductType(e.target.value as "Standard" | "Custom")}
+                >
+                  <option value="Standard">Standard</option>
+                  <option value="Custom">Custom</option>
+                </select>
+              </Field>
+              <Field label="Shipping date" required>
+                <Input
+                  type="date"
+                  value={shippingDate}
+                  disabled={disabled || submitting}
+                  onChange={(e) => setShippingDate(e.target.value)}
+                  className="h-9 rounded-lg text-[13px]"
+                />
+              </Field>
+            </div>
 
-        <Field label="Remarks">
-          <Textarea
-            value={remarks}
-            disabled={disabled || submitting}
-            onChange={(e) => setRemarks(e.target.value)}
-            rows={2}
-            placeholder="Optional notes / extra services"
-            className="min-h-[56px] resize-none rounded-lg text-[13px]"
-          />
-        </Field>
+            {productType === "Custom" ? (
+              <Field label="Custom dimensions" required>
+                <Textarea
+                  value={customDimensions}
+                  disabled={disabled || submitting}
+                  onChange={(e) => setCustomDimensions(e.target.value)}
+                  rows={2}
+                  placeholder="L × W × H (inches), weight (lb)"
+                  className="min-h-[56px] resize-none rounded-lg text-[13px]"
+                />
+              </Field>
+            ) : null}
+
+            {service === "FBA/WFS/TFS" ? (
+              <p className="rounded-lg bg-violet-50 px-2.5 py-1.5 text-[11px] text-violet-900 dark:bg-violet-950/40 dark:text-violet-100">
+                FBA/WFS/TFS: after Confirm, upload labels in Outbound Shipment if needed.
+              </p>
+            ) : null}
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <Label className="text-[11px] font-medium text-slate-600">Product lines *</Label>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 px-2 text-[11px] text-violet-700"
+                  disabled={disabled || submitting}
+                  onClick={() =>
+                    setLines((prev) => [
+                      ...prev,
+                      {
+                        key: `${Date.now()}`,
+                        productId: "",
+                        productName: "",
+                        sku: "",
+                        quantity: "1",
+                        packOf: "1",
+                      },
+                    ])
+                  }
+                >
+                  <Plus className="mr-1 h-3 w-3" />
+                  Add line
+                </Button>
+              </div>
+
+              <Input
+                value={productQuery}
+                disabled={disabled || submitting || inventoryLoading}
+                onChange={(e) => setProductQuery(e.target.value)}
+                placeholder="Search products by name or SKU…"
+                className="h-9 rounded-lg text-[13px]"
+              />
+
+              {lines.map((line, index) => (
+                <div
+                  key={line.key}
+                  className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50/80 p-2 dark:border-slate-700 dark:bg-slate-950/40"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[11px] font-medium text-slate-500">Line {index + 1}</p>
+                    {lines.length > 1 ? (
+                      <button
+                        type="button"
+                        className="text-slate-400 hover:text-red-600"
+                        disabled={disabled || submitting}
+                        onClick={() => setLines((prev) => prev.filter((row) => row.key !== line.key))}
+                        aria-label="Remove line"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    ) : null}
+                  </div>
+                  <select
+                    className={selectClassName("bg-white")}
+                    value={line.productId}
+                    disabled={disabled || submitting || inventoryLoading}
+                    onChange={(e) => handleProductPick(line.key, e.target.value)}
+                  >
+                    <option value="">
+                      {inventoryLoading
+                        ? "Loading inventory…"
+                        : sellableItems.length === 0
+                          ? "No in-stock warehouse products"
+                          : "Select product…"}
+                    </option>
+                    {line.productId &&
+                    !filteredItems.some((item) => item.id === line.productId) ? (
+                      <option value={line.productId}>
+                        {line.productName}
+                        {line.sku ? ` · ${line.sku}` : ""}
+                      </option>
+                    ) : null}
+                    {filteredItems.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.productName}
+                        {item.sku ? ` · ${item.sku}` : ""} · qty {item.quantity}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <Field label="Boxes / qty" required>
+                      <Input
+                        type="number"
+                        min={1}
+                        value={line.quantity}
+                        disabled={disabled || submitting}
+                        onChange={(e) => updateLine(line.key, { quantity: e.target.value })}
+                        placeholder="1"
+                        className="h-9 rounded-lg text-[13px]"
+                      />
+                    </Field>
+                    <Field label="Pack of" required>
+                      <Input
+                        type="number"
+                        min={1}
+                        value={line.packOf}
+                        disabled={disabled || submitting}
+                        onChange={(e) => updateLine(line.key, { packOf: e.target.value })}
+                        placeholder="1"
+                        className="h-9 rounded-lg text-[13px]"
+                      />
+                    </Field>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <Field label="Ship-to / destination">
+              <Input
+                value={shipTo}
+                disabled={disabled || submitting}
+                onChange={(e) => setShipTo(e.target.value)}
+                placeholder="Warehouse, FC, address notes…"
+                className="h-9 rounded-lg text-[13px]"
+              />
+            </Field>
+
+            <div className="space-y-1.5 rounded-xl border border-slate-200 p-2 dark:border-slate-700">
+              <p className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                Additional services (optional)
+              </p>
+              <label className="flex items-center gap-2 text-[12px] text-slate-700 dark:text-slate-200">
+                <input
+                  type="checkbox"
+                  checked={bubbleWrap}
+                  disabled={disabled || submitting}
+                  onChange={(e) => setBubbleWrap(e.target.checked)}
+                />
+                Bubble wrap
+                {bubbleWrap ? (
+                  <Input
+                    type="number"
+                    min={1}
+                    value={bubbleWrapFeet}
+                    disabled={disabled || submitting}
+                    onChange={(e) => setBubbleWrapFeet(e.target.value)}
+                    className="ml-auto h-8 w-20 rounded-lg text-[12px]"
+                    placeholder="ft"
+                  />
+                ) : null}
+              </label>
+              <label className="flex items-center gap-2 text-[12px] text-slate-700 dark:text-slate-200">
+                <input
+                  type="checkbox"
+                  checked={stickerRemoval}
+                  disabled={disabled || submitting}
+                  onChange={(e) => setStickerRemoval(e.target.checked)}
+                />
+                Sticker removal
+                {stickerRemoval ? (
+                  <Input
+                    type="number"
+                    min={1}
+                    value={stickerRemovalItems}
+                    disabled={disabled || submitting}
+                    onChange={(e) => setStickerRemovalItems(e.target.value)}
+                    className="ml-auto h-8 w-20 rounded-lg text-[12px]"
+                    placeholder="qty"
+                  />
+                ) : null}
+              </label>
+              <label className="flex items-center gap-2 text-[12px] text-slate-700 dark:text-slate-200">
+                <input
+                  type="checkbox"
+                  checked={warningLabelsOn}
+                  disabled={disabled || submitting}
+                  onChange={(e) => setWarningLabelsOn(e.target.checked)}
+                />
+                Warning labels
+                {warningLabelsOn ? (
+                  <Input
+                    type="number"
+                    min={1}
+                    value={warningLabels}
+                    disabled={disabled || submitting}
+                    onChange={(e) => setWarningLabels(e.target.value)}
+                    className="ml-auto h-8 w-20 rounded-lg text-[12px]"
+                    placeholder="qty"
+                  />
+                ) : null}
+              </label>
+            </div>
+
+            <Field label="Remarks">
+              <Textarea
+                value={remarks}
+                disabled={disabled || submitting}
+                onChange={(e) => setRemarks(e.target.value)}
+                rows={2}
+                placeholder="Notes for warehouse / admin"
+                className="min-h-[56px] resize-none rounded-lg text-[13px]"
+              />
+            </Field>
+          </>
+        )}
       </div>
 
-      {error ? <p className="mt-2 text-[12px] text-red-600">{error}</p> : null}
+      {error ? <p className="mt-2 text-[12px] leading-snug text-red-600">{error}</p> : null}
 
       <div className="mt-3 flex gap-2">
         <Button
           type="submit"
           size="sm"
           className="bg-violet-600 hover:bg-violet-700"
-          disabled={disabled || submitting}
+          disabled={disabled || submitting || shipmentKind === "forwarding"}
         >
           {submitting ? (
             <>
