@@ -110,9 +110,12 @@ export function toOutboundTrackingMillis(value: unknown): number | null {
     const t = new Date(value).getTime();
     return Number.isFinite(t) ? t : null;
   }
-  if (typeof value === "object" && value !== null && "seconds" in value) {
-    const sec = Number((value as { seconds: number }).seconds);
-    return Number.isFinite(sec) ? sec * 1000 : null;
+  if (typeof value === "object" && value !== null) {
+    const o = value as { seconds?: number; _seconds?: number };
+    if ("seconds" in o || "_seconds" in o) {
+      const sec = Number(o.seconds ?? o._seconds);
+      return Number.isFinite(sec) ? sec * 1000 : null;
+    }
   }
   if (value instanceof Date) return value.getTime();
   return null;

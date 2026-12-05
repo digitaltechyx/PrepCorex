@@ -287,3 +287,97 @@ export async function refreshStaleOutboundShipmentTrackingsForUser(
 
   return refreshedDocs;
 }
+
+function timestampForClient(
+  value: unknown
+): { seconds: number; nanoseconds: number } | string | undefined {
+  if (!value) return undefined;
+  if (typeof value === "string") return value;
+  if (value instanceof Date) return value.toISOString();
+  if (typeof value === "object" && value !== null) {
+    const o = value as {
+      seconds?: number;
+      nanoseconds?: number;
+      _seconds?: number;
+      _nanoseconds?: number;
+      toMillis?: () => number;
+    };
+    if (typeof o.toMillis === "function") {
+      const ms = o.toMillis();
+      return {
+        seconds: Math.floor(ms / 1000),
+        nanoseconds: (ms % 1000) * 1e6,
+      };
+    }
+    const seconds = Number(o.seconds ?? o._seconds);
+    if (Number.isFinite(seconds)) {
+      return {
+        seconds,
+        nanoseconds: Number(o.nanoseconds ?? o._nanoseconds ?? 0) || 0,
+      };
+    }
+  }
+  return undefined;
+}
+
+function trackingsForClient(
+  trackings: OutboundShipmentTrackingEntry[]
+): OutboundShipmentTrackingEntry[] {
+  return trackings.map((entry) => ({
+    ...entry,
+    addedAt: timestampForClient(entry.addedAt) as OutboundShipmentTrackingEntry["addedAt"],
+    lastCheckedAt: timestampForClient(entry.lastCheckedAt) as OutboundShipmentTrackingEntry["lastCheckedAt"],
+  }));
+}
+
+/**
+ * Force-refresh Shippo status for one shipped doc and/or shipment request.
+ * Used by the Outbound tracking dialog Refresh button (bypasses stale throttle).
+ */
+export async function refreshOutboundShipmentTrackingsForShipment(input: {
+  userId: string;
+  shippedId?: string | null;
+  shipmentRequestId?: string | null;
+}): Promise<OutboundShipmentTrackingEntry[]> {
+  const userId = String(input.userId || "").trim();
+  const shippedId = String(input.shippedId || "").trim();
+  const shipmentRequestId = String(input.shipmentRequestId || "").trim();
+  if (!userId || (!shippedId && !shipmentRequestId)) {
+    throw new Error("userId and shippedId or shipmentRequestId are required");
+  }
+
+  const db = getAdminDb();
+  const shippoBudget = { remaining: MAX_SHIPPO_CALLS_PER_REFRESH };
+  let latest: OutboundShipmentTrackingEntry[] = [];
+
+  const refreshRef = async (
+    collection: "shipped" | "shipmentRequests",
+    docId: string
+  ) => {
+    const ref = db.collection(`users/${userId}/${collection}`).doc(docId);
+    const snap = await ref.get();
+    if (!snap.exists) return;
+    const data = (snap.data() || {}) as Record<string, unknown>;
+    const seeded = ensureSeededTrackings(data);
+    if (seeded.length === 0) {
+      latest = [];
+      return;
+    }
+    const { updated, didRefresh } = await refreshTrackingsList(seeded, {
+      force: true,
+      shippoBudget,
+      clientUserId: userId,
+    });
+    await persistIfNeeded(ref, data, updated, didRefresh || true);
+    latest = updated;
+  };
+
+  if (shippedId) {
+    await refreshRef("shipped", shippedId);
+  }
+  if (shipmentRequestId) {
+    await refreshRef("shipmentRequests", shipmentRequestId);
+  }
+
+  return trackingsForClient(latest);
+}

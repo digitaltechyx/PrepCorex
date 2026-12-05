@@ -415,6 +415,8 @@ export function ShippedTable({
   const [trackingDialog, setTrackingDialog] = useState<{
     productName: string;
     trackings: OutboundShipmentTrackingEntry[];
+    shippedId: string | null;
+    shipmentRequestId: string | null;
   } | null>(null);
 
   // Refresh stale outbound carrier statuses on Shipped Orders page load (inbound-style throttle).
@@ -1541,12 +1543,15 @@ export function ShippedTable({
                         <div className="text-xs text-muted-foreground mb-1">Tracking</div>
                         <OutboundShipmentTrackingStatusCell
                           trackings={trackings}
-                          onViewTracking={() =>
+                          onViewTracking={() => {
+                            const ids = proofOfDeliveryIds(item as any);
                             setTrackingDialog({
                               productName: String(item.productName || "Shipment"),
                               trackings,
-                            })
-                          }
+                              shippedId: ids.shippedId,
+                              shipmentRequestId: ids.shipmentRequestId,
+                            });
+                          }}
                         />
                       </div>
                     );
@@ -1945,12 +1950,15 @@ export function ShippedTable({
                           return (
                             <OutboundShipmentTrackingStatusCell
                               trackings={trackings}
-                              onViewTracking={() =>
+                              onViewTracking={() => {
+                                const ids = proofOfDeliveryIds(item as any);
                                 setTrackingDialog({
                                   productName: String(item.productName || "Shipment"),
                                   trackings,
-                                })
-                              }
+                                  shippedId: ids.shippedId,
+                                  shipmentRequestId: ids.shipmentRequestId,
+                                });
+                              }}
                             />
                           );
                         })()}
@@ -2085,6 +2093,12 @@ export function ShippedTable({
         }}
         productName={trackingDialog?.productName || "Shipment"}
         trackings={trackingDialog?.trackings}
+        clientUserId={clientUserId}
+        shippedId={trackingDialog?.shippedId}
+        shipmentRequestId={trackingDialog?.shipmentRequestId}
+        onTrackingsUpdated={(next) => {
+          setTrackingDialog((prev) => (prev ? { ...prev, trackings: next } : prev));
+        }}
       />
 
       {/* Remarks Dialog */}
