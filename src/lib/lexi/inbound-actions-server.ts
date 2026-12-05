@@ -27,89 +27,163 @@ function optionalPositiveNumber(value: unknown): number | undefined {
   return n;
 }
 
+function normalizeInboundCreateLines(payload: LexiInboundCreatePayload): Array<{
+  productName: string;
+  sku?: string;
+  quantity: number;
+  productSubType: "new" | "restock";
+  productId?: string;
+  retailIdentifier?: string;
+  expiryDate?: string;
+  unitLengthIn?: number;
+  unitWidthIn?: number;
+  unitHeightIn?: number;
+  unitWeightLb?: number;
+}> {
+  if (Array.isArray(payload.lines) && payload.lines.length > 0) {
+    return payload.lines.map((line) => ({
+      productName: String(line.productName || "").trim(),
+      sku: line.sku ? String(line.sku).trim() : undefined,
+      quantity: Math.floor(Number(line.quantity)),
+      productSubType: line.productSubType === "restock" ? "restock" : "new",
+      productId: line.productId ? String(line.productId).trim() : undefined,
+      retailIdentifier: line.retailIdentifier
+        ? String(line.retailIdentifier).trim()
+        : payload.retailIdentifier
+          ? String(payload.retailIdentifier).trim()
+          : undefined,
+      expiryDate: line.expiryDate || payload.expiryDate,
+      unitLengthIn: line.unitLengthIn ?? payload.unitLengthIn,
+      unitWidthIn: line.unitWidthIn ?? payload.unitWidthIn,
+      unitHeightIn: line.unitHeightIn ?? payload.unitHeightIn,
+      unitWeightLb: line.unitWeightLb ?? payload.unitWeightLb,
+    }));
+  }
+
+  return [
+    {
+      productName: String(payload.productName || "").trim(),
+      sku: payload.sku ? String(payload.sku).trim() : undefined,
+      quantity: Math.floor(Number(payload.quantity)),
+      productSubType: payload.productSubType === "restock" ? "restock" : "new",
+      productId: payload.productId ? String(payload.productId).trim() : undefined,
+      retailIdentifier: payload.retailIdentifier
+        ? String(payload.retailIdentifier).trim()
+        : undefined,
+      expiryDate: payload.expiryDate,
+      unitLengthIn: payload.unitLengthIn,
+      unitWidthIn: payload.unitWidthIn,
+      unitHeightIn: payload.unitHeightIn,
+      unitWeightLb: payload.unitWeightLb,
+    },
+  ];
+}
+
 export async function lexiCreateInboundRequest(
   adminProfile: UserProfile,
   adminUid: string,
   payload: LexiInboundCreatePayload
-): Promise<{ requestId: string; clientUserId: string; clientUserName: string }> {
+): Promise<{
+  requestId: string;
+  requestIds: string[];
+  clientUserId: string;
+  clientUserName: string;
+  createdCount: number;
+}> {
   const client = await resolveLexiClient(
     adminProfile,
     payload.clientUserId,
     payload.clientUserName
   );
 
-  if (!payload.productName?.trim()) throw new Error("Product name is required.");
-  if (!Number.isFinite(payload.quantity) || payload.quantity <= 0) {
-    throw new Error("Quantity must be greater than zero.");
-  }
-  if (payload.productSubType === "restock" && !String(payload.productId || "").trim()) {
-    throw new Error("Restock requires productId from find_products.");
-  }
+  const lines = normalizeInboundCreateLines(payload);
+  if (lines.length === 0) throw new Error("Add at least one product line.");
 
-  const now = Timestamp.now();
-  const doc: Record<string, unknown> = {
-    userId: client.uid,
-    userName: client.name,
-    inventoryType: "product",
-    productName: payload.productName.trim(),
-    quantity: Math.floor(payload.quantity),
-    requestedQuantity: Math.floor(payload.quantity),
-    status: "pending",
-    addDate: now,
-    requestedAt: now,
-    requestedBy: client.uid,
-    productSubType: payload.productSubType,
-    approvalSource: null,
-    lexiCreatedBy: adminUid,
-  };
-  if (payload.sku?.trim()) doc.sku = payload.sku.trim();
-
-  if (payload.productSubType === "restock" && payload.productId) {
-    doc.productId = payload.productId.trim();
-  }
-  if (payload.remarks?.trim()) doc.remarks = payload.remarks.trim();
-  if (payload.retailIdentifier?.trim()) {
-    doc.retailIdentifier = payload.retailIdentifier.trim();
-  }
-
-  const expiry = parseExpiryTimestamp(payload.expiryDate);
-  if (expiry) doc.expiryDate = expiry;
-
-  const length = optionalPositiveNumber(payload.unitLengthIn);
-  const width = optionalPositiveNumber(payload.unitWidthIn);
-  const height = optionalPositiveNumber(payload.unitHeightIn);
-  const weight = optionalPositiveNumber(payload.unitWeightLb);
-  if (length != null) doc.unitLengthIn = length;
-  if (width != null) doc.unitWidthIn = width;
-  if (height != null) doc.unitHeightIn = height;
-  if (weight != null) doc.unitWeightLb = weight;
-
-  const trackingNumber = payload.trackingNumber?.trim() || "";
-  const carrier = payload.carrier?.trim() || undefined;
-  if (trackingNumber) {
-    doc.trackingNumber = trackingNumber;
-    if (carrier) doc.carrier = carrier;
-  }
-
-  const ref = await adminDb()
-    .collection(`users/${client.uid}/inventoryRequests`)
-    .add(doc);
-
-  if (trackingNumber) {
-    try {
-      await addInboundTracking({
-        userId: client.uid,
-        requestId: ref.id,
-        trackingNumber,
-        carrier,
-        addedBy: adminUid,
-      });
-    } catch (err) {
-      console.warn("[lexi] inbound tracking attach failed", err);
+  for (const [index, line] of lines.entries()) {
+    if (!line.productName) {
+      throw new Error(`Product name is required on line ${index + 1}.`);
+    }
+    if (!Number.isFinite(line.quantity) || line.quantity <= 0) {
+      throw new Error(`Quantity must be greater than zero on line ${index + 1}.`);
+    }
+    if (line.productSubType === "restock" && !String(line.productId || "").trim()) {
+      throw new Error(`Restock requires a product on line ${index + 1}.`);
     }
   }
 
-  return { requestId: ref.id, clientUserId: client.uid, clientUserName: client.name };
+  const trackingNumber = payload.trackingNumber?.trim() || "";
+  const carrier = payload.carrier?.trim() || undefined;
+  const remarks = payload.remarks?.trim() || "";
+  const requestIds: string[] = [];
+
+  for (const line of lines) {
+    const now = Timestamp.now();
+    const doc: Record<string, unknown> = {
+      userId: client.uid,
+      userName: client.name,
+      inventoryType: "product",
+      productName: line.productName,
+      quantity: line.quantity,
+      requestedQuantity: line.quantity,
+      status: "pending",
+      addDate: now,
+      requestedAt: now,
+      requestedBy: client.uid,
+      productSubType: line.productSubType,
+      approvalSource: null,
+      lexiCreatedBy: adminUid,
+    };
+    if (line.sku) doc.sku = line.sku;
+    if (line.productSubType === "restock" && line.productId) {
+      doc.productId = line.productId;
+    }
+    if (remarks) doc.remarks = remarks;
+    if (line.retailIdentifier) doc.retailIdentifier = line.retailIdentifier;
+
+    const expiry = parseExpiryTimestamp(line.expiryDate);
+    if (expiry) doc.expiryDate = expiry;
+
+    const length = optionalPositiveNumber(line.unitLengthIn);
+    const width = optionalPositiveNumber(line.unitWidthIn);
+    const height = optionalPositiveNumber(line.unitHeightIn);
+    const weight = optionalPositiveNumber(line.unitWeightLb);
+    if (length != null) doc.unitLengthIn = length;
+    if (width != null) doc.unitWidthIn = width;
+    if (height != null) doc.unitHeightIn = height;
+    if (weight != null) doc.unitWeightLb = weight;
+
+    if (trackingNumber) {
+      doc.trackingNumber = trackingNumber;
+      if (carrier) doc.carrier = carrier;
+    }
+
+    const ref = await adminDb()
+      .collection(`users/${client.uid}/inventoryRequests`)
+      .add(doc);
+    requestIds.push(ref.id);
+
+    if (trackingNumber) {
+      try {
+        await addInboundTracking({
+          userId: client.uid,
+          requestId: ref.id,
+          trackingNumber,
+          carrier,
+          addedBy: adminUid,
+        });
+      } catch (err) {
+        console.warn("[lexi] inbound tracking attach failed", err);
+      }
+    }
+  }
+
+  return {
+    requestId: requestIds[0],
+    requestIds,
+    clientUserId: client.uid,
+    clientUserName: client.name,
+    createdCount: requestIds.length,
+  };
 }
 
 export async function lexiApproveInboundRequest(

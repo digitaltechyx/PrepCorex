@@ -65,9 +65,14 @@ export async function POST(request: NextRequest) {
         result: data,
         ok: true,
       });
+      const ids = data.requestIds?.length ? data.requestIds : [data.requestId];
+      const idText = ids.map((id) => `#${id}`).join(", ");
       return NextResponse.json({
         ok: true,
-        message: `Inbound request created for ${data.clientUserName} (#${data.requestId}). Status: pending approval.`,
+        message:
+          ids.length > 1
+            ? `${ids.length} inbound requests created for ${data.clientUserName} (${idText}). Status: pending approval.`
+            : `Inbound request created for ${data.clientUserName} (${idText}). Status: pending approval.`,
         data,
       });
     }

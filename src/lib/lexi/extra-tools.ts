@@ -176,10 +176,17 @@ export const LEXI_EXTRA_TOOLS: OpenAI.Chat.Completions.ChatCompletionTool[] = [
           period: {
             type: "string",
             description:
-              "Preset (this_month, last_month, …) OR month name/YYYY-MM such as september, october, 2026-09. Trust activityRowCount/isEmpty from the result.",
+              "Preset (this_month, last_month, all_time, …), month name/YYYY-MM, or day range phrase like 'sep1 to dec 5'. Default year = current year when omitted. Never invent old years. Trust activityRowCount/isEmpty from the result.",
           },
-          from: { type: "string", description: "Optional start date YYYY-MM-DD or YYYY-MM" },
-          to: { type: "string", description: "Optional end date YYYY-MM-DD or YYYY-MM" },
+          from: {
+            type: "string",
+            description:
+              "Start YYYY-MM-DD or YYYY-MM. For day ranges prefer from+to with current year unless user typed a year.",
+          },
+          to: {
+            type: "string",
+            description: "End YYYY-MM-DD or YYYY-MM (current year unless user specified a year)",
+          },
           clientUserId: uidProp,
           clientUserName: { type: "string" },
         },

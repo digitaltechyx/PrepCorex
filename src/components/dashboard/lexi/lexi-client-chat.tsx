@@ -29,6 +29,11 @@ import { useLexiVoiceInput } from "@/hooks/use-lexi-voice-input";
 import { auth } from "@/lib/firebase";
 import { isIntegrationInventorySource } from "@/lib/integration-inventory-sources";
 import {
+  isClearlyInboundRequest,
+  parseInboundIntent,
+  type ParsedInboundIntent,
+} from "@/lib/lexi/parse-inbound-intent";
+import {
   parseOutboundIntent,
   type ParsedOutboundIntent,
 } from "@/lib/lexi/parse-outbound-intent";
@@ -133,25 +138,135 @@ function detectUiForm(content: string): { form: LexiUiForm; hint?: string } | nu
   return null;
 }
 
-function summarizeOutboundIntent(intent: ParsedOutboundIntent): string {
+function inboundBlankFormMessage(): string {
+  return [
+    "Opening the inbound form so you can create a pending receive request.",
+    "Why the form: inbound needs product name (or restock pick), quantity, and type (new vs restock) — optional SKU, tracking, expiry, and unit size can go in the same place.",
+    "Fill what’s required below, then Review & Confirm. Each product line becomes its own pending inbound.",
+  ].join(" ");
+}
+
+function outboundBlankFormMessage(mode: "full" | "guided"): string {
+  if (mode === "full") {
+    return [
+      "Opening the full outbound shipment form.",
+      "Why the form: outbound needs products + quantities, service (FBA/WFS/TFS or DTC/FBM), and box vs pallet — labels and extras are optional.",
+      "Complete the form below, then submit.",
+    ].join(" ");
+  }
+  return [
+    "Opening Ship with Lexi so we can finish this outbound quickly.",
+    "Why the form: I still need the required shipment fields (products/qty, service, box vs pallet). Remarks and labels stay optional.",
+    "I’ll prefill anything you already said — complete what’s left below, then Confirm.",
+  ].join(" ");
+}
+
+function summarizeInboundIntent(intent: ParsedInboundIntent | null): string {
+  if (!intent) return inboundBlankFormMessage();
+
+  const lines =
+    intent.lines?.length > 0
+      ? intent.lines
+      : intent.productName || intent.quantity != null
+        ? [
+            {
+              productName: intent.productName || "",
+              quantity: intent.quantity || 0,
+              productSubType: intent.productSubType,
+            },
+          ]
+        : [];
+
+  const known: string[] = [];
+  if (lines.length > 0) {
+    known.push(
+      lines
+        .map((line) => {
+          const name = line.productName?.trim() || "product (pick/name still needed)";
+          const qty = line.quantity > 0 ? `× ${line.quantity}` : "× qty needed";
+          return `${name} ${qty}`;
+        })
+        .join("; ")
+    );
+  }
+  if (intent.productSubType) known.push(`type ${intent.productSubType}`);
+  if (intent.sku) known.push(`SKU ${intent.sku}`);
+  if (intent.trackingNumber) known.push(`tracking ${intent.trackingNumber}`);
+  if (intent.expiryDate) known.push(`expiry ${intent.expiryDate}`);
+
+  const missing: string[] = [];
+  const needsName = lines.length === 0 || lines.some((line) => !String(line.productName || "").trim());
+  const needsQty = lines.length === 0 || lines.some((line) => !(Number(line.quantity) > 0));
+  if (needsName) missing.push("product name (or restock pick from inventory)");
+  if (needsQty) missing.push("quantity");
+  if (!intent.productSubType && lines.every((line) => !line.productSubType)) {
+    missing.push("new vs restock (defaults to new if you leave it)");
+  }
+
+  const why =
+    "Why the form: so you can finish required inbound fields in one place (faster and clearer than chatting field-by-field).";
+  const multi =
+    lines.length > 1
+      ? " Each line becomes its own pending inbound request."
+      : " Confirm creates a pending inbound for warehouse approval.";
+
+  if (known.length === 0) return inboundBlankFormMessage();
+
+  const got = `Got it — I'll use: ${known.join(" · ")}.`;
+  const need =
+    missing.length > 0
+      ? ` Still needed: ${missing.join("; ")}.`
+      : " Required product/qty look set — review optional fields (SKU, tracking, expiry) if you want them, then Confirm.";
+  return `${got}${need} ${why}${multi}`;
+}
+
+function summarizeOutboundIntent(intent: ParsedOutboundIntent | null): string {
+  if (!intent) return outboundBlankFormMessage("guided");
+
   const lineText =
     intent.lines.length > 0
       ? intent.lines
-          .map((line) => `${line.hint} × ${line.quantity}${line.packOf > 1 ? ` (pack ${line.packOf})` : ""}`)
+          .map(
+            (line) =>
+              `${line.hint || "product"} × ${line.quantity}${
+                line.packOf > 1 ? ` (pack ${line.packOf})` : ""
+              }`
+          )
           .join("; ")
-      : "products still needed";
+      : null;
+
   const known = [
+    lineText,
     intent.service ? `service ${intent.service}` : null,
     intent.shipmentPreference
       ? intent.shipmentPreference === "box"
         ? "Box (SPD)"
         : "Pallet (LTL)"
       : null,
-    intent.productType ? `type ${intent.productType}` : null,
     intent.shippingDate ? `ship date ${intent.shippingDate}` : null,
-  ].filter(Boolean);
-  const knownText = known.length ? ` Also noted: ${known.join(", ")}.` : "";
-  return `Got it — I'll use: ${lineText}.${knownText} Next I'll ask only the remaining required outbound details (remarks stay optional).`;
+  ].filter(Boolean) as string[];
+
+  const missing: string[] = [];
+  if (intent.lines.length === 0 || intent.lines.some((line) => !String(line.hint || "").trim())) {
+    missing.push("product(s) from your inventory");
+  }
+  if (intent.lines.some((line) => !(Number(line.quantity) > 0))) {
+    missing.push("quantity per product");
+  }
+  if (!intent.service) missing.push("service (FBA/WFS/TFS or DTC/FBM)");
+  if (!intent.shipmentPreference) missing.push("Box (SPD) or Pallet (LTL)");
+
+  const why =
+    "Why the form: outbound needs those required fields to create a pending shipment — remarks and labels stay optional.";
+
+  if (known.length === 0) return outboundBlankFormMessage("guided");
+
+  const got = `Got it — I'll use: ${known.join(" · ")}.`;
+  const need =
+    missing.length > 0
+      ? ` Still needed: ${missing.join("; ")}.`
+      : " Required fields look covered — review anything optional below, then Confirm.";
+  return `${got}${need} ${why}`;
 }
 
 function newId(): string {
@@ -195,6 +310,7 @@ export function LexiClientChat() {
   const [voiceInterim, setVoiceInterim] = useState("");
   const [outboundProductHint, setOutboundProductHint] = useState("");
   const [outboundIntent, setOutboundIntent] = useState<ParsedOutboundIntent | null>(null);
+  const [inboundIntent, setInboundIntent] = useState<ParsedInboundIntent | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const layoutBeforeOutboundRef = useRef<LexiLayoutMode>("floating");
 
@@ -323,6 +439,21 @@ export function LexiClientChat() {
                 ? { lines: [{ hint, quantity: 1, packOf: 1 }] }
                 : null
             );
+            setInboundIntent(null);
+          }
+          if (formKind === "inbound_create") {
+            const hint = detected?.hint || "";
+            setInboundIntent(
+              hint
+                ? parseInboundIntent(`create inbound for ${hint}`) || {
+                    productName: hint,
+                    productSubType: "new",
+                    quantity: 1,
+                  }
+                : null
+            );
+            setOutboundIntent(null);
+            setOutboundProductHint("");
           }
           setActiveForm(formKind);
         }
@@ -367,13 +498,22 @@ export function LexiClientChat() {
     );
   }, [openUiForm]);
 
-  const openInboundForm = useCallback(() => {
-    openUiForm(
-      "inbound_create",
-      "Create inbound",
-      "Fill the inbound form below — same fields as Inventory → Inbound Shipment. Then Review & Confirm."
-    );
-  }, [openUiForm]);
+  const openInboundForm = useCallback(
+    (sourceText?: string, displayLabel?: string) => {
+      if (loading || executing) return;
+      const intent = sourceText ? parseInboundIntent(sourceText) : null;
+      setInboundIntent(intent);
+      const label =
+        displayLabel ||
+        (intent?.lines?.length
+          ? `Create inbound (${intent.lines.length} line${intent.lines.length > 1 ? "s" : ""})`
+          : intent?.productName
+            ? `Create inbound (${intent.productName}${intent.quantity != null ? ` × ${intent.quantity}` : ""})`
+            : "Create inbound");
+      openUiForm("inbound_create", label, summarizeInboundIntent(intent));
+    },
+    [executing, loading, openUiForm]
+  );
 
   const closeOutboundForm = useCallback(() => {
     setActiveForm(null);
@@ -384,11 +524,7 @@ export function LexiClientChat() {
     if (loading || executing) return;
     layoutBeforeOutboundRef.current = layout;
     setLayoutMode("expanded");
-    openUiForm(
-      "outbound_create",
-      "Create outbound",
-      "Your Create Outbound Shipment form is below — same PrepCorex form (products, box/pallet, labels, services, dates). Submit when ready."
-    );
+    openUiForm("outbound_create", "Create outbound", outboundBlankFormMessage("full"));
   }, [executing, layout, loading, openUiForm, setLayoutMode]);
 
   const openOutboundGuided = useCallback(
@@ -403,10 +539,7 @@ export function LexiClientChat() {
         (intent?.lines?.length
           ? `Create outbound (${intent.lines.length} line${intent.lines.length > 1 ? "s" : ""})`
           : "Ship with Lexi");
-      const assistantText = intent?.lines?.length
-        ? summarizeOutboundIntent(intent)
-        : "I'll create the outbound with you step by step — tell me products/SKUs and quantities if you know them. I'll ask only what's still required (remarks optional), then Confirm.";
-      openUiForm("outbound_guided", label, assistantText);
+      openUiForm("outbound_guided", label, summarizeOutboundIntent(intent));
     },
     [executing, loading, openUiForm]
   );
@@ -475,6 +608,7 @@ export function LexiClientChat() {
       setActiveForm(null);
       setOutboundProductHint("");
       setOutboundIntent(null);
+      setInboundIntent(null);
       if (kind === "outbound_create") {
         setLayoutMode(layoutBeforeOutboundRef.current || "floating");
       }
@@ -508,37 +642,89 @@ export function LexiClientChat() {
         (/\breport\b/.test(lower) && /\bform\b/.test(lower)) ||
         lower === "summary" ||
         lower === "generate report";
-      const wantsOutboundFullForm =
-        /\boutbound\s+form\b/.test(lower) ||
-        /\b(open|show|full)\b.*\boutbound\b/.test(lower) ||
-        lower === "create outbound";
-      const parsedOutbound = parseOutboundIntent(trimmed);
-      const wantsOutboundGuided =
-        Boolean(parsedOutbound?.lines?.length) ||
-        /\b(help me|for me|step by step|walk me|ask me)\b.*\boutbound\b/.test(lower) ||
-        /\boutbound\b.*\b(for me|step by step|help)\b/.test(lower) ||
-        /\b(create|ship|send)\b.*\boutbound\b.*\b(for|sku|product|unit)\b/.test(lower) ||
-        /\b(create|ship)\b.*\b(sku|product)\b/.test(lower) ||
-        /\bship\s+[a-z0-9]/i.test(lower) ||
-        lower === "ship with lexi" ||
-        lower === "help me create an outbound step by step.";
-      const wantsInboundForm =
-        (/\b(create|new|start|make|open|submit|add)\b/.test(lower) &&
-          /\binbound\b/.test(lower) &&
-          !/\b(report|csv|pending|status|cancel|evidence)\b/.test(lower)) ||
-        /\binbound\s+form\b/.test(lower) ||
-        lower === "create inbound";
+      const clearlyInbound = isClearlyInboundRequest(trimmed);
+      const parsedInbound = clearlyInbound ? parseInboundIntent(trimmed) : null;
 
+      // Inbound first — never let "create … product" steal inbound into outbound.
+      const inboundHasDetails = Boolean(
+        parsedInbound?.lines?.length ||
+          parsedInbound?.productName ||
+          parsedInbound?.quantity
+      );
+      const wantsInboundFullForm =
+        !inboundHasDetails &&
+        (lower === "create inbound" ||
+          lower === "open the inbound create form." ||
+          /\binbound\s+form\b/.test(lower) ||
+          (/\b(open|show|full)\b/.test(lower) && /\binbound\b/.test(lower)) ||
+          // Simple wording with no product details yet
+          (/\b(create|new|start|make|add|want|need|help)\b/.test(lower) &&
+            /\b(inbound|receive|receiving|restock)\b/.test(lower) &&
+            !/\b(report|csv|pending|status|cancel|evidence|product|sku|qty|unit|units)\b/.test(
+              lower
+            )));
+      const wantsInboundGuided =
+        clearlyInbound &&
+        (inboundHasDetails ||
+          (/\b(create|new|start|make|add|submit|want|need)\b/.test(lower) &&
+            /\b(inbound|inventory|restock|receive)\b/.test(lower) &&
+            !/\b(report|csv|pending|status|cancel|evidence)\b/.test(lower)));
+
+      // 1) Create outbound / full form → classic PrepCorex outbound form
+      const wantsOutboundFullForm =
+        !clearlyInbound &&
+        (lower === "create outbound" ||
+          lower === "open the outbound create form." ||
+          /\boutbound\s+form\b/.test(lower) ||
+          /\b(open|show|full)\b.*\boutbound\b/.test(lower) ||
+          (/\b(create|open|show)\b/.test(lower) &&
+            /\bfull\b/.test(lower) &&
+            /\boutbound\b/.test(lower)) ||
+          // Simple wording with no product details — still open a form and explain what's needed
+          (/\b(create|new|start|make|want|need|help)\b/.test(lower) &&
+            /\b(outbound|oubound|outbund|shipment)\b/.test(lower) &&
+            !/\b(for|sku|product|unit|units|qty|fba|spd|ltl|form)\b/.test(lower)));
+      // 2) Ship with Lexi / rough details → guided flow (prefills + asks only what’s missing)
+      const parsedOutbound = clearlyInbound ? null : parseOutboundIntent(trimmed);
+      const wantsOutboundGuided =
+        !clearlyInbound &&
+        (Boolean(parsedOutbound?.lines?.length) ||
+          Boolean(parsedOutbound?.service || parsedOutbound?.shipmentPreference) ||
+          lower === "ship with lexi" ||
+          lower === "help me create an outbound step by step." ||
+          /\bship with lexi\b/.test(lower) ||
+          (/\b(help me|for me|step by step|walk me|ask me|guided)\b/.test(lower) &&
+            /\b(outbound|oubound|ship)\b/.test(lower)) ||
+          (/\b(oubound|outbund|outboud|out[\s\-]?bound)\b/.test(lower) &&
+            /\b(for|sku|product|unit|qty|fba|spd|ltl)\b/.test(lower)) ||
+          /\b(create|ship|send)\b.*\b(oubound|outbund|outbound)\b.*\b(for|sku|product|unit)\b/.test(
+            lower
+          ) ||
+          (/\b(create|ship)\b.*\b(sku|product)\b/.test(lower) &&
+            !/\binbound\b/.test(lower)) ||
+          (/\bi\s+(want|need)\s+to\s+ship\b/.test(lower) && !/\binbound\b/.test(lower)) ||
+          /\bship\s+[a-z0-9]/i.test(lower));
+
+      if (wantsInboundFullForm) {
+        openInboundForm(undefined, displayText || undefined);
+        return;
+      }
+      if (wantsInboundGuided) {
+        openInboundForm(trimmed, displayText || undefined);
+        return;
+      }
+
+      // Exact "Create outbound" chip → full form. Rough "create outbound for X…" → guided.
+      if (wantsOutboundFullForm && !parsedOutbound?.lines?.length) {
+        openOutboundForm();
+        return;
+      }
       if (wantsOutboundGuided) {
         openOutboundGuided(trimmed, displayText || undefined);
         return;
       }
       if (wantsOutboundFullForm) {
         openOutboundForm();
-        return;
-      }
-      if (wantsInboundForm) {
-        openInboundForm();
         return;
       }
       if (wantsReportForm) {
@@ -827,7 +1013,7 @@ export function LexiClientChat() {
                         if (s.form === "report_generate") openReportForm();
                         else if (s.form === "outbound_create") openOutboundForm();
                         else if (s.form === "outbound_guided") openOutboundGuided(s.prompt, s.label);
-                        else if (s.form === "inbound_create") openInboundForm();
+                        else if (s.form === "inbound_create") openInboundForm(undefined, s.label);
                         else void sendUserText(s.prompt, s.label);
                       }}
                       className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-medium text-slate-700 shadow-sm transition hover:border-violet-300 hover:bg-violet-50 hover:text-violet-900 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
@@ -893,7 +1079,11 @@ export function LexiClientChat() {
                   <LexiInboundCreateForm
                     userId={userProfile.uid}
                     disabled={loading || executing}
-                    onCancel={() => setActiveForm(null)}
+                    initialIntent={inboundIntent}
+                    onCancel={() => {
+                      setActiveForm(null);
+                      setInboundIntent(null);
+                    }}
                     onSubmit={(fields) => submitCreateForm("inbound_create", fields)}
                   />
                 </div>

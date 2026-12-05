@@ -167,9 +167,91 @@ function parseFlexibleDate(raw: string, endOfDay: boolean): Date | null {
   return null;
 }
 
+function defaultReportYear(months: number[], explicitYear?: number): number {
+  const now = new Date();
+  if (explicitYear != null && Number.isFinite(explicitYear)) return explicitYear;
+  let y = now.getFullYear();
+  // If no year and the month is still ahead of "now", use previous year
+  // (e.g. in Jan 2027, "December" means Dec 2026).
+  if (months.length > 0) {
+    const latestAsked = Math.max(...months);
+    if (latestAsked > now.getMonth()) y = now.getFullYear() - 1;
+  }
+  return y;
+}
+
+/** Parse "sep1", "sep-1", "september 1" style tokens. */
+function parseMonthDayChunk(
+  monthToken: string,
+  dayToken?: string
+): { month: number; day: number | null } | null {
+  const rawMonth = String(monthToken || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z]/g, "");
+  // Combined "sep1" / "dec5"
+  const combined = String(monthToken || "")
+    .trim()
+    .toLowerCase()
+    .match(/^([a-z]+)[\s\/\-_.]*(\d{1,2})$/);
+  const monthName = combined?.[1] || rawMonth;
+  const dayFromCombined = combined?.[2];
+  const month = MONTH_ALIASES[monthName];
+  if (month == null) return null;
+  const dayRaw = dayToken || dayFromCombined;
+  if (!dayRaw) return { month, day: null };
+  const day = Number(dayRaw);
+  if (!Number.isFinite(day) || day < 1 || day > 31) return { month, day: null };
+  return { month, day };
+}
+
+/**
+ * Parse day/month ranges like "sep1 to dec 5", "sep 1 - december 5 2026",
+ * "from september 1 through dec 5".
+ */
+function resolveDayRangePhrase(period?: string): { from: Date; to: Date; label: string } | null {
+  const raw = String(period || "").trim().toLowerCase();
+  if (!raw) return null;
+
+  const range = raw.match(
+    /(?:from\s+)?([a-z]{3,9}\d{0,2}|[a-z]{3,9})[\s\/\-_.]*(\d{1,2})?\s*(?:to|through|thru|-|–|—)\s*([a-z]{3,9}\d{0,2}|[a-z]{3,9})[\s\/\-_.]*(\d{1,2})?(?:\s*,?\s*(\d{4}))?/
+  );
+  if (!range) return null;
+
+  const start = parseMonthDayChunk(range[1], range[2]);
+  const end = parseMonthDayChunk(range[3], range[4]);
+  if (!start || !end) return null;
+
+  const yearToken = range[5] ? Number(range[5]) : undefined;
+  const y = defaultReportYear([start.month, end.month], yearToken);
+
+  const fromDay = start.day ?? 1;
+  const from = new Date(y, start.month, fromDay);
+  let to: Date;
+  if (end.day != null) {
+    to = new Date(y, end.month, end.day, 23, 59, 59, 999);
+  } else {
+    to = endOfMonth(new Date(y, end.month, 1));
+  }
+  // Cross-year range when end month is before start and no explicit year (rare).
+  if (to < from && yearToken == null) {
+    to = new Date(to.getFullYear() + 1, to.getMonth(), to.getDate(), 23, 59, 59, 999);
+  }
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || to < from) return null;
+
+  return {
+    from,
+    to,
+    label: `${format(from, "MMM d yyyy")} - ${format(to, "MMM d yyyy")}`,
+  };
+}
+
 function resolveNamedMonth(period?: string): { from: Date; to: Date; label: string } | null {
   const raw = String(period || "").trim().toLowerCase();
   if (!raw) return null;
+
+  const dayRange = resolveDayRangePhrase(raw);
+  if (dayRange) return dayRange;
 
   // 2026-09 or 2026-9
   const ym = raw.match(/^(\d{4})-(\d{1,2})$/);
@@ -188,7 +270,6 @@ function resolveNamedMonth(period?: string): { from: Date; to: Date; label: stri
 
   // "september", "sep and october", "sep-oct 2026", "october 2026"
   const parts = raw.replace(/[_/,]+/g, " ").split(/\s+/).filter(Boolean);
-  const now = new Date();
   let year: number | undefined;
   const months: number[] = [];
   for (const part of parts) {
@@ -196,16 +277,16 @@ function resolveNamedMonth(period?: string): { from: Date; to: Date; label: stri
       year = Number(part);
       continue;
     }
+    // Allow "sep1" inside a month-only phrase to mean September
+    const md = parseMonthDayChunk(part);
+    if (md) {
+      months.push(md.month);
+      continue;
+    }
     if (MONTH_ALIASES[part] != null) months.push(MONTH_ALIASES[part]);
   }
   if (months.length === 0) return null;
-  // If no year and the month is still ahead of "now", use previous year
-  // (e.g. in Jan 2027, "December" means Dec 2026).
-  let y = year ?? now.getFullYear();
-  if (year == null) {
-    const latestAsked = Math.max(...months);
-    if (latestAsked > now.getMonth()) y = now.getFullYear() - 1;
-  }
+  const y = defaultReportYear(months, year);
   const startMonth = Math.min(...months);
   const endMonth = Math.max(...months);
   const from = startOfMonth(new Date(y, startMonth, 1));
@@ -225,24 +306,20 @@ function resolvePeriod(period?: string, fromIso?: string, toIso?: string): {
 } {
   const now = new Date();
   const periodRaw = String(period || "").trim();
-  const named = resolveNamedMonth(periodRaw || undefined);
+  const periodKey = periodRaw.toLowerCase();
 
-  // Prefer an explicit named/relative period over from/to so stale ISO ranges
-  // from the model cannot override "September" / "this_month".
-  if (named) {
-    return { ...named, allTime: false };
-  }
+  const relativeKeys = new Set([
+    "all_time",
+    "today",
+    "last_7_days",
+    "last_30_days",
+    "last_month",
+    "this_year",
+    "this_month",
+  ]);
 
-  const periodKey = periodRaw.toLowerCase() || "this_month";
-  if (
-    periodKey === "all_time" ||
-    periodKey === "today" ||
-    periodKey === "last_7_days" ||
-    periodKey === "last_30_days" ||
-    periodKey === "last_month" ||
-    periodKey === "this_year" ||
-    periodKey === "this_month"
-  ) {
+  // Relative presets always win (ignore stale from/to from the model).
+  if (relativeKeys.has(periodKey)) {
     switch (periodKey) {
       case "all_time":
         return { from: new Date(2020, 0, 1), to: now, allTime: true, label: "All time" };
@@ -279,6 +356,47 @@ function resolvePeriod(period?: string, fromIso?: string, toIso?: string): {
     }
   }
 
+  // Explicit from+to (custom ranges like sep 1 → dec 5) beat a vague month-only period
+  // so the model cannot shrink "sep1 to dec 5" into only September.
+  if (fromIso && toIso) {
+    let from = parseFlexibleDate(String(fromIso), false);
+    let to = parseFlexibleDate(String(toIso), true);
+    // Guard: model sometimes invents an old year (2023) when the user omitted the year.
+    if (from && to) {
+      const currentYear = now.getFullYear();
+      if (
+        from.getFullYear() < currentYear - 1 &&
+        to.getFullYear() < currentYear - 1 &&
+        !/\d{4}/.test(periodRaw)
+      ) {
+        from = new Date(currentYear, from.getMonth(), from.getDate());
+        to = new Date(
+          currentYear,
+          to.getMonth(),
+          to.getDate(),
+          23,
+          59,
+          59,
+          999
+        );
+      }
+      if (!Number.isNaN(from.getTime()) && !Number.isNaN(to.getTime())) {
+        return {
+          from,
+          to,
+          allTime: false,
+          // Avoid commas in the label so Excel CSV columns don't split the period.
+          label: `${format(from, "MMM d yyyy")} - ${format(to, "MMM d yyyy")}`,
+        };
+      }
+    }
+  }
+
+  const named = resolveNamedMonth(periodRaw || undefined);
+  if (named) {
+    return { ...named, allTime: false };
+  }
+
   if (fromIso || toIso) {
     const from = parseFlexibleDate(String(fromIso || ""), false);
     const to = parseFlexibleDate(String(toIso || fromIso || ""), true);
@@ -287,7 +405,6 @@ function resolvePeriod(period?: string, fromIso?: string, toIso?: string): {
         from,
         to,
         allTime: false,
-        // Avoid commas in the label so Excel CSV columns don't split the period.
         label: `${format(from, "MMM d yyyy")} - ${format(to, "MMM d yyyy")}`,
       };
     }

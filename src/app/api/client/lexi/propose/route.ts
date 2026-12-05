@@ -61,7 +61,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       reply:
         kind === "inbound_create"
-          ? "Inbound details captured from the form. Review the summary and Confirm to create the pending request."
+          ? "Inbound details captured from the form. Review the summary and Confirm to create the pending request(s)."
           : "Outbound details captured from the form. Review the summary and Confirm to create the pending shipment.",
       pendingAction: result.pendingAction,
     });

@@ -80,7 +80,7 @@ export const LEXI_OPENAI_TOOLS: OpenAI.Chat.Completions.ChatCompletionTool[] = [
     function: {
       name: "propose_inbound_create",
       description:
-        "Propose creating a pending product inbound request (requires Confirm). Ask for required fields first; also ask optional expiry, UPC/retail id, tracking, and unit size/weight when relevant. Product inbound only — guide box/pallet/container and photos to Inventory UI.",
+        "Propose creating pending product inbound request(s) (requires Confirm). Pass lines[] for multi-product (one pending request per line). Single-product can use top-level fields. Ask optional expiry, UPC/retail id, tracking, unit size/weight when relevant. Product inbound only — guide box/pallet/container and photos to Inventory UI.",
       parameters: {
         type: "object",
         properties: {
@@ -89,7 +89,28 @@ export const LEXI_OPENAI_TOOLS: OpenAI.Chat.Completions.ChatCompletionTool[] = [
             description: "Exact Firebase uid from find_clients — never a display name",
           },
           clientUserName: { type: "string" },
-          productName: { type: "string" },
+          lines: {
+            type: "array",
+            description: "One or more products — each becomes its own pending inbound",
+            items: {
+              type: "object",
+              properties: {
+                productName: { type: "string" },
+                sku: { type: "string" },
+                quantity: { type: "number" },
+                productSubType: { type: "string", enum: ["new", "restock"] },
+                productId: { type: "string", description: "Required for restock" },
+                retailIdentifier: { type: "string" },
+                expiryDate: { type: "string" },
+                unitLengthIn: { type: "number" },
+                unitWidthIn: { type: "number" },
+                unitHeightIn: { type: "number" },
+                unitWeightLb: { type: "number" },
+              },
+              required: ["productName", "quantity", "productSubType"],
+            },
+          },
+          productName: { type: "string", description: "Single-product fallback when lines omitted" },
           sku: { type: "string", description: "Optional — client may add later" },
           quantity: { type: "number" },
           productSubType: { type: "string", enum: ["new", "restock"] },
@@ -110,7 +131,7 @@ export const LEXI_OPENAI_TOOLS: OpenAI.Chat.Completions.ChatCompletionTool[] = [
           unitHeightIn: { type: "number", description: "Optional unit height inches" },
           unitWeightLb: { type: "number", description: "Optional unit weight lb" },
         },
-        required: ["clientUserId", "clientUserName", "productName", "quantity", "productSubType"],
+        required: ["clientUserId", "clientUserName"],
       },
     },
   },
@@ -352,22 +373,86 @@ export async function runLexiTool(
         String(args.clientUserId ?? ""),
         String(args.clientUserName ?? "")
       );
-      const productSubType = args.productSubType === "restock" ? "restock" : "new";
-      if (productSubType === "restock" && !String(args.productId || "").trim()) {
-        return {
-          toolResult: JSON.stringify({
-            error: "Restock requires productId from find_products before proposing.",
-          }),
-        };
+
+      const rawLines = Array.isArray(args.lines) ? args.lines : null;
+      const lines =
+        rawLines && rawLines.length > 0
+          ? rawLines.map((row) => {
+              const line = (row && typeof row === "object" ? row : {}) as Record<string, unknown>;
+              const productSubType = line.productSubType === "restock" ? "restock" : "new";
+              return {
+                productName: String(line.productName || "").trim(),
+                sku: line.sku ? String(line.sku) : undefined,
+                quantity: Number(line.quantity),
+                productSubType: productSubType as "new" | "restock",
+                productId: line.productId ? String(line.productId) : undefined,
+                retailIdentifier: line.retailIdentifier
+                  ? String(line.retailIdentifier)
+                  : undefined,
+                expiryDate: line.expiryDate ? String(line.expiryDate) : undefined,
+                unitLengthIn: line.unitLengthIn != null ? Number(line.unitLengthIn) : undefined,
+                unitWidthIn: line.unitWidthIn != null ? Number(line.unitWidthIn) : undefined,
+                unitHeightIn: line.unitHeightIn != null ? Number(line.unitHeightIn) : undefined,
+                unitWeightLb: line.unitWeightLb != null ? Number(line.unitWeightLb) : undefined,
+              };
+            })
+          : [
+              {
+                productName: String(args.productName || "").trim(),
+                sku: args.sku ? String(args.sku) : undefined,
+                quantity: Number(args.quantity),
+                productSubType: (args.productSubType === "restock" ? "restock" : "new") as
+                  | "new"
+                  | "restock",
+                productId: args.productId ? String(args.productId) : undefined,
+                retailIdentifier: args.retailIdentifier
+                  ? String(args.retailIdentifier)
+                  : undefined,
+                expiryDate: args.expiryDate ? String(args.expiryDate) : undefined,
+                unitLengthIn: args.unitLengthIn != null ? Number(args.unitLengthIn) : undefined,
+                unitWidthIn: args.unitWidthIn != null ? Number(args.unitWidthIn) : undefined,
+                unitHeightIn: args.unitHeightIn != null ? Number(args.unitHeightIn) : undefined,
+                unitWeightLb: args.unitWeightLb != null ? Number(args.unitWeightLb) : undefined,
+              },
+            ];
+
+      if (lines.length === 0) {
+        return { toolResult: JSON.stringify({ error: "Add at least one product line." }) };
       }
+      for (const [index, line] of lines.entries()) {
+        if (!line.productName) {
+          return {
+            toolResult: JSON.stringify({
+              error: `Product name is required on line ${index + 1}.`,
+            }),
+          };
+        }
+        if (!Number.isFinite(line.quantity) || line.quantity <= 0) {
+          return {
+            toolResult: JSON.stringify({
+              error: `Quantity must be greater than 0 on line ${index + 1}.`,
+            }),
+          };
+        }
+        if (line.productSubType === "restock" && !String(line.productId || "").trim()) {
+          return {
+            toolResult: JSON.stringify({
+              error: `Restock requires productId from find_products on line ${index + 1}.`,
+            }),
+          };
+        }
+      }
+
+      const first = lines[0];
       const payload: LexiInboundCreatePayload = {
         clientUserId: client.uid,
         clientUserName: client.name,
-        productName: String(args.productName),
-        sku: args.sku ? String(args.sku) : undefined,
-        quantity: Number(args.quantity),
-        productSubType,
-        productId: args.productId ? String(args.productId) : undefined,
+        lines,
+        productName: first.productName,
+        sku: first.sku,
+        quantity: first.quantity,
+        productSubType: first.productSubType,
+        productId: first.productId,
         remarks: args.remarks ? String(args.remarks) : undefined,
         retailIdentifier: args.retailIdentifier ? String(args.retailIdentifier) : undefined,
         expiryDate: args.expiryDate ? String(args.expiryDate) : undefined,
@@ -378,13 +463,16 @@ export async function runLexiTool(
         unitHeightIn: args.unitHeightIn != null ? Number(args.unitHeightIn) : undefined,
         unitWeightLb: args.unitWeightLb != null ? Number(args.unitWeightLb) : undefined,
       };
+      const lineSummary = lines
+        .map((line) => `${line.quantity} × ${line.productName}`)
+        .join("; ");
       const extras = [
-        payload.sku ? `SKU ${payload.sku}` : null,
-        payload.expiryDate ? `expiry ${payload.expiryDate}` : null,
-        payload.retailIdentifier ? `retail ${payload.retailIdentifier}` : null,
         payload.trackingNumber ? `tracking ${payload.trackingNumber}` : null,
+        lines.length > 1 ? `${lines.length} requests` : null,
       ].filter(Boolean);
-      const summary = `Create inbound for ${payload.clientUserName}: ${payload.quantity} × ${payload.productName} (${payload.productSubType}${extras.length ? ` · ${extras.join(" · ")}` : ""})`;
+      const summary = `Create inbound for ${payload.clientUserName}: ${lineSummary}${
+        extras.length ? ` (${extras.join(" · ")})` : ""
+      }`;
       return {
         toolResult: JSON.stringify({ proposed: true, summary, awaitingConfirmation: true }),
         pendingAction: { id: randomUUID(), type: "inbound_create", summary, payload },

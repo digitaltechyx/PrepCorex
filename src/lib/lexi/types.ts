@@ -115,9 +115,7 @@ export type LexiActionPayload =
   | LexiDisposeReviewPayload
   | LexiLabelReviewPayload;
 
-export type LexiInboundCreatePayload = {
-  clientUserId: string;
-  clientUserName: string;
+export type LexiInboundCreateLine = {
   productName: string;
   /** Optional — client can add later from Inventory if omitted. */
   sku?: string;
@@ -125,15 +123,34 @@ export type LexiInboundCreatePayload = {
   productSubType: "new" | "restock";
   /** Required for restock — inventory product id from find_products. */
   productId?: string;
-  remarks?: string;
-  /** Optional UPC / EAN / FNSKU / ASIN (single retail id field in PrepCorex). */
   retailIdentifier?: string;
-  /** Optional lot/shelf expiry as YYYY-MM-DD (FEFO). */
   expiryDate?: string;
-  /** Optional inbound shipment tracking. */
+  unitLengthIn?: number;
+  unitWidthIn?: number;
+  unitHeightIn?: number;
+  unitWeightLb?: number;
+};
+
+export type LexiInboundCreatePayload = {
+  clientUserId: string;
+  clientUserName: string;
+  /**
+   * Multi-product create (one pending inventoryRequest per line).
+   * When set, top-level productName/quantity are ignored for creation.
+   */
+  lines?: LexiInboundCreateLine[];
+  /** Single-product fields (legacy / one-line form). */
+  productName?: string;
+  sku?: string;
+  quantity?: number;
+  productSubType?: "new" | "restock";
+  productId?: string;
+  remarks?: string;
+  retailIdentifier?: string;
+  expiryDate?: string;
+  /** Optional inbound shipment tracking (shared across lines). */
   trackingNumber?: string;
   carrier?: string;
-  /** Optional per-unit packaged dimensions (inches) / weight (lb). */
   unitLengthIn?: number;
   unitWidthIn?: number;
   unitHeightIn?: number;

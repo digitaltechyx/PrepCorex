@@ -9,7 +9,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/hooks/use-auth";
 import { db } from "@/lib/firebase";
 import { isIntegrationInventorySource } from "@/lib/integration-inventory-sources";
-import type { ParsedOutboundIntent } from "@/lib/lexi/parse-outbound-intent";
+import {
+  scoreInventoryHintMatch,
+  type ParsedOutboundIntent,
+} from "@/lib/lexi/parse-outbound-intent";
 import { cn } from "@/lib/utils";
 
 type InventoryOption = {
@@ -137,14 +140,20 @@ function useWarehouseInventory(userId: string | undefined) {
 }
 
 function matchInventoryHint(items: InventoryOption[], hint: string): InventoryOption | null {
-  const q = hint.trim().toLowerCase();
-  if (!q) return null;
-  const exactSku = items.find((item) => item.sku.toLowerCase() === q);
-  if (exactSku) return exactSku;
-  const skuContains = items.find((item) => item.sku.toLowerCase().includes(q));
-  if (skuContains) return skuContains;
-  const nameContains = items.find((item) => item.productName.toLowerCase().includes(q));
-  return nameContains || null;
+  const q = hint.trim();
+  if (!q || items.length === 0) return null;
+
+  let best: InventoryOption | null = null;
+  let bestScore = 0;
+  for (const item of items) {
+    const score = scoreInventoryHintMatch(item, q);
+    if (score > bestScore) {
+      bestScore = score;
+      best = item;
+    }
+  }
+  // Require a reasonable match so unrelated SKUs are not auto-picked.
+  return bestScore >= 40 ? best : null;
 }
 
 export function LexiOutboundGuidedWizard({
@@ -225,7 +234,7 @@ export function LexiOutboundGuidedWizard({
     const resolved: LineDraft[] = [];
     const unresolved: string[] = [];
     intentLines.forEach((line, index) => {
-      const match = matchInventoryHint(items, line.hint);
+      const match = line.hint.trim() ? matchInventoryHint(items, line.hint) : null;
       if (match) {
         resolved.push({
           key: `${index + 1}`,
@@ -236,7 +245,7 @@ export function LexiOutboundGuidedWizard({
           packOf: String(Math.max(1, line.packOf || 1)),
         });
       } else {
-        unresolved.push(line.hint);
+        if (line.hint.trim()) unresolved.push(line.hint.trim());
         resolved.push({
           key: `${index + 1}`,
           productId: "",
@@ -249,7 +258,13 @@ export function LexiOutboundGuidedWizard({
     });
 
     if (resolved.length) setLines(resolved);
-    setProductQuery(resolved[0]?.sku || resolved[0]?.productName || intentLines[0]?.hint || "");
+    // Prefer matched product name/SKU for the filter — not the raw chat sentence.
+    setProductQuery(
+      resolved[0]?.productName ||
+        resolved[0]?.sku ||
+        (intentLines[0]?.hint || "").trim() ||
+        ""
+    );
 
     const productsReady = resolved.every((line) => Boolean(line.productId));
     // Jump to first missing required step (products → service → preference → date → extras).
@@ -264,8 +279,10 @@ export function LexiOutboundGuidedWizard({
 
     if (unresolved.length) {
       setError(
-        `I couldn't auto-match: ${unresolved.join(", ")}. Please select the correct product(s) from the dropdown.`
+        `I couldn't auto-match “${unresolved.join(", ")}”. Type to search, then pick the product from the dropdown — qty and other details you gave are already filled.`
       );
+    } else if (!productsReady) {
+      setError("Select the product from the dropdown — I already filled quantity and any service/SPD you mentioned.");
     }
 
     setHintApplied(true);

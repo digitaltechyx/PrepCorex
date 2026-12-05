@@ -97,82 +97,196 @@ function useClientInventory(userId: string | undefined) {
   return { items, loading };
 }
 
+type InboundLineDraft = {
+  key: string;
+  productSubType: "new" | "restock";
+  productId: string;
+  productName: string;
+  sku: string;
+  quantity: string;
+};
+
+function newInboundLineKey(): string {
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
 export function LexiInboundCreateForm({
   userId,
   disabled,
+  initialIntent,
   onCancel,
   onSubmit,
 }: {
   userId: string;
   disabled?: boolean;
+  /** Rough chat details — prefill and let the user finish anything missing. */
+  initialIntent?: import("@/lib/lexi/parse-inbound-intent").ParsedInboundIntent | null;
   onCancel: () => void;
   onSubmit: (fields: Record<string, unknown>) => Promise<void>;
 }) {
   const { items, loading: inventoryLoading } = useClientInventory(userId);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [productSubType, setProductSubType] = useState<"new" | "restock">("new");
-  const [productId, setProductId] = useState("");
-  const [productName, setProductName] = useState("");
-  const [sku, setSku] = useState("");
-  const [quantity, setQuantity] = useState("1");
-  const [expiryDate, setExpiryDate] = useState("");
-  const [retailIdentifier, setRetailIdentifier] = useState("");
-  const [trackingNumber, setTrackingNumber] = useState("");
-  const [carrier, setCarrier] = useState("");
+  const [hintApplied, setHintApplied] = useState(false);
+  const [lines, setLines] = useState<InboundLineDraft[]>([
+    {
+      key: "1",
+      productSubType: initialIntent?.productSubType || "new",
+      productId: initialIntent?.productId || "",
+      productName: initialIntent?.productName || "",
+      sku: initialIntent?.sku || "",
+      quantity: initialIntent?.quantity != null ? String(initialIntent.quantity) : "1",
+    },
+  ]);
+  const [expiryDate, setExpiryDate] = useState(initialIntent?.expiryDate || "");
+  const [retailIdentifier, setRetailIdentifier] = useState(
+    initialIntent?.retailIdentifier || ""
+  );
+  const [trackingNumber, setTrackingNumber] = useState(initialIntent?.trackingNumber || "");
+  const [carrier, setCarrier] = useState(initialIntent?.carrier || "");
   const [unitLengthIn, setUnitLengthIn] = useState("");
   const [unitWidthIn, setUnitWidthIn] = useState("");
   const [unitHeightIn, setUnitHeightIn] = useState("");
   const [unitWeightLb, setUnitWeightLb] = useState("");
-  const [remarks, setRemarks] = useState("");
+  const [remarks, setRemarks] = useState(initialIntent?.remarks || "");
 
-  const selected = useMemo(
-    () => items.find((item) => item.id === productId) || null,
-    [items, productId]
-  );
+  const updateLine = (key: string, patch: Partial<InboundLineDraft>) => {
+    setLines((prev) => prev.map((line) => (line.key === key ? { ...line, ...patch } : line)));
+  };
 
   useEffect(() => {
-    if (productSubType !== "restock" || !selected) return;
-    setProductName(selected.productName);
-    setSku(selected.sku || "");
-  }, [productSubType, selected]);
+    if (hintApplied || inventoryLoading || !initialIntent) {
+      if (!inventoryLoading && !initialIntent) setHintApplied(true);
+      return;
+    }
+
+    let cancelled = false;
+    void (async () => {
+      const { matchInboundInventoryProduct } = await import("@/lib/lexi/parse-inbound-intent");
+      if (cancelled) return;
+
+      const sourceLines =
+        initialIntent.lines?.length > 0
+          ? initialIntent.lines
+          : initialIntent.productName || initialIntent.quantity != null
+            ? [
+                {
+                  productName: initialIntent.productName || "",
+                  sku: initialIntent.sku,
+                  quantity: initialIntent.quantity || 1,
+                  productSubType: initialIntent.productSubType,
+                  productId: initialIntent.productId,
+                },
+              ]
+            : [];
+
+      if (sourceLines.length === 0) {
+        setHintApplied(true);
+        return;
+      }
+
+      const unresolved: string[] = [];
+      const nextLines: InboundLineDraft[] = sourceLines.map((src, index) => {
+        const match = src.productName
+          ? matchInboundInventoryProduct(items, src)
+          : null;
+        if (match && src.productSubType !== "new") {
+          return {
+            key: String(index + 1),
+            productSubType: "restock" as const,
+            productId: match.id,
+            productName: match.productName || src.productName || "",
+            sku: match.sku || src.sku || "",
+            quantity: String(Math.max(1, src.quantity || 1)),
+          };
+        }
+        if (src.productName && src.productSubType === "restock" && !match) {
+          unresolved.push(src.productName);
+        }
+        return {
+          key: String(index + 1),
+          productSubType: (src.productSubType || "new") as "new" | "restock",
+          productId: src.productId || "",
+          productName: src.productName || "",
+          sku: src.sku || "",
+          quantity: String(Math.max(1, src.quantity || 1)),
+        };
+      });
+
+      setLines(nextLines);
+      if (initialIntent.expiryDate) setExpiryDate(initialIntent.expiryDate);
+      if (initialIntent.retailIdentifier) setRetailIdentifier(initialIntent.retailIdentifier);
+      if (initialIntent.trackingNumber) setTrackingNumber(initialIntent.trackingNumber);
+      if (initialIntent.carrier) setCarrier(initialIntent.carrier);
+      if (initialIntent.remarks) setRemarks(initialIntent.remarks);
+
+      if (unresolved.length) {
+        setError(
+          `Couldn't auto-match: ${unresolved.join(", ")}. Pick products from the dropdown — qty is already filled.`
+        );
+      }
+
+      setHintApplied(true);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [hintApplied, initialIntent, inventoryLoading, items]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    const qty = Math.floor(Number(quantity));
-    if (!Number.isFinite(qty) || qty <= 0) {
-      setError("Quantity must be greater than 0.");
-      return;
-    }
-    if (productSubType === "new" && !productName.trim()) {
-      setError("Product name is required.");
-      return;
-    }
-    if (productSubType === "restock" && !productId) {
-      setError("Select a product to restock.");
-      return;
-    }
 
-    const fields: Record<string, unknown> = {
-      productSubType,
-      productName: productName.trim() || selected?.productName || "",
-      quantity: qty,
-    };
-    if (productSubType === "restock") fields.productId = productId;
-    if (sku.trim()) fields.sku = sku.trim();
-    if (expiryDate.trim()) fields.expiryDate = expiryDate.trim();
-    if (retailIdentifier.trim()) fields.retailIdentifier = retailIdentifier.trim();
-    if (trackingNumber.trim()) fields.trackingNumber = trackingNumber.trim();
-    if (carrier.trim()) fields.carrier = carrier.trim();
-    if (remarks.trim()) fields.remarks = remarks.trim();
-    if (unitLengthIn) fields.unitLengthIn = Number(unitLengthIn);
-    if (unitWidthIn) fields.unitWidthIn = Number(unitWidthIn);
-    if (unitHeightIn) fields.unitHeightIn = Number(unitHeightIn);
-    if (unitWeightLb) fields.unitWeightLb = Number(unitWeightLb);
-
-    setSubmitting(true);
     try {
+      if (lines.length === 0) {
+        throw new Error("Add at least one product line.");
+      }
+      const prepared = lines.map((line, index) => {
+        const qty = Math.floor(Number(line.quantity));
+        const selected = items.find((item) => item.id === line.productId);
+        if (!Number.isFinite(qty) || qty <= 0) {
+          throw new Error(`Quantity must be greater than 0 on line ${index + 1}.`);
+        }
+        if (line.productSubType === "restock" && !line.productId) {
+          throw new Error(`Select a product to restock on line ${index + 1}.`);
+        }
+        const productName =
+          line.productSubType === "restock"
+            ? selected?.productName || line.productName.trim()
+            : line.productName.trim();
+        if (!productName) {
+          throw new Error(`Product name is required on line ${index + 1}.`);
+        }
+        return {
+          productSubType: line.productSubType,
+          productName,
+          quantity: qty,
+          ...(line.productSubType === "restock" ? { productId: line.productId } : {}),
+          ...(line.sku.trim() ? { sku: line.sku.trim() } : {}),
+        };
+      });
+
+      const fields: Record<string, unknown> = {
+        lines: prepared,
+        // Mirror first line for older single-product paths.
+        productSubType: prepared[0].productSubType,
+        productName: prepared[0].productName,
+        quantity: prepared[0].quantity,
+      };
+      if (prepared[0].productId) fields.productId = prepared[0].productId;
+      if (prepared[0].sku) fields.sku = prepared[0].sku;
+      if (expiryDate.trim()) fields.expiryDate = expiryDate.trim();
+      if (retailIdentifier.trim()) fields.retailIdentifier = retailIdentifier.trim();
+      if (trackingNumber.trim()) fields.trackingNumber = trackingNumber.trim();
+      if (carrier.trim()) fields.carrier = carrier.trim();
+      if (remarks.trim()) fields.remarks = remarks.trim();
+      if (unitLengthIn) fields.unitLengthIn = Number(unitLengthIn);
+      if (unitWidthIn) fields.unitWidthIn = Number(unitWidthIn);
+      if (unitHeightIn) fields.unitHeightIn = Number(unitHeightIn);
+      if (unitWeightLb) fields.unitWeightLb = Number(unitWeightLb);
+
+      setSubmitting(true);
       await onSubmit(fields);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not prepare inbound.");
@@ -187,73 +301,138 @@ export function LexiInboundCreateForm({
       className="rounded-2xl border border-violet-200 bg-white p-3 shadow-sm dark:border-violet-900 dark:bg-slate-900"
     >
       <div className="mb-2">
-        <p className="text-sm font-semibold text-slate-900 dark:text-slate-50">Create inbound</p>
-        <p className="text-[11px] text-slate-500">Fill the form — then Confirm before anything is created.</p>
+        <p className="text-sm font-semibold text-slate-900 dark:text-slate-50">
+          {initialIntent ? "Lexi inbound assistant" : "Create inbound"}
+        </p>
+        <p className="text-[11px] text-slate-500">
+          {initialIntent
+            ? "I filled what you already said — add/fix lines if needed, then Review & Confirm. Each line becomes its own pending inbound."
+            : "Add one or more products — each line becomes its own pending inbound. Then Confirm."}
+        </p>
       </div>
 
       <div className="space-y-2.5">
-        <Field label="Type" required>
-          <select
-            className={selectClassName()}
-            value={productSubType}
-            disabled={disabled || submitting}
-            onChange={(e) => setProductSubType(e.target.value as "new" | "restock")}
+        {lines.map((line, index) => (
+          <div
+            key={line.key}
+            className="space-y-2 rounded-xl border border-violet-100 bg-violet-50/40 p-2.5 dark:border-violet-900/60 dark:bg-violet-950/20"
           >
-            <option value="new">New product</option>
-            <option value="restock">Restock existing</option>
-          </select>
-        </Field>
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-violet-800 dark:text-violet-200">
+                Product line {index + 1}
+              </p>
+              {lines.length > 1 ? (
+                <button
+                  type="button"
+                  className="text-[11px] text-red-600 hover:underline disabled:opacity-50"
+                  disabled={disabled || submitting}
+                  onClick={() => setLines((prev) => prev.filter((row) => row.key !== line.key))}
+                >
+                  Remove
+                </button>
+              ) : null}
+            </div>
 
-        {productSubType === "restock" ? (
-          <Field label="Product" required>
-            <select
-              className={selectClassName()}
-              value={productId}
-              disabled={disabled || submitting || inventoryLoading}
-              onChange={(e) => setProductId(e.target.value)}
-            >
-              <option value="">{inventoryLoading ? "Loading inventory…" : "Select product…"}</option>
-              {items.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.productName}
-                  {item.sku ? ` · ${item.sku}` : ""} · qty {item.quantity}
-                </option>
-              ))}
-            </select>
-          </Field>
-        ) : (
-          <Field label="Product name" required>
-            <Input
-              value={productName}
-              disabled={disabled || submitting}
-              onChange={(e) => setProductName(e.target.value)}
-              placeholder="Product name"
-              className="h-9 rounded-lg text-[13px]"
-            />
-          </Field>
-        )}
+            <Field label="Type" required>
+              <select
+                className={selectClassName()}
+                value={line.productSubType}
+                disabled={disabled || submitting}
+                onChange={(e) =>
+                  updateLine(line.key, {
+                    productSubType: e.target.value as "new" | "restock",
+                    productId: "",
+                  })
+                }
+              >
+                <option value="new">New product</option>
+                <option value="restock">Restock existing</option>
+              </select>
+            </Field>
 
-        <div className="grid grid-cols-2 gap-2">
-          <Field label="Quantity" required>
-            <Input
-              type="number"
-              min={1}
-              value={quantity}
-              disabled={disabled || submitting}
-              onChange={(e) => setQuantity(e.target.value)}
-              className="h-9 rounded-lg text-[13px]"
-            />
-          </Field>
-          <Field label="SKU">
-            <Input
-              value={sku}
-              disabled={disabled || submitting}
-              onChange={(e) => setSku(e.target.value)}
-              placeholder="Optional"
-              className="h-9 rounded-lg text-[13px]"
-            />
-          </Field>
-        </div>
+            {line.productSubType === "restock" ? (
+              <Field label="Product" required>
+                <select
+                  className={selectClassName()}
+                  value={line.productId}
+                  disabled={disabled || submitting || inventoryLoading}
+                  onChange={(e) => {
+                    const selected = items.find((item) => item.id === e.target.value);
+                    updateLine(line.key, {
+                      productId: e.target.value,
+                      productName: selected?.productName || "",
+                      sku: selected?.sku || line.sku,
+                    });
+                  }}
+                >
+                  <option value="">
+                    {inventoryLoading ? "Loading inventory…" : "Select product…"}
+                  </option>
+                  {items.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.productName}
+                      {item.sku ? ` · ${item.sku}` : ""} · qty {item.quantity}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            ) : (
+              <Field label="Product name" required>
+                <Input
+                  value={line.productName}
+                  disabled={disabled || submitting}
+                  onChange={(e) => updateLine(line.key, { productName: e.target.value })}
+                  placeholder="Product name"
+                  className="h-9 rounded-lg text-[13px]"
+                />
+              </Field>
+            )}
+
+            <div className="grid grid-cols-2 gap-2">
+              <Field label="Quantity" required>
+                <Input
+                  type="number"
+                  min={1}
+                  value={line.quantity}
+                  disabled={disabled || submitting}
+                  onChange={(e) => updateLine(line.key, { quantity: e.target.value })}
+                  className="h-9 rounded-lg text-[13px]"
+                />
+              </Field>
+              <Field label="SKU">
+                <Input
+                  value={line.sku}
+                  disabled={disabled || submitting}
+                  onChange={(e) => updateLine(line.key, { sku: e.target.value })}
+                  placeholder="Optional"
+                  className="h-9 rounded-lg text-[13px]"
+                />
+              </Field>
+            </div>
+          </div>
+        ))}
+
+        <button
+          type="button"
+          className="inline-flex items-center gap-1 text-[12px] font-medium text-violet-700 hover:underline disabled:opacity-50 dark:text-violet-300"
+          disabled={disabled || submitting}
+          onClick={() =>
+            setLines((prev) => [
+              ...prev,
+              {
+                key: newInboundLineKey(),
+                productSubType: "new",
+                productId: "",
+                productName: "",
+                sku: "",
+                quantity: "1",
+              },
+            ])
+          }
+        >
+          <Plus className="h-3.5 w-3.5" />
+          Add another product
+        </button>
 
         <div className="grid grid-cols-2 gap-2">
           <Field label="Expiry date">

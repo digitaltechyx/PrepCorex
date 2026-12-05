@@ -189,7 +189,7 @@ export const LEXI_CLIENT_OPENAI_TOOLS: OpenAI.Chat.Completions.ChatCompletionToo
     function: {
       name: "generate_report",
       description:
-        "Generate a CSV for THIS client only (read-only). ALWAYS call before answering report/total questions. Pick reportType EXACTLY: invoices, inbound, outbound, buy_labels, returns, dispose, restock, affiliate, inventory. Never mix types. For months use period september/october/YYYY-MM. Summarize ONLY named metric fields; sampleRows are illustrations (sampleOnly) — never use sample length as totals. For outbound use shippedCount+unitsShipped (not activityRowCount alone).",
+        "Generate a CSV for THIS client only (read-only). ALWAYS call before answering report/total questions. Pick reportType EXACTLY: invoices, inbound, outbound, buy_labels, returns, dispose, restock, affiliate, inventory. Never mix types. For custom day ranges (e.g. sep 1 to dec 5) set from+to as YYYY-MM-DD using the CURRENT calendar year unless the user typed a year — never invent 2023/2024. For whole months use period september/october/YYYY-MM. inventory period = products whose dateAdded/receivingDate falls in range (not a stock snapshot of all units). Summarize ONLY named metric fields; sampleRows are illustrations (sampleOnly). For outbound use shippedCount+unitsShipped (not activityRowCount alone).",
       parameters: {
         type: "object",
         properties: {
@@ -213,15 +213,16 @@ export const LEXI_CLIENT_OPENAI_TOOLS: OpenAI.Chat.Completions.ChatCompletionToo
           period: {
             type: "string",
             description:
-              "Preset (this_month, last_month, …) OR month name/YYYY-MM such as september, october, 2026-09",
+              "Preset (this_month, last_month, all_time, …), month name/YYYY-MM (september, 2026-09), OR a day range phrase like 'sep1 to dec 5' / 'sep 1 to dec 5'. Default year = current year when omitted.",
           },
           from: {
             type: "string",
-            description: "Optional start date YYYY-MM-DD or YYYY-MM (use with to for custom ranges)",
+            description:
+              "Start date YYYY-MM-DD or YYYY-MM. For 'sep 1 to dec 5' use current-year 09-01 with matching to. Prefer from+to together for day ranges.",
           },
           to: {
             type: "string",
-            description: "Optional end date YYYY-MM-DD or YYYY-MM",
+            description: "End date YYYY-MM-DD or YYYY-MM (current year unless user specified a year)",
           },
           clientUserId: uidProp,
           clientUserName: { type: "string" },
@@ -235,13 +236,34 @@ export const LEXI_CLIENT_OPENAI_TOOLS: OpenAI.Chat.Completions.ChatCompletionToo
     function: {
       name: "propose_inbound_create",
       description:
-        "Propose creating a pending product inbound for this client (requires Confirm). First present the full required vs optional field list matching Inventory → Inbound Shipment (product), collect answers, then propose. Photos / box / pallet / container / variants grid: guide to the form UI.",
+        "Propose creating pending product inbound(s) for this client (requires Confirm). Prefer [LEXI_FORM:inbound_create]. Pass lines[] for multi-product (one pending request per line). Single-product can use top-level productName/quantity/productSubType. Photos / box / pallet / container / variants: guide to Inventory UI.",
       parameters: {
         type: "object",
         properties: {
           clientUserId: uidProp,
           clientUserName: { type: "string" },
-          productName: { type: "string" },
+          lines: {
+            type: "array",
+            description: "One or more products — each becomes its own pending inbound",
+            items: {
+              type: "object",
+              properties: {
+                productName: { type: "string" },
+                sku: { type: "string" },
+                quantity: { type: "number" },
+                productSubType: { type: "string", enum: ["new", "restock"] },
+                productId: { type: "string", description: "Required for restock" },
+                retailIdentifier: { type: "string" },
+                expiryDate: { type: "string" },
+                unitLengthIn: { type: "number" },
+                unitWidthIn: { type: "number" },
+                unitHeightIn: { type: "number" },
+                unitWeightLb: { type: "number" },
+              },
+              required: ["productName", "quantity", "productSubType"],
+            },
+          },
+          productName: { type: "string", description: "Single-product fallback when lines omitted" },
           sku: { type: "string", description: "Optional — can add later from Inventory" },
           quantity: { type: "number" },
           productSubType: { type: "string", enum: ["new", "restock"] },
@@ -259,7 +281,7 @@ export const LEXI_CLIENT_OPENAI_TOOLS: OpenAI.Chat.Completions.ChatCompletionToo
           unitHeightIn: { type: "number" },
           unitWeightLb: { type: "number" },
         },
-        required: ["clientUserId", "clientUserName", "productName", "quantity", "productSubType"],
+        required: ["clientUserId", "clientUserName"],
       },
     },
   },
@@ -575,22 +597,85 @@ export async function runLexiClientTool(
     }
     case "propose_inbound_create": {
       await resolveLexiClient(clientProfile, selfUid, selfName);
-      const productSubType = args.productSubType === "restock" ? "restock" : "new";
-      if (productSubType === "restock" && !String(args.productId || "").trim()) {
-        return {
-          toolResult: JSON.stringify({
-            error: "Restock requires productId from find_products before proposing.",
-          }),
-        };
+
+      const rawLines = Array.isArray(args.lines) ? args.lines : null;
+      const lines =
+        rawLines && rawLines.length > 0
+          ? rawLines.map((row) => {
+              const line = (row && typeof row === "object" ? row : {}) as Record<string, unknown>;
+              const productSubType = line.productSubType === "restock" ? "restock" : "new";
+              return {
+                productName: String(line.productName || "").trim(),
+                sku: line.sku ? String(line.sku) : undefined,
+                quantity: Number(line.quantity),
+                productSubType: productSubType as "new" | "restock",
+                productId: line.productId ? String(line.productId) : undefined,
+                retailIdentifier: line.retailIdentifier
+                  ? String(line.retailIdentifier)
+                  : undefined,
+                expiryDate: line.expiryDate ? String(line.expiryDate) : undefined,
+                unitLengthIn: line.unitLengthIn != null ? Number(line.unitLengthIn) : undefined,
+                unitWidthIn: line.unitWidthIn != null ? Number(line.unitWidthIn) : undefined,
+                unitHeightIn: line.unitHeightIn != null ? Number(line.unitHeightIn) : undefined,
+                unitWeightLb: line.unitWeightLb != null ? Number(line.unitWeightLb) : undefined,
+              };
+            })
+          : [
+              {
+                productName: String(args.productName || "").trim(),
+                sku: args.sku ? String(args.sku) : undefined,
+                quantity: Number(args.quantity),
+                productSubType: (args.productSubType === "restock" ? "restock" : "new") as
+                  | "new"
+                  | "restock",
+                productId: args.productId ? String(args.productId) : undefined,
+                retailIdentifier: args.retailIdentifier
+                  ? String(args.retailIdentifier)
+                  : undefined,
+                expiryDate: args.expiryDate ? String(args.expiryDate) : undefined,
+                unitLengthIn: args.unitLengthIn != null ? Number(args.unitLengthIn) : undefined,
+                unitWidthIn: args.unitWidthIn != null ? Number(args.unitWidthIn) : undefined,
+                unitHeightIn: args.unitHeightIn != null ? Number(args.unitHeightIn) : undefined,
+                unitWeightLb: args.unitWeightLb != null ? Number(args.unitWeightLb) : undefined,
+              },
+            ];
+
+      if (lines.length === 0) {
+        return { toolResult: JSON.stringify({ error: "Add at least one product line." }) };
       }
+      for (const [index, line] of lines.entries()) {
+        if (!line.productName) {
+          return {
+            toolResult: JSON.stringify({ error: `Product name is required on line ${index + 1}.` }),
+          };
+        }
+        if (!Number.isFinite(line.quantity) || line.quantity <= 0) {
+          return {
+            toolResult: JSON.stringify({
+              error: `Quantity must be greater than 0 on line ${index + 1}.`,
+            }),
+          };
+        }
+        if (line.productSubType === "restock" && !String(line.productId || "").trim()) {
+          return {
+            toolResult: JSON.stringify({
+              error: `Restock requires productId on line ${index + 1}.`,
+            }),
+          };
+        }
+      }
+
+      const first = lines[0];
       const payload: LexiInboundCreatePayload = {
         clientUserId: selfUid,
         clientUserName: selfName,
-        productName: String(args.productName),
-        sku: args.sku ? String(args.sku) : undefined,
-        quantity: Number(args.quantity),
-        productSubType,
-        productId: args.productId ? String(args.productId) : undefined,
+        lines,
+        // Keep first line mirrored for older confirm UIs / audits.
+        productName: first.productName,
+        sku: first.sku,
+        quantity: first.quantity,
+        productSubType: first.productSubType,
+        productId: first.productId,
         remarks: args.remarks ? String(args.remarks) : undefined,
         retailIdentifier: args.retailIdentifier ? String(args.retailIdentifier) : undefined,
         expiryDate: args.expiryDate ? String(args.expiryDate) : undefined,
@@ -601,15 +686,18 @@ export async function runLexiClientTool(
         unitHeightIn: args.unitHeightIn != null ? Number(args.unitHeightIn) : undefined,
         unitWeightLb: args.unitWeightLb != null ? Number(args.unitWeightLb) : undefined,
       };
+
+      const lineSummary = lines
+        .map((line) => `${line.quantity} × ${line.productName}`)
+        .join("; ");
       const extras = [
-        payload.sku ? `SKU ${payload.sku}` : null,
-        payload.expiryDate ? `expiry ${payload.expiryDate}` : null,
-        payload.retailIdentifier ? `retail ${payload.retailIdentifier}` : null,
         payload.trackingNumber ? `tracking ${payload.trackingNumber}` : null,
+        lines.length > 1 ? `${lines.length} requests` : null,
       ].filter(Boolean);
+
       return pending(
         "inbound_create",
-        `Create inbound: ${payload.quantity} × ${payload.productName} (${payload.productSubType}${extras.length ? ` · ${extras.join(" · ")}` : ""})`,
+        `Create inbound: ${lineSummary}${extras.length ? ` (${extras.join(" · ")})` : ""}`,
         payload
       );
     }
