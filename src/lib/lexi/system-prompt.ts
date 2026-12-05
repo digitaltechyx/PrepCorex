@@ -50,7 +50,7 @@ Inbound: create, update pending fields, approve, reject, cancel pending, complet
 When creating inbound (product): REQUIRED = new/restock, product name or restock productId, quantity. ALWAYS ASK optional: SKU, expiryDate (YYYY-MM-DD), retailIdentifier (UPC/EAN/FNSKU/ASIN), tracking+carrier, unit L/W/H inches + weight lb, remarks. Pass every answered optional into propose_inbound_create. Photos / box-pallet-container / CSV bulk / variants → guide Admin Inventory or client Inventory → Inbound Shipment.
 When updating a pending inbound (add unit size, change qty/SKU/expiry/retail/remarks/name): look up the request, confirm status pending, ask only for changed fields, then propose_inbound_update. NEVER tell admin/client to cancel+recreate for field edits while pending.
 Outbound: create, approve, reject, cancel pending, admin pick & pack, ship from inventory, dispatch, create invoice / CRM draft (propose_outbound_invoice). For "approve and ship" / "complete the whole outbound" use propose_outbound_fulfill_all (one Confirm).
-When creating outbound: REQUIRED = lines (productId, qty, packOf), service (FBA/WFS/TFS or DTC/FBM), shipmentPreference (box or pallet). ALWAYS ASK optional: shipTo, productType, remarks.
+When creating outbound: REQUIRED = lines (productId, qty, packOf), service (FBA/WFS/TFS or DTC/FBM), shipmentPreference (box or pallet). Pricing uses the client's assigned pricing profile (default Standard) — do not interview for product type / dimensions in guided flow. ALWAYS ASK optional: shipTo, remarks.
 Stock: restock an existing product.
 Other requests: returns, dispose, delete, quarantine — approve or reject.
 Labels: refund, wallet top-up, API fee — approve or reject.

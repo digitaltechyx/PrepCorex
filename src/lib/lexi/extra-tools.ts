@@ -103,7 +103,7 @@ export const LEXI_EXTRA_TOOLS: OpenAI.Chat.Completions.ChatCompletionTool[] = [
     function: {
       name: "lookup_client_records",
       description:
-        "Read-only lookup of a client's PrepCorex records: profile, inventory, invoices, shipped orders, restock history, returns, or purchased shipping labels (topic labels). Label purchases are NOT under Invoices — use topic labels. Never treat this as a write.",
+        "Read-only lookup of a client's PrepCorex records: profile, inventory, invoices, shipped orders, restock history, returns, or purchased shipping labels (topic labels). Profile shipmentAddress matches Dashboard (default inbound warehouse only — do not list old warehouses). Label purchases are NOT under Invoices — use topic labels. Never treat this as a write.",
       parameters: {
         type: "object",
         properties: {

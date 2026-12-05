@@ -1,5 +1,6 @@
 import { adminDb } from "@/lib/firebase-admin";
 import { computeOutboundLinePricing } from "@/lib/outbound-bulk-import";
+import { resolvePrepUnitPrice } from "@/lib/pricing-utils";
 import { loadUserPrepPricingContext } from "@/lib/user-prep-pricing-server";
 import type { LexiOutboundCreatePayload, LexiOutboundLinePayload } from "@/lib/lexi/types";
 import type { ServiceType } from "@/types";
@@ -79,6 +80,8 @@ export async function prepareLexiOutboundCreate(opts: {
     throw new Error("At least one product line is required.");
   }
 
+  // Guided Ship-with-Lexi uses the assigned pricing profile (Standard). Custom/dimensions
+  // are no longer a guided step — match auto-assigned profile pricing like Create Outbound.
   const productTypeRaw = String(opts.productType ?? "Standard").trim();
   const productType = productTypeRaw === "Custom" ? "Custom" : "Standard";
   const customDimensions = String(opts.customDimensions ?? "").trim();
@@ -129,11 +132,33 @@ export async function prepareLexiOutboundCreate(opts: {
       );
       unitPrice = priced.unitPrice;
       totalPrice = priced.totalPrice;
+      // Same fallbacks as Create Outbound UI: profile tiers, then built-in Standard defaults.
+      if (unitPrice <= 0) {
+        const resolved =
+          resolvePrepUnitPrice({
+            pricingRules: pricing.prepRules,
+            productPrepRates: pricing.productPrepRates,
+            productId,
+            service,
+            productType: "Standard",
+            totalUnits: quantity,
+          }) ||
+          resolvePrepUnitPrice({
+            pricingRules: [],
+            service,
+            productType: "Standard",
+            totalUnits: quantity,
+          });
+        if (resolved && resolved.rate > 0) {
+          unitPrice = resolved.rate;
+          totalPrice = parseFloat((unitPrice * quantity).toFixed(2));
+        }
+      }
     }
     if (unitPrice <= 0) {
       const name = String(product.productName ?? line.productName ?? productId);
       throw new Error(
-        `No prep pricing for "${name}" on ${service}. Try DTC/FBM, switch Product type to Custom (admin sets final price), or ask admin to set your pricing tariff.`
+        `No prep pricing for "${name}" on ${service} (pricing profile: ${pricing.profileLabel}). Ask admin to check your assigned pricing profile.`
       );
     }
 

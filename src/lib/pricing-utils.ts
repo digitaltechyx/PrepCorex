@@ -193,7 +193,8 @@ export function resolvePrepUnitPrice(input: {
     );
     if (override) {
       const rate = resolveProductOverrideRate(override, input.service, input.totalUnits);
-      if (rate != null) {
+      // Ignore 0 / empty overrides so the assigned pricing profile (or built-in defaults) apply.
+      if (rate != null && rate > 0) {
         return { rate, source: "product_override" };
       }
     }

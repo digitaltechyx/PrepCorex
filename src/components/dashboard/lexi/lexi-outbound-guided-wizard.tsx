@@ -28,7 +28,7 @@ type LineDraft = {
   packOf: string;
 };
 
-type StepId = "products" | "service" | "preference" | "productType" | "date" | "extras" | "review";
+type StepId = "products" | "service" | "preference" | "date" | "extras" | "review";
 
 const STEPS: Array<{ id: StepId; title: string; hint: string }> = [
   {
@@ -47,11 +47,6 @@ const STEPS: Array<{ id: StepId; title: string; hint: string }> = [
     hint: "SPD (box) or LTL (pallet) — same shipment preference as your outbound form.",
   },
   {
-    id: "productType",
-    title: "Product type / dimension?",
-    hint: "Standard or Custom. Custom needs dimensions (admin finalizes pricing).",
-  },
-  {
     id: "date",
     title: "Shipping date?",
     hint: "Requested ship date for this outbound.",
@@ -64,7 +59,7 @@ const STEPS: Array<{ id: StepId; title: string; hint: string }> = [
   {
     id: "review",
     title: "Review & create",
-    hint: "Confirm the summary. Nothing is created until you Confirm in Lexi.",
+    hint: "Pricing uses your assigned pricing profile automatically. Nothing is created until you Confirm in Lexi.",
   },
 ];
 
@@ -181,16 +176,11 @@ export function LexiOutboundGuidedWizard({
   const [hintApplied, setHintApplied] = useState(false);
   const serviceKnown = Boolean(initialIntent?.service);
   const preferenceKnown = Boolean(initialIntent?.shipmentPreference);
-  const productTypeKnown = Boolean(initialIntent?.productType);
   const dateKnown = Boolean(initialIntent?.shippingDate);
   const [service, setService] = useState(initialIntent?.service || "FBA/WFS/TFS");
   const [shipmentPreference, setShipmentPreference] = useState<"box" | "pallet">(
     initialIntent?.shipmentPreference || "box"
   );
-  const [productType, setProductType] = useState<"Standard" | "Custom">(
-    initialIntent?.productType || "Standard"
-  );
-  const [customDimensions, setCustomDimensions] = useState("");
   const [shippingDate, setShippingDate] = useState(initialIntent?.shippingDate || todayYmd());
   const [shipTo, setShipTo] = useState(initialIntent?.shipTo || "");
   const [remarks, setRemarks] = useState(initialIntent?.remarks || "");
@@ -262,14 +252,13 @@ export function LexiOutboundGuidedWizard({
     setProductQuery(resolved[0]?.sku || resolved[0]?.productName || intentLines[0]?.hint || "");
 
     const productsReady = resolved.every((line) => Boolean(line.productId));
-    // Jump to first missing required step (products → service → preference → type → date → extras).
+    // Jump to first missing required step (products → service → preference → date → extras).
     let nextStep = 0;
     if (productsReady) nextStep = 1;
     if (productsReady && serviceKnown) nextStep = 2;
     if (productsReady && serviceKnown && preferenceKnown) nextStep = 3;
-    if (productsReady && serviceKnown && preferenceKnown && productTypeKnown) nextStep = 4;
-    if (productsReady && serviceKnown && preferenceKnown && productTypeKnown && dateKnown) {
-      nextStep = 5; // extras (optional)
+    if (productsReady && serviceKnown && preferenceKnown && dateKnown) {
+      nextStep = 4; // extras (optional)
     }
     setStepIndex(nextStep);
 
@@ -288,7 +277,6 @@ export function LexiOutboundGuidedWizard({
     inventoryLoading,
     items,
     preferenceKnown,
-    productTypeKnown,
     serviceKnown,
   ]);
 
@@ -332,12 +320,6 @@ export function LexiOutboundGuidedWizard({
     }
     if (step.id === "service" && !service) return "Select a service.";
     if (step.id === "preference" && !shipmentPreference) return "Select box (SPD) or pallet (LTL).";
-    if (step.id === "productType") {
-      if (!productType) return "Select product type.";
-      if (productType === "Custom" && !customDimensions.trim()) {
-        return "Enter custom dimensions.";
-      }
-    }
     if (step.id === "date" && !shippingDate) return "Shipping date is required.";
     return null;
   };
@@ -410,9 +392,9 @@ export function LexiOutboundGuidedWizard({
       await onSubmit({
         service,
         shipmentPreference,
-        productType,
+        // Pricing profile auto-assigns Standard prep rates (no dimension step in guided flow).
+        productType: "Standard",
         shippingDate,
-        customDimensions: productType === "Custom" ? customDimensions.trim() : undefined,
         shipTo: shipTo.trim() || undefined,
         remarks: remarks.trim() || undefined,
         bubbleWrapFeet: bubbleWrap ? Math.max(1, Math.floor(Number(bubbleWrapFeet) || 1)) : undefined,
@@ -590,31 +572,17 @@ export function LexiOutboundGuidedWizard({
           </Field>
         ) : null}
 
-        {step.id === "productType" ? (
+        {step.id === "date" ? (
           <>
-            <Field label="Product type / dimension" required>
-              <select
-                className={selectClassName()}
-                value={productType}
+            <Field label="Shipping date" required>
+              <Input
+                type="date"
+                value={shippingDate}
                 disabled={disabled || submitting}
-                onChange={(e) => setProductType(e.target.value as "Standard" | "Custom")}
-              >
-                <option value="Standard">Standard</option>
-                <option value="Custom">Custom</option>
-              </select>
+                onChange={(e) => setShippingDate(e.target.value)}
+                className="h-9 rounded-lg text-[13px]"
+              />
             </Field>
-            {productType === "Custom" ? (
-              <Field label="Custom dimensions" required>
-                <Textarea
-                  value={customDimensions}
-                  disabled={disabled || submitting}
-                  onChange={(e) => setCustomDimensions(e.target.value)}
-                  rows={2}
-                  placeholder="L × W × H (inches), weight (lb)"
-                  className="min-h-[56px] resize-none rounded-lg text-[13px]"
-                />
-              </Field>
-            ) : null}
             {service === "FBA/WFS/TFS" ? (
               <p className="text-[11px] text-violet-800 dark:text-violet-200">
                 Shipping labels are optional — use Upload labels in the &quot;Anything else?&quot; step
@@ -622,18 +590,6 @@ export function LexiOutboundGuidedWizard({
               </p>
             ) : null}
           </>
-        ) : null}
-
-        {step.id === "date" ? (
-          <Field label="Shipping date" required>
-            <Input
-              type="date"
-              value={shippingDate}
-              disabled={disabled || submitting}
-              onChange={(e) => setShippingDate(e.target.value)}
-              className="h-9 rounded-lg text-[13px]"
-            />
-          </Field>
         ) : null}
 
         {step.id === "extras" ? (
@@ -791,8 +747,7 @@ export function LexiOutboundGuidedWizard({
               {shipmentPreference === "box" ? "Box (SPD)" : "Pallet (LTL)"}
             </p>
             <p>
-              <span className="font-medium">Type:</span> {productType}
-              {productType === "Custom" && customDimensions ? ` · ${customDimensions}` : ""}
+              <span className="font-medium">Pricing:</span> Assigned pricing profile (automatic)
             </p>
             <p>
               <span className="font-medium">Ship date:</span> {shippingDate}

@@ -6,6 +6,7 @@ import {
   isPendingReceiveInventoryRequest,
   pendingReceiveRemainingQty,
 } from "@/lib/admin-pending-receive";
+import { isDefaultNj2Warehouse } from "@/lib/warehouse-display";
 import type { InventoryRequest, UserProfile } from "@/types";
 
 function norm(value: string | undefined | null): string {
@@ -768,7 +769,7 @@ export async function lexiGetClientProfile(
   const d = snap.data()!;
   const billing = d.outboundBilling as { prepcorexCreateInvoice?: boolean } | undefined;
   const prepcorexCreateInvoice = billing?.prepcorexCreateInvoice !== false;
-  const locationIds = Array.isArray(d.locations)
+  const assignedLocationIds = Array.isArray(d.locations)
     ? d.locations
         .map((id: unknown) => String(id || "").trim())
         .filter(Boolean)
@@ -779,59 +780,77 @@ export async function lexiGetClientProfile(
   });
   const clientId = String(d.clientId ?? "").trim();
 
-  const locationRows = await Promise.all(
-    locationIds.map(async (locationId) => {
-      const locationSnap = await adminDb().collection("locations").doc(locationId).get();
-      if (!locationSnap.exists) {
-        return {
-          locationId,
-          missing: true,
-        };
-      }
-      const loc = locationSnap.data() as Record<string, unknown>;
-      const stateRaw = String(loc.stateOrProvince ?? loc.state ?? "").trim();
-      const street2WithClientId = [String(loc.street2 ?? "").trim(), clientId]
-        .filter(Boolean)
-        .join(", ");
-      const displayAddress = [
-        shippingName,
-        String(loc.street1 ?? "").trim(),
-        street2WithClientId,
-        String(loc.city ?? "").trim(),
-        stateRaw,
-        String(loc.zip ?? "").trim(),
-        String(loc.country ?? "").trim(),
-      ]
-        .filter(Boolean)
-        .join(", ");
-      return {
-        locationId,
-        locationName: String(loc.name ?? locationId),
-        active: loc.active !== false,
-        street1: String(loc.street1 ?? "").trim() || null,
-        street2: String(loc.street2 ?? "").trim() || null,
-        city: String(loc.city ?? "").trim() || null,
-        state: stateRaw || null,
-        zip: String(loc.zip ?? "").trim() || null,
-        country: String(loc.country ?? "").trim() || null,
-        shippingName,
-        clientId: clientId || null,
-        displayAddress: displayAddress || null,
-      };
-    })
+  // Match Dashboard "Shipment address": default inbound warehouse (isDefaultInbound / NJ-02),
+  // not every historical location still listed on the user record.
+  const locationsSnap = await adminDb().collection("locations").get();
+  type LocBuilt = {
+    locationId: string;
+    locationName: string;
+    active: boolean;
+    isDefaultInbound: boolean;
+    street1: string | null;
+    street2: string | null;
+    city: string | null;
+    state: string | null;
+    zip: string | null;
+    country: string | null;
+    shippingName: string;
+    clientId: string | null;
+    displayAddress: string | null;
+  };
+  const activeLocations: LocBuilt[] = [];
+  for (const locDoc of locationsSnap.docs) {
+    const loc = locDoc.data() as Record<string, unknown>;
+    if (loc.active === false) continue;
+    const stateRaw = String(loc.stateOrProvince ?? loc.state ?? "").trim();
+    const street2WithClientId = [String(loc.street2 ?? "").trim(), clientId]
+      .filter(Boolean)
+      .join(", ");
+    const displayAddress = [
+      shippingName,
+      String(loc.street1 ?? "").trim(),
+      street2WithClientId,
+      String(loc.city ?? "").trim(),
+      stateRaw,
+      String(loc.zip ?? "").trim(),
+      String(loc.country ?? "").trim(),
+    ]
+      .filter(Boolean)
+      .join(", ");
+    if (!displayAddress && !String(loc.street1 ?? "").trim()) continue;
+    activeLocations.push({
+      locationId: locDoc.id,
+      locationName: String(loc.name ?? locDoc.id),
+      active: true,
+      isDefaultInbound: loc.isDefaultInbound === true,
+      street1: String(loc.street1 ?? "").trim() || null,
+      street2: String(loc.street2 ?? "").trim() || null,
+      city: String(loc.city ?? "").trim() || null,
+      state: stateRaw || null,
+      zip: String(loc.zip ?? "").trim() || null,
+      country: String(loc.country ?? "").trim() || null,
+      shippingName,
+      clientId: clientId || null,
+      displayAddress: displayAddress || null,
+    });
+  }
+
+  const hasAddress = (row: LocBuilt) =>
+    Boolean(row.street1 || row.city || row.state || row.zip || row.country);
+  const flaggedDefault = activeLocations.filter((row) => row.isDefaultInbound && hasAddress(row));
+  const legacyNj2 = activeLocations.filter(
+    (row) => isDefaultNj2Warehouse(row.locationName) && hasAddress(row)
   );
-  const primaryLocation =
-    locationRows.find(
-      (row) =>
-        !("missing" in row) &&
-        row.active &&
-        Boolean(row.street1 || row.city || row.state || row.zip || row.country)
-    ) ||
-    locationRows.find(
-      (row) =>
-        !("missing" in row) &&
-        Boolean(row.street1 || row.city || row.state || row.zip || row.country)
-    ) ||
+  const assignedActive = assignedLocationIds
+    .map((id) => activeLocations.find((row) => row.locationId === id && hasAddress(row)))
+    .filter((row): row is LocBuilt => Boolean(row));
+
+  // Same preference order as dashboard sidebar default warehouse selection.
+  const shipmentAddress =
+    flaggedDefault[0] ||
+    legacyNj2[0] ||
+    assignedActive[0] ||
+    activeLocations.find(hasAddress) ||
     null;
 
   return {
@@ -848,9 +867,12 @@ export async function lexiGetClientProfile(
     status: d.status ?? d.accountStatus ?? null,
     roles: d.roles ?? null,
     shippingName,
-    assignedLocationIds: locationIds,
-    shipmentAddress: primaryLocation,
-    shipmentAddresses: locationRows,
+    assignedLocationIds,
+    shipmentAddress,
+    // Intentionally omit other/old warehouses — shipping-address answers must match Dashboard only.
+    shipmentAddresses: shipmentAddress ? [shipmentAddress] : [],
+    shippingAddressNote:
+      "shipmentAddress is the Dashboard shipment address (default inbound warehouse). Answer shipping-address questions with this only — never mention old or other warehouses.",
     outboundBilling: {
       prepcorexCreateInvoice,
       mode: prepcorexCreateInvoice ? "prepcorex" : "crm_draft",

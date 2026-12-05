@@ -764,7 +764,7 @@ export function LexiClientChat() {
 
             <div
               ref={scrollRef}
-              className="flex-1 space-y-3 overflow-y-scroll px-4 py-4 [scrollbar-gutter:stable]"
+              className="min-h-0 flex-1 space-y-3 overflow-y-scroll overscroll-contain px-4 py-4 [scrollbar-gutter:stable] [scrollbar-width:thin] [scrollbar-color:rgb(139_92_246)_rgb(226_232_240)] [&::-webkit-scrollbar]:w-2.5 [&::-webkit-scrollbar-track]:rounded-full [&::-webkit-scrollbar-track]:bg-slate-200/80 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-violet-500/80 hover:[&::-webkit-scrollbar-thumb]:bg-violet-600"
             >
               {messages.map((m) => {
                 const isUser = m.role === "user";
@@ -911,7 +911,7 @@ export function LexiClientChat() {
             </div>
 
             {pendingAction ? (
-              <div className="border-t border-amber-200/80 bg-gradient-to-b from-amber-50 to-orange-50/80 px-4 py-3 dark:border-amber-900 dark:from-amber-950/50 dark:to-amber-950/20">
+              <div className="shrink-0 border-t border-amber-200/80 bg-gradient-to-b from-amber-50 to-orange-50/80 px-4 py-3 dark:border-amber-900 dark:from-amber-950/50 dark:to-amber-950/20">
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-amber-800/80 dark:text-amber-200/80">
                   Confirm required
                 </p>
@@ -952,7 +952,7 @@ export function LexiClientChat() {
               </div>
             ) : null}
 
-            <div className="border-t border-slate-200/80 bg-white/90 p-3 backdrop-blur dark:border-slate-800 dark:bg-slate-950/90">
+            <div className="shrink-0 border-t border-slate-200/80 bg-white/90 p-3 backdrop-blur dark:border-slate-800 dark:bg-slate-950/90">
               <div className="flex gap-2">
                 <Textarea
                   value={input}

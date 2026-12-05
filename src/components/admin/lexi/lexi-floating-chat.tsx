@@ -480,7 +480,10 @@ export function LexiFloatingChat() {
               </div>
             ) : null}
 
-            <div ref={scrollRef} className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
+            <div
+              ref={scrollRef}
+              className="min-h-0 flex-1 space-y-3 overflow-y-scroll overscroll-contain px-4 py-4 [scrollbar-gutter:stable] [scrollbar-width:thin] [scrollbar-color:rgb(139_92_246)_rgb(226_232_240)] [&::-webkit-scrollbar]:w-2.5 [&::-webkit-scrollbar-track]:rounded-full [&::-webkit-scrollbar-track]:bg-slate-200/80 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-violet-500/80 hover:[&::-webkit-scrollbar-thumb]:bg-violet-600"
+            >
               {messages.map((m) => {
                 const isUser = m.role === "user";
                 const isConfirmMeta = isUser && m.content.startsWith("[Confirmed ");

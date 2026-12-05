@@ -145,7 +145,7 @@ export const LEXI_CLIENT_OPENAI_TOOLS: OpenAI.Chat.Completions.ChatCompletionToo
     function: {
       name: "lookup_client_records",
       description:
-        "Read-only lookup of this client's profile, inventory, invoices, shipped, restock history, returns, or purchased shipping labels (Buy Labels). Profile includes shipping name and shipment address/location details from dashboard. Use topic labels for label purchase counts/status — never send the client to Invoices for labels.",
+        "Read-only lookup of this client's profile, inventory, invoices, shipped, restock history, returns, or purchased shipping labels (Buy Labels). Profile shipmentAddress is the Dashboard shipment address only (default inbound warehouse) — never list old warehouses. Use topic labels for label purchase counts/status — never send the client to Invoices for labels.",
       parameters: {
         type: "object",
         properties: {
@@ -314,7 +314,7 @@ export const LEXI_CLIENT_OPENAI_TOOLS: OpenAI.Chat.Completions.ChatCompletionToo
     function: {
       name: "propose_outbound_create",
       description:
-        "Propose creating a pending product outbound (requires Confirm). Prefer opening [LEXI_FORM:outbound_create] or guided UI. Required: lines, service, shipmentPreference, productType. Optional: shippingDate, shipTo, remarks, customDimensions, bubbleWrapFeet, stickerRemovalItems, warningLabels, labelUrl.",
+        "Propose creating a pending product outbound (requires Confirm). Prefer opening [LEXI_FORM:outbound_create] or guided UI. Required: lines, service, shipmentPreference. Pricing uses the client's assigned pricing profile (productType defaults to Standard). Optional: shippingDate, shipTo, remarks, bubbleWrapFeet, stickerRemovalItems, warningLabels, labelUrl.",
       parameters: {
         type: "object",
         properties: {
