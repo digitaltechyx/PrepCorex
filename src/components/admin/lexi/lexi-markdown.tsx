@@ -152,14 +152,20 @@ export function LexiMarkdown({ content, className }: { content: string; classNam
       continue;
     }
 
-    if (/^#{1,3} /.test(line)) {
-      const level = line.match(/^#{1,3}/)?.[0].length ?? 1;
-      const text = line.replace(/^#{1,3} /, "");
-      const Tag = level === 1 ? "h3" : level === 2 ? "h4" : "h5";
+    // Support ## / ### / #### (models often emit ####); render as clear section titles.
+    if (/^#{1,6}\s+/.test(line)) {
+      const level = line.match(/^#{1,6}/)?.[0].length ?? 2;
+      const text = line.replace(/^#{1,6}\s+/, "");
       blocks.push(
-        <Tag key={`h-${key++}`} className="mb-1 mt-2 text-sm font-semibold tracking-tight">
+        <p
+          key={`h-${key++}`}
+          className={cn(
+            "mb-1 mt-2 font-semibold tracking-tight text-slate-900 dark:text-slate-50",
+            level <= 2 ? "text-[14px]" : "text-[13px]"
+          )}
+        >
           {renderInline(text)}
-        </Tag>
+        </p>
       );
       i += 1;
       continue;
@@ -167,7 +173,13 @@ export function LexiMarkdown({ content, className }: { content: string; classNam
 
     const para: string[] = [line];
     i += 1;
-    while (i < lines.length && lines[i].trim() && !/^[-*] /.test(lines[i]) && !/^\d+\. /.test(lines[i]) && !/^#{1,3} /.test(lines[i])) {
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !/^[-*] /.test(lines[i]) &&
+      !/^\d+\. /.test(lines[i]) &&
+      !/^#{1,6}\s+/.test(lines[i])
+    ) {
       para.push(lines[i]);
       i += 1;
     }
