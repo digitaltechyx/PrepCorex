@@ -499,6 +499,8 @@ export async function buildLexiClientInvoiceReport(input: {
   const rows: Array<Record<string, string | number | null>> = [];
   let totalBilled = 0;
   let totalPaid = 0;
+  let pendingInvoiceCount = 0;
+  let totalPendingAmount = 0;
 
   for (const doc of snap.docs) {
     const data = doc.data() as Record<string, unknown>;
@@ -506,9 +508,16 @@ export async function buildLexiClientInvoiceReport(input: {
     if (!occurredMs || !isInReportRange(new Date(occurredMs), from, to, allTime)) continue;
     const grand = Number(data.grandTotal ?? data.total ?? data.amount) || 0;
     const status = String(data.status || "");
+    const statusLower = status.trim().toLowerCase();
     totalBilled += grand;
     // Match admin financial reports: exact "paid" only (not settled/complete).
-    if (status.trim().toLowerCase() === "paid") totalPaid += grand;
+    if (statusLower === "paid") {
+      totalPaid += grand;
+    } else {
+      // PrepCorex invoices are pending | paid — anything not paid still needs payment.
+      pendingInvoiceCount += 1;
+      totalPendingAmount += grand;
+    }
     rows.push({
       invoiceNumber: String(data.invoiceNumber ?? data.number ?? doc.id),
       date: isoDay(occurredMs),
@@ -530,6 +539,8 @@ export async function buildLexiClientInvoiceReport(input: {
       ["Invoices in period", String(rows.length)],
       ["Total billed", totalBilled.toFixed(2)],
       ["Paid (status=paid)", totalPaid.toFixed(2)],
+      ["Pending invoices (unpaid)", String(pendingInvoiceCount)],
+      ["Total pending amount to pay", totalPendingAmount.toFixed(2)],
     ],
     headers: ["Invoice #", "Date", "Status", "Subtotal", "Grand Total", "Order #"],
     rows: rows.map((r) => [
@@ -545,7 +556,13 @@ export async function buildLexiClientInvoiceReport(input: {
   return {
     rows,
     rowCount: rows.length,
-    metrics: { invoiceCount: rows.length, totalBilled, totalPaid },
+    metrics: {
+      invoiceCount: rows.length,
+      totalBilled,
+      totalPaid,
+      pendingInvoiceCount,
+      totalPendingAmount,
+    },
     csv,
     periodLabel,
     label,

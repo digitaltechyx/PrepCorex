@@ -98,10 +98,14 @@ function wrapSimpleClientReport(
       sampleLimit: 10,
       isEmpty,
       accuracyRule:
-        "Cite ONLY named metric fields (rowCount, invoiceCount, returnCount, etc.). sampleRows are illustrations — never treat sample length as the total. Never invent numbers.",
+        reportType === "invoices"
+          ? "For amount to pay / unpaid / pending invoices: cite pendingInvoiceCount + totalPendingAmount. Also totalBilled/totalPaid/invoiceCount when useful. sampleRows are illustrations only. Never invent numbers. Never mention CRM draft billing."
+          : "Cite ONLY named metric fields (rowCount, invoiceCount, returnCount, etc.). sampleRows are illustrations — never treat sample length as the total. Never invent numbers.",
       note: isEmpty
         ? `No ${built.label.toLowerCase()} rows in ${built.periodLabel}.`
-        : `Found ${built.rowCount} ${built.label.toLowerCase()} row(s) in ${built.periodLabel}. CSV is ready — do NOT say there are no records. Do NOT use sampleRows length as the total.`,
+        : reportType === "invoices"
+          ? `Found ${built.rowCount} invoice(s) in ${built.periodLabel}. For balance due use totalPendingAmount (${String(built.metrics.totalPendingAmount ?? 0)}) across pendingInvoiceCount (${String(built.metrics.pendingInvoiceCount ?? 0)}) unpaid invoice(s). CSV ready.`
+          : `Found ${built.rowCount} ${built.label.toLowerCase()} row(s) in ${built.periodLabel}. CSV is ready — do NOT say there are no records. Do NOT use sampleRows length as the total.`,
     },
     report: {
       title: `${built.label} — ${built.periodLabel}`,

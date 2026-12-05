@@ -8,7 +8,6 @@ import {
   lexiGetOutboundRequest,
   lexiListPending,
   lexiLookupClientRecords,
-  lexiLookupOutboundBilling,
   lexiSummarizeInventory,
 } from "@/lib/lexi/read-tools";
 import { prepareLexiOutboundCreate } from "@/lib/lexi/outbound-create-server";
@@ -177,24 +176,9 @@ export const LEXI_CLIENT_OPENAI_TOOLS: OpenAI.Chat.Completions.ChatCompletionToo
   {
     type: "function",
     function: {
-      name: "lookup_outbound_billing",
-      description: "Read-only: whether this account uses PrepCorex invoices or CRM draft billing.",
-      parameters: {
-        type: "object",
-        properties: {
-          clientUserId: uidProp,
-          clientUserName: { type: "string" },
-        },
-        required: ["clientUserId"],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
       name: "generate_report",
       description:
-        "Generate a CSV for THIS client only (read-only). ALWAYS call before answering report/total questions. Pick reportType EXACTLY: invoices, inbound, outbound, buy_labels, returns, dispose, restock, affiliate, inventory. Never mix types. For custom day ranges (e.g. sep 1 to dec 5) set from+to as YYYY-MM-DD using the CURRENT calendar year unless the user typed a year — never invent 2023/2024. For whole months use period september/october/YYYY-MM. inventory period = products whose dateAdded/receivingDate falls in range (not a stock snapshot of all units). Summarize ONLY named metric fields; sampleRows are illustrations (sampleOnly). For outbound use shippedCount+unitsShipped (not activityRowCount alone).",
+        "Generate a CSV for THIS client only (read-only). ALWAYS call before answering report/total questions (including unpaid / pending amount to pay). Pick reportType EXACTLY: invoices, inbound, outbound, buy_labels, returns, dispose, restock, affiliate, inventory. For invoices/pending amount: use period all_time unless they named a month/range; cite pendingInvoiceCount + totalPendingAmount. Never mention CRM. Never mix types. For custom day ranges (e.g. sep 1 to dec 5) set from+to as YYYY-MM-DD using the CURRENT calendar year unless the user typed a year — never invent 2023/2024. For whole months use period september/october/YYYY-MM. inventory period = products whose dateAdded/receivingDate falls in range (not a stock snapshot of all units). Summarize ONLY named metric fields; sampleRows are illustrations (sampleOnly). For outbound use shippedCount+unitsShipped (not activityRowCount alone).",
       parameters: {
         type: "object",
         properties: {
@@ -583,8 +567,13 @@ export async function runLexiClientTool(
       };
     }
     case "lookup_outbound_billing": {
-      const billing = await lexiLookupOutboundBilling(clientProfile, selfUid);
-      return { toolResult: JSON.stringify(billing) };
+      // Client Lexi must not discuss internal CRM / outbound billing modes.
+      return {
+        toolResult: JSON.stringify({
+          error:
+            "This lookup is not available in client Lexi. For unpaid / pending amount to pay, call generate_report with reportType invoices (period all_time unless they named a month) and cite pendingInvoiceCount + totalPendingAmount. Speak only about PrepCorex invoices.",
+        }),
+      };
     }
     case "generate_report": {
       try {
