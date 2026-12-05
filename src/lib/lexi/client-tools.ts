@@ -53,7 +53,7 @@ export const LEXI_CLIENT_OPENAI_TOOLS: OpenAI.Chat.Completions.ChatCompletionToo
     function: {
       name: "summarize_inventory",
       description:
-        "Full accurate inventory summary for this client (read-only): totalSkus, totalUnits, inStockSkus, outOfStockSkus. Default = warehouse Inventory page only (excludes marketplace Other Resources). Always call this for My inventory / how many SKUs / stock counts.",
+        "Full accurate inventory summary for this client (read-only): totalSkus, totalUnits, inStockSkus, outOfStockSkus, plus expiry fields (expiredSkuCount, expiringSoonSkuCount, expiredExamples, expiringSoonExamples, productsWithExpiry). Default = warehouse Inventory page only (excludes marketplace Other Resources). Always call this for My inventory / how many SKUs / stock counts / out of stock / expired or expiring products.",
       parameters: {
         type: "object",
         properties: {
@@ -63,6 +63,11 @@ export const LEXI_CLIENT_OPENAI_TOOLS: OpenAI.Chat.Completions.ChatCompletionToo
             type: "boolean",
             description:
               "Default false. Set true only if the client explicitly asks to include marketplace / Other Resources (Shopify, eBay, Amazon, etc.).",
+          },
+          expiringWithinDays: {
+            type: "number",
+            description:
+              "Days ahead to treat as expiring soon (default 30). Use for “expiring soon / coming up” questions.",
           },
         },
         required: ["clientUserId"],
@@ -455,6 +460,8 @@ export async function runLexiClientTool(
     case "summarize_inventory": {
       const summary = await lexiSummarizeInventory(clientProfile, selfUid, {
         includeMarketplace: args.includeMarketplace === true,
+        expiringWithinDays:
+          args.expiringWithinDays != null ? Number(args.expiringWithinDays) : undefined,
       });
       return { toolResult: JSON.stringify(summary) };
     }

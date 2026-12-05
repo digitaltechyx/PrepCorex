@@ -6,8 +6,98 @@ import {
   isPendingReceiveInventoryRequest,
   pendingReceiveRemainingQty,
 } from "@/lib/admin-pending-receive";
+import { getCalendarPartsInNJ } from "@/lib/nj-date";
 import { isDefaultNj2Warehouse } from "@/lib/warehouse-display";
 import type { InventoryRequest, UserProfile } from "@/types";
+
+type InventoryExpiryHit = {
+  productName: string;
+  sku?: string;
+  quantity: number;
+  expiryDate: string;
+  daysUntilExpiry: number;
+  status: "expired" | "expiring_soon";
+};
+
+function ymdFromMs(ms: number): string | null {
+  if (!Number.isFinite(ms) || ms <= 0) return null;
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return null;
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function expiryMsFromValue(value: unknown): number {
+  if (value == null || value === "") return 0;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) return 0;
+    const iso = /^\d{4}-\d{2}-\d{2}/.test(trimmed)
+      ? `${trimmed.slice(0, 10)}T12:00:00`
+      : trimmed;
+    const ms = new Date(iso).getTime();
+    return Number.isFinite(ms) ? ms : 0;
+  }
+  const sec = Number((value as { seconds?: number }).seconds);
+  if (Number.isFinite(sec) && sec > 0) return sec * 1000;
+  const ms = Number((value as { _seconds?: number })._seconds);
+  if (Number.isFinite(ms) && ms > 0) return ms * 1000;
+  return 0;
+}
+
+/** Collect product-level + FEFO/lot expiry dates for inventory expiry answers. */
+function collectInventoryExpiryDates(data: Record<string, unknown>): Array<{
+  expiryDate: string;
+  quantity: number;
+  ms: number;
+}> {
+  const out: Array<{ expiryDate: string; quantity: number; ms: number }> = [];
+  const seen = new Set<string>();
+
+  const push = (ms: number, quantity: number) => {
+    const ymd = ymdFromMs(ms);
+    if (!ymd) return;
+    const key = `${ymd}|${quantity}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ expiryDate: ymd, quantity: Math.max(0, Math.floor(quantity) || 0), ms });
+  };
+
+  const topMs = expiryMsFromValue(data.expiryDate);
+  if (topMs > 0) {
+    push(topMs, Math.max(0, Math.floor(Number(data.quantity) || 0)));
+  }
+
+  const lots = Array.isArray(data.fefoLots)
+    ? data.fefoLots
+    : Array.isArray(data.lots)
+      ? data.lots
+      : [];
+  for (const lot of lots) {
+    if (!lot || typeof lot !== "object") continue;
+    const row = lot as Record<string, unknown>;
+    const ms = expiryMsFromValue(row.expiryDate ?? row.expiry);
+    if (ms <= 0) continue;
+    push(ms, Math.max(0, Math.floor(Number(row.quantity) || 0)));
+  }
+
+  return out;
+}
+
+function njTodayStartMs(): number {
+  const { year, month, day } = getCalendarPartsInNJ(new Date());
+  return new Date(year, month - 1, day, 0, 0, 0, 0).getTime();
+}
+
+function daysBetweenCalendar(fromMs: number, toMs: number): number {
+  const from = new Date(fromMs);
+  const to = new Date(toMs);
+  const a = Date.UTC(from.getFullYear(), from.getMonth(), from.getDate());
+  const b = Date.UTC(to.getFullYear(), to.getMonth(), to.getDate());
+  return Math.round((b - a) / 86_400_000);
+}
 
 function norm(value: string | undefined | null): string {
   return (value ?? "").trim().toLowerCase();
@@ -78,46 +168,50 @@ export async function lexiFindProducts(
   }));
 }
 
-/** Full inventory counts — never truncated. Use for "how many SKUs" / My inventory. */
+/** Full inventory counts — never truncated. Use for "how many SKUs" / My inventory / expiry. */
 export async function lexiSummarizeInventory(
   adminProfile: UserProfile,
   clientUserId: string,
-  opts?: { includeMarketplace?: boolean }
+  opts?: { includeMarketplace?: boolean; expiringWithinDays?: number }
 ): Promise<Record<string, unknown>> {
   await assertLexiCanManageClient(adminProfile, clientUserId);
   const snap = await adminDb().collection(`users/${clientUserId}/inventory`).get();
   const includeMarketplace = opts?.includeMarketplace === true;
+  const expiringWithinDays = Math.max(
+    1,
+    Math.min(365, Math.floor(Number(opts?.expiringWithinDays) || 30))
+  );
+  const todayMs = njTodayStartMs();
   let totalUnits = 0;
   let inStockSkus = 0;
   let outOfStockSkus = 0;
   let marketplaceSkusExcluded = 0;
   let marketplaceUnitsExcluded = 0;
+  let productsWithExpiry = 0;
+  let expiredSkuCount = 0;
+  let expiringSoonSkuCount = 0;
   const outOfStockExamples: Array<{ productName: string; sku?: string; quantity: number }> = [];
   const lowStockExamples: Array<{
     productName: string;
     sku?: string;
     quantity: number;
   }> = [];
+  const expiredExamples: InventoryExpiryHit[] = [];
+  const expiringSoonExamples: InventoryExpiryHit[] = [];
 
   for (const doc of snap.docs) {
-    const data = doc.data() as {
-      productName?: string;
-      sku?: string;
-      quantity?: number;
-      source?: string;
-    };
+    const data = doc.data() as Record<string, unknown>;
     const qty = Math.max(0, Number(data.quantity) || 0);
-    if (!includeMarketplace && isIntegrationInventorySource(data.source)) {
+    const source = data.source != null ? String(data.source) : undefined;
+    if (!includeMarketplace && isIntegrationInventorySource(source)) {
       marketplaceSkusExcluded += 1;
       marketplaceUnitsExcluded += qty;
       continue;
     }
     totalUnits += qty;
-    const row = {
-      productName: String(data.productName ?? "Unknown"),
-      sku: data.sku ? String(data.sku) : undefined,
-      quantity: qty,
-    };
+    const productName = String(data.productName ?? "Unknown");
+    const sku = data.sku != null && String(data.sku).trim() ? String(data.sku) : undefined;
+    const row = { productName, sku, quantity: qty };
     if (qty <= 0) {
       outOfStockSkus += 1;
       if (outOfStockExamples.length < 15) outOfStockExamples.push(row);
@@ -127,7 +221,47 @@ export async function lexiSummarizeInventory(
         lowStockExamples.push(row);
       }
     }
+
+    const expiries = collectInventoryExpiryDates(data);
+    if (expiries.length === 0) continue;
+    productsWithExpiry += 1;
+
+    let productHasExpired = false;
+    let productHasExpiringSoon = false;
+    for (const expiry of expiries) {
+      const daysUntilExpiry = daysBetweenCalendar(todayMs, expiry.ms);
+      if (daysUntilExpiry < 0) {
+        productHasExpired = true;
+        if (expiredExamples.length < 15) {
+          expiredExamples.push({
+            productName,
+            sku,
+            quantity: expiry.quantity || qty,
+            expiryDate: expiry.expiryDate,
+            daysUntilExpiry,
+            status: "expired",
+          });
+        }
+      } else if (daysUntilExpiry <= expiringWithinDays) {
+        productHasExpiringSoon = true;
+        if (expiringSoonExamples.length < 15) {
+          expiringSoonExamples.push({
+            productName,
+            sku,
+            quantity: expiry.quantity || qty,
+            expiryDate: expiry.expiryDate,
+            daysUntilExpiry,
+            status: "expiring_soon",
+          });
+        }
+      }
+    }
+    if (productHasExpired) expiredSkuCount += 1;
+    if (productHasExpiringSoon) expiringSoonSkuCount += 1;
   }
+
+  expiredExamples.sort((a, b) => a.daysUntilExpiry - b.daysUntilExpiry);
+  expiringSoonExamples.sort((a, b) => a.daysUntilExpiry - b.daysUntilExpiry);
 
   const totalSkus = inStockSkus + outOfStockSkus;
   return {
@@ -143,11 +277,19 @@ export async function lexiSummarizeInventory(
     marketplaceUnitsExcluded,
     outOfStockExamples,
     lowStockExamples,
+    productsWithExpiry,
+    expiredSkuCount,
+    expiringSoonSkuCount,
+    expiringWithinDays,
+    expiredExamples,
+    expiringSoonExamples,
     note: includeMarketplace
       ? "Totals include marketplace Other Resources (Shopify/eBay/Amazon/etc.). find_products is still capped at 15 search matches."
       : "Totals match the Inventory page: warehouse stock only. Marketplace Other Resources (Shopify/eBay/Amazon/etc.) are excluded. find_products only returns up to 15 search matches — never use that list length as total SKU count.",
+    expiryNote:
+      "Expiry uses product expiryDate and FEFO/lot expiry when present. expiredSkuCount = already past expiry; expiringSoonSkuCount = expires within expiringWithinDays (default 30). If both counts are 0 and productsWithExpiry is 0, no expiry dates are stored on inventory yet.",
     accuracyRule:
-      "When reporting inventory size, ALWAYS use totalSkus / totalUnits / outOfStockSkus from this summary. Default is warehouse-only unless the client explicitly asks to include marketplace / Other Resources.",
+      "When reporting inventory size, ALWAYS use totalSkus / totalUnits / outOfStockSkus from this summary. For expiry / expired / expiring soon questions, ALWAYS use expiredSkuCount, expiringSoonSkuCount, expiredExamples, expiringSoonExamples. Default is warehouse-only unless the client explicitly asks to include marketplace / Other Resources.",
   };
 }
 
