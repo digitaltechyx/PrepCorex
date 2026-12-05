@@ -58,18 +58,27 @@ export function resolveOutboundShipmentTrackings(
     for (const row of expandOutboundShipmentTrackingEntry(entry)) {
       const key = String(row.trackingNumber || "").trim().toUpperCase();
       if (!key) continue;
+      const detected = detectCarrier(row.trackingNumber);
+      const normalized: OutboundShipmentTrackingEntry = detected
+        ? { ...row, carrier: detected }
+        : row;
       const prev = byTn.get(key);
       if (!prev) {
-        byTn.set(key, row);
+        byTn.set(key, normalized);
         continue;
       }
       const prevScore =
         (prev.trackingHistory?.length ? 2 : 0) +
         (prev.lastStatusLabel || prev.lastStatus ? 1 : 0);
       const nextScore =
-        (row.trackingHistory?.length ? 2 : 0) +
-        (row.lastStatusLabel || row.lastStatus ? 1 : 0);
-      if (nextScore >= prevScore) byTn.set(key, row);
+        (normalized.trackingHistory?.length ? 2 : 0) +
+        (normalized.lastStatusLabel || normalized.lastStatus ? 1 : 0);
+      // Keep richer status/history, but always correct carrier from number format.
+      const winner = nextScore >= prevScore ? normalized : prev;
+      byTn.set(
+        key,
+        detected ? { ...winner, carrier: detected } : winner
+      );
     }
   };
 

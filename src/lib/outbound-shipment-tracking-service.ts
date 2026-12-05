@@ -72,21 +72,39 @@ async function refreshOneEntry(
   entry: OutboundShipmentTrackingEntry,
   clientUserId?: string
 ): Promise<OutboundShipmentTrackingEntry> {
-  const carrier =
-    entry.carrier?.trim() || detectCarrier(entry.trackingNumber) || null;
-  const result = await fetchCarrierTracking({
+  const detected = detectCarrier(entry.trackingNumber);
+  // Format wins over a wrong saved label (UPS 1Z… was sometimes stored as USPS).
+  const carrier = detected || entry.carrier?.trim() || null;
+  let result = await fetchCarrierTracking({
     trackingNumber: entry.trackingNumber,
     carrier,
     clientUserId,
   });
+
+  // If still not found and we used a non-detected label, retry with detected carrier.
+  if (
+    detected &&
+    entry.carrier?.trim() &&
+    detected.toLowerCase() !== entry.carrier.trim().toLowerCase() &&
+    (result.isUnknown || (!result.ok && !result.history?.length))
+  ) {
+    const retry = await fetchCarrierTracking({
+      trackingNumber: entry.trackingNumber,
+      carrier: detected,
+      clientUserId,
+    });
+    if (retry.ok && !retry.isUnknown) result = retry;
+  }
+
   const now = trackingNow();
   const resolvedCarrier =
+    detected ||
     carrier ||
     (result.provider === "gofo"
       ? "GOFO"
       : result.provider === "amazon"
         ? "Amazon Logistics"
-        : detectCarrier(entry.trackingNumber));
+        : null);
 
   if (!result.ok) {
     return {

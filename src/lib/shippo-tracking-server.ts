@@ -12,10 +12,11 @@ export type ShippoTrackResult = {
 export function carrierToShippoCode(carrier?: string | null): string {
   if (!carrier) return "usps";
   const c = carrier.trim().toLowerCase();
-  if (c.includes("ups")) return "ups";
+  // Check USPS before UPS — names are different (u-s-p-s vs u-p-s) but keep order explicit.
+  if (c === "usps" || c.includes("usps") || c.includes("postal")) return "usps";
+  if (c === "ups" || c.includes("ups") || c.includes("united parcel")) return "ups";
   if (c.includes("fedex") || c.includes("fed ex")) return "fedex";
   if (c.includes("dhl")) return "dhl_express";
-  if (c.includes("usps") || c.includes("postal")) return "usps";
   // Do not map gofo/amazon to a fake Shippo token — callers should route those elsewhere.
   if (c.includes("gofo") || c.includes("amazon")) return "usps";
   switch (c) {

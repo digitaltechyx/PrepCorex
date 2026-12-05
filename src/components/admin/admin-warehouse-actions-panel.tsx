@@ -47,6 +47,7 @@ import {
   adminCompleteInboundReceiveAndPutaway,
   adminDispatchOutboundWithTracking,
   adminSaveOutboundTracking,
+  adminUpdateOutboundTrackingAfterDispatch,
   adminShipOutboundFromInventoryOnly,
   assessAdminOutboundBinStock,
   type AdminInboundCompleteResult,
@@ -1471,10 +1472,10 @@ export function AdminWarehouseActionsPanel(props: AdminWarehouseActionsPanelProp
   }, [clientUserId, isDispatched, preferredWarehouseId, request.id, selectedWarehouse, status]);
 
   useEffect(() => {
-    if (readyToDispatch && savedTracking) {
+    if ((readyToDispatch || isDispatched) && savedTracking) {
       setTrackingScan((prev) => prev || savedTracking);
     }
-  }, [readyToDispatch, savedTracking]);
+  }, [readyToDispatch, isDispatched, savedTracking]);
 
   const focusQuery = `userId=${encodeURIComponent(clientUserId)}&requestId=${encodeURIComponent(request.id)}`;
 
@@ -1766,6 +1767,63 @@ export function AdminWarehouseActionsPanel(props: AdminWarehouseActionsPanelProp
             >
               {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
               {trackingScan.trim() || savedTracking ? "Confirm dispatch" : "Dispatch without tracking"}
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      {isDispatched ? (
+        <div className="space-y-2 border-t pt-3">
+          <Label>Update courier tracking</Label>
+          <p className="text-xs text-muted-foreground">
+            Change or correct tracking after dispatch. This replaces what is on file and resets
+            carrier status so the client can refresh the trail.
+            {savedTracking ? ` Current: ${savedTracking}` : " No tracking on file yet."}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Input
+              className="max-w-xs font-mono text-sm"
+              value={trackingScan}
+              onChange={(e) => setTrackingScan(e.target.value)}
+              placeholder="Tracking barcode or number"
+            />
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={busy || !trackingScan.trim() || !user}
+              onClick={async () => {
+                if (!user) return;
+                setBusy(true);
+                try {
+                  const result = await adminUpdateOutboundTrackingAfterDispatch({
+                    clientUserId,
+                    shipmentRequestId: request.id,
+                    trackingNumber: trackingScan.trim(),
+                    operatorId: user.uid,
+                  });
+                  setTrackingScan(result.trackingJoined);
+                  toast({
+                    title: "Tracking updated",
+                    description:
+                      result.shippedDocsUpdated > 0
+                        ? `Saved ${result.trackingJoined}. Linked shipped row(s) updated.`
+                        : `Saved ${result.trackingJoined}.`,
+                  });
+                  onProgress?.();
+                } catch (error: unknown) {
+                  toast({
+                    variant: "destructive",
+                    title: "Could not update tracking",
+                    description: error instanceof Error ? error.message : "Failed.",
+                  });
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+              Update tracking
             </Button>
           </div>
         </div>

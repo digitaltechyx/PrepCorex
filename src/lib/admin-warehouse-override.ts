@@ -1,5 +1,18 @@
-import { doc, getDoc, serverTimestamp, Timestamp, updateDoc } from "firebase/firestore";
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  query,
+  serverTimestamp,
+  Timestamp,
+  updateDoc,
+  where,
+  writeBatch,
+} from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import { extractAllTrackingNumbers } from "@/lib/carrier-detect";
+import { resolveOutboundShipmentTrackings } from "@/lib/outbound-shipment-tracking";
 import { hasRole } from "@/lib/permissions";
 import { hasWarehouseOpsAccess } from "@/lib/warehouse-ops-permissions";
 import {
@@ -960,7 +973,6 @@ export async function adminSaveOutboundTracking(input: {
   }
 
   // Support multiple labels: split concatenated/pasted numbers, merge with any already saved.
-  const { extractAllTrackingNumbers } = await import("@/lib/carrier-detect");
   const incoming = extractAllTrackingNumbers(tracking);
   const existing = extractAllTrackingNumbers(
     String(data.warehouseCourierTracking || "")
@@ -973,6 +985,88 @@ export async function adminSaveOutboundTracking(input: {
     warehouseCourierTracking: merged.join(", "),
     updatedAt: serverTimestamp(),
   });
+}
+
+/**
+ * Replace courier tracking after dispatch (admin correction).
+ * Updates shipmentRequests + linked shipped docs, and reseeds outboundTrackings for Shippo.
+ */
+export async function adminUpdateOutboundTrackingAfterDispatch(input: {
+  clientUserId: string;
+  shipmentRequestId: string;
+  trackingNumber: string;
+  operatorId?: string | null;
+}): Promise<{ trackingJoined: string; shippedDocsUpdated: number }> {
+  const tracking = input.trackingNumber.trim();
+  if (!tracking) throw new Error("Enter a tracking number.");
+
+  const requestRef = doc(
+    db,
+    `users/${input.clientUserId}/shipmentRequests`,
+    input.shipmentRequestId
+  );
+  const snap = await getDoc(requestRef);
+  if (!snap.exists()) throw new Error("Shipment request not found.");
+  const data = snap.data() as Record<string, unknown>;
+  if (dispatchStatusFromRequest(data) !== "dispatched") {
+    throw new Error("Order is not dispatched yet. Use Save tracking before dispatch.");
+  }
+
+  const incoming = extractAllTrackingNumbers(tracking);
+  const numbers = [
+    ...new Set(
+      incoming.length
+        ? incoming
+        : [normalizeCourierScan(tracking)].filter(Boolean)
+    ),
+  ];
+  if (numbers.length === 0) throw new Error("Enter a valid tracking number.");
+
+  const trackingJoined = numbers.join(", ");
+  const now = Timestamp.now();
+  // Fresh seed only — clear prior Shippo status/history for replaced numbers.
+  const outboundTrackings = resolveOutboundShipmentTrackings({
+    warehouseCourierTracking: trackingJoined,
+  }).map((entry) => ({
+    id: entry.id,
+    trackingNumber: entry.trackingNumber,
+    carrier: entry.carrier ?? null,
+    addedAt: now,
+    addedBy: input.operatorId ?? null,
+  }));
+
+  const batch = writeBatch(db);
+  batch.update(requestRef, {
+    warehouseCourierTracking: trackingJoined,
+    outboundTrackings,
+    warehouseCourierTrackingUpdatedAt: serverTimestamp(),
+    warehouseCourierTrackingUpdatedBy: input.operatorId ?? null,
+    updatedAt: serverTimestamp(),
+  });
+
+  let shippedDocsUpdated = 0;
+  try {
+    const shippedSnap = await getDocs(
+      query(
+        collection(db, `users/${input.clientUserId}/shipped`),
+        where("shipmentRequestId", "==", input.shipmentRequestId)
+      )
+    );
+    for (const shippedDoc of shippedSnap.docs) {
+      batch.update(shippedDoc.ref, {
+        warehouseCourierTracking: trackingJoined,
+        trackingNumber: trackingJoined,
+        outboundTrackings,
+        updatedAt: serverTimestamp(),
+      });
+      shippedDocsUpdated += 1;
+    }
+  } catch {
+    // Index may be missing — leave request updated; client refresh still seeds from request.
+  }
+
+  await batch.commit();
+  return { trackingJoined, shippedDocsUpdated };
 }
 
 /** Dispatch — tracking optional for admin fast-path. */

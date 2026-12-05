@@ -81,8 +81,9 @@ function resolveCarrierFamily(
 }
 
 function shippoCarrierHint(detected: DetectedCarrier, carrier?: string | null): string {
-  const fromDetect = detected || "";
-  const raw = String(carrier || fromDetect || "").trim();
+  // Prefer format-based detection over a stale stored label (e.g. 1Z… saved as USPS).
+  if (detected) return detected;
+  const raw = String(carrier || "").trim();
   return raw || "usps";
 }
 

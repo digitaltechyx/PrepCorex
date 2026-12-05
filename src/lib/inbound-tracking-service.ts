@@ -110,9 +110,11 @@ export async function refreshOneInboundTrackingEntry(
   entry: InboundTrackingEntry,
   clientUserId?: string
 ): Promise<InboundTrackingEntry> {
+  const detected = detectCarrier(entry.trackingNumber);
+  const carrier = detected || entry.carrier?.trim() || null;
   const result = await fetchCarrierTracking({
     trackingNumber: entry.trackingNumber,
-    carrier: entry.carrier,
+    carrier,
     clientUserId,
   });
   const now = trackingNow();
@@ -120,6 +122,7 @@ export async function refreshOneInboundTrackingEntry(
   if (!result.ok) {
     return {
       ...entry,
+      carrier: carrier || entry.carrier,
       lastCheckedAt: now,
       lastError: result.error || "Failed to refresh",
       lastStatusLabel: result.statusLabel || entry.lastStatusLabel || null,
@@ -129,6 +132,7 @@ export async function refreshOneInboundTrackingEntry(
 
   return {
     ...entry,
+    carrier: carrier || entry.carrier,
     lastCheckedAt: now,
     lastStatus: result.status || null,
     lastStatusLabel: result.statusLabel || null,
