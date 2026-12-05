@@ -68,6 +68,8 @@ export async function listWarehouseCameraSessions(
     requestId?: string;
     shipmentRequestId?: string;
     productReturnId?: string;
+    productName?: string;
+    sku?: string;
     clientUserId?: string;
     jobType?: string;
     activeOnly?: boolean;
@@ -77,6 +79,8 @@ export async function listWarehouseCameraSessions(
   if (input.requestId) params.set("requestId", input.requestId);
   if (input.shipmentRequestId) params.set("shipmentRequestId", input.shipmentRequestId);
   if (input.productReturnId) params.set("productReturnId", input.productReturnId);
+  if (input.productName) params.set("productName", input.productName);
+  if (input.sku) params.set("sku", input.sku);
   if (input.clientUserId) params.set("clientUserId", input.clientUserId);
   if (input.jobType) params.set("jobType", input.jobType);
   if (input.activeOnly) params.set("mode", "active");

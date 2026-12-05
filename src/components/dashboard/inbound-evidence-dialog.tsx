@@ -320,6 +320,11 @@ export function InboundEvidenceDialog({
 
   const viewFile = async (file: ProofOfDeliveryFile) => {
     if (!user || file.status !== "ready") return;
+    // Toggle closed if this row's preview is already open (one preview at a time).
+    if (viewing?.file.id === file.id) {
+      setViewing(null);
+      return;
+    }
     try {
       const url = await getProofOfDeliveryViewUrl(user, file.id);
       setViewing({ file, url });
@@ -416,6 +421,7 @@ export function InboundEvidenceDialog({
                 />
                 <InboundReceiveVideoDialog
                   requestId={requestId || undefined}
+                  productName={productLabel || undefined}
                   clientUserId={clientUserId}
                   triggerLabel="Watch live / uploaded receive video"
                 />
@@ -430,6 +436,7 @@ export function InboundEvidenceDialog({
           <div className="rounded-md border p-3">
             <InboundReceiveVideoDialog
               requestId={requestId || undefined}
+              productName={productLabel || undefined}
               clientUserId={clientUserId}
               triggerLabel="Watch receive video"
             />
@@ -562,105 +569,112 @@ export function InboundEvidenceDialog({
             </p>
           ) : (
             <ul className="space-y-2">
-              {files.map((file) => (
-                <li
-                  key={file.id}
-                  className="flex items-start justify-between gap-2 rounded-md border p-2 text-sm"
-                >
-                  <div className="min-w-0 space-y-1">
-                    <p className="font-medium truncate">{file.fileName}</p>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <Badge variant="outline" className="text-[10px]">
-                        {proofOfDeliveryKindLabel(file.kind)}
-                      </Badge>
-                      {canUpload ? (
-                        <Badge variant="outline" className="text-[10px]">
-                          {file.status}
-                        </Badge>
-                      ) : null}
-                      <span className="text-[11px] text-muted-foreground">
-                        {formatBytes(file.sizeBytes)}
-                        {file.createdAt
-                          ? ` · ${format(new Date(file.createdAt), "MMM d, h:mm a")}`
-                          : ""}
-                      </span>
+              {files.map((file) => {
+                const isPreviewOpen = viewing?.file.id === file.id;
+                return (
+                  <li key={file.id} className="rounded-md border text-sm">
+                    <div className="flex items-start justify-between gap-2 p-2">
+                      <div className="min-w-0 space-y-1">
+                        <p className="font-medium truncate">{file.fileName}</p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge variant="outline" className="text-[10px]">
+                            {proofOfDeliveryKindLabel(file.kind)}
+                          </Badge>
+                          {canUpload ? (
+                            <Badge variant="outline" className="text-[10px]">
+                              {file.status}
+                            </Badge>
+                          ) : null}
+                          <span className="text-[11px] text-muted-foreground">
+                            {formatBytes(file.sizeBytes)}
+                            {file.createdAt
+                              ? ` · ${format(new Date(file.createdAt), "MMM d, h:mm a")}`
+                              : ""}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 gap-1">
+                        {file.status === "ready" ? (
+                          <Button
+                            type="button"
+                            size="icon"
+                            variant={isPreviewOpen ? "secondary" : "ghost"}
+                            className="h-8 w-8"
+                            title={isPreviewOpen ? "Hide preview" : "View"}
+                            onClick={() => void viewFile(file)}
+                          >
+                            {file.kind === "video" ? (
+                              <Video className="h-4 w-4" />
+                            ) : (
+                              <Eye className="h-4 w-4" />
+                            )}
+                          </Button>
+                        ) : null}
+                        {canUpload ? (
+                          <Button
+                            type="button"
+                            size="icon"
+                            variant="ghost"
+                            className="h-8 w-8 text-destructive"
+                            title="Remove from list"
+                            onClick={() => void removeFile(file)}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        ) : null}
+                      </div>
                     </div>
-                  </div>
-                  <div className="flex shrink-0 gap-1">
-                    {file.status === "ready" ? (
-                      <Button
-                        type="button"
-                        size="icon"
-                        variant="ghost"
-                        className="h-8 w-8"
-                        title="View"
-                        onClick={() => void viewFile(file)}
-                      >
-                        {file.kind === "video" ? (
-                          <Video className="h-4 w-4" />
+                    {isPreviewOpen && viewing ? (
+                      <div className="space-y-2 border-t bg-muted/30 p-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-xs font-medium text-muted-foreground">Preview</p>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-7 text-xs"
+                            onClick={() => setViewing(null)}
+                          >
+                            Close
+                          </Button>
+                        </div>
+                        {viewing.file.kind === "image" ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={viewing.url}
+                            alt={viewing.file.fileName}
+                            className="w-full max-h-64 rounded-md object-contain bg-muted"
+                          />
+                        ) : viewing.file.kind === "video" ? (
+                          <video
+                            key={viewing.url}
+                            src={viewing.url}
+                            controls
+                            className="w-full max-h-64 rounded-md bg-black"
+                          />
                         ) : (
-                          <Eye className="h-4 w-4" />
+                          <iframe
+                            title={viewing.file.fileName}
+                            src={viewing.url}
+                            className="h-64 w-full rounded-md border bg-white"
+                          />
                         )}
-                      </Button>
+                        <a
+                          href={viewing.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-xs text-blue-600 underline"
+                        >
+                          Open in new tab
+                        </a>
+                      </div>
                     ) : null}
-                    {canUpload ? (
-                      <Button
-                        type="button"
-                        size="icon"
-                        variant="ghost"
-                        className="h-8 w-8 text-destructive"
-                        title="Remove from list"
-                        onClick={() => void removeFile(file)}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
-                    ) : null}
-                  </div>
-                </li>
-              ))}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>
-
-        {viewing ? (
-          <div className="space-y-2 rounded-md border p-2">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-sm font-medium truncate">{viewing.file.fileName}</p>
-              <Button type="button" size="sm" variant="outline" onClick={() => setViewing(null)}>
-                Close preview
-              </Button>
-            </div>
-            {viewing.file.kind === "image" ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={viewing.url}
-                alt={viewing.file.fileName}
-                className="w-full max-h-72 rounded-md object-contain bg-muted"
-              />
-            ) : viewing.file.kind === "video" ? (
-              <video
-                key={viewing.url}
-                src={viewing.url}
-                controls
-                className="w-full max-h-72 rounded-md bg-black"
-              />
-            ) : (
-              <iframe
-                title={viewing.file.fileName}
-                src={viewing.url}
-                className="w-full h-72 rounded-md border bg-white"
-              />
-            )}
-            <a
-              href={viewing.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-xs text-blue-600 underline"
-            >
-              Open in new tab
-            </a>
-          </div>
-        ) : null}
       </DialogContent>
     </Dialog>
   );

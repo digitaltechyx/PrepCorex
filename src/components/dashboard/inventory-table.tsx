@@ -2780,6 +2780,8 @@ export function InventoryTable({
                       {videoRequestId ? (
                         <InboundReceiveVideoDialog
                           requestId={videoRequestId}
+                          productName={String(item.productName || "") || undefined}
+                          sku={item.sku != null ? String(item.sku) : undefined}
                           clientUserId={effectiveUserId}
                           triggerLabel="Watch receiving video"
                         />

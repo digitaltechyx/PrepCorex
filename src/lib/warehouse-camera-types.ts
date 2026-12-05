@@ -139,6 +139,45 @@ export function warehouseCameraSessionProductLabel(session: WarehouseCameraSessi
   return session.jobType === "receive" ? "this inbound request" : "this shipment";
 }
 
+function normCameraProductText(value: string | null | undefined): string {
+  return String(value || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ");
+}
+
+/** True when a receive session belongs to the given product (name and/or SKU). */
+export function warehouseCameraSessionMatchesProduct(
+  session: WarehouseCameraSession,
+  input: { productName?: string | null; sku?: string | null }
+): boolean {
+  const wantName = normCameraProductText(input.productName);
+  const wantSku = normCameraProductText(input.sku);
+  if (!wantName && !wantSku) return true;
+
+  const summaries = session.inventoryRequestSummaries || [];
+  if (summaries.length > 0) {
+    return summaries.some((row) => {
+      const name = normCameraProductText(row.productName);
+      const sku = normCameraProductText(row.sku);
+      if (wantSku && sku && sku === wantSku) return true;
+      if (wantName && name && (name === wantName || name.includes(wantName) || wantName.includes(name))) {
+        return true;
+      }
+      return false;
+    });
+  }
+
+  const labels = (session.inventoryRequestLabels || []).map(normCameraProductText);
+  if (wantName && labels.some((label) => label.includes(wantName) || wantName.includes(label))) {
+    return true;
+  }
+  if (wantSku && labels.some((label) => label.includes(wantSku))) {
+    return true;
+  }
+  return false;
+}
+
 export function warehouseCameraSessionHasPlayback(session: WarehouseCameraSession): boolean {
   return session.status === "uploaded";
 }

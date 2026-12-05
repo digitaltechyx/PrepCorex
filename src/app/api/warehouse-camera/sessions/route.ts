@@ -16,6 +16,7 @@ import {
 } from "@/lib/warehouse-camera-server";
 import {
   normalizeWarehouseCameraJobType,
+  warehouseCameraSessionMatchesProduct,
   type WarehouseCameraJobType,
   type WarehouseCameraRequestSummary,
   type WarehouseCameraSession,
@@ -46,6 +47,8 @@ export async function GET(request: NextRequest) {
   const jobTypeFilter = request.nextUrl.searchParams.get("jobType")?.trim() || "";
   const productReturnId =
     request.nextUrl.searchParams.get("productReturnId")?.trim() || "";
+  const productName = request.nextUrl.searchParams.get("productName")?.trim() || "";
+  const productSku = request.nextUrl.searchParams.get("sku")?.trim() || "";
   const requestedClientId =
     request.nextUrl.searchParams.get("clientUserId")?.trim() || "";
   const activeOnly = request.nextUrl.searchParams.get("mode") === "active";
@@ -88,10 +91,28 @@ export async function GET(request: NextRequest) {
         return session.shipmentRequestIds.includes(shipmentRequestId);
       }
       if (requestId) {
-        return (
+        const byRequest =
           session.inventoryRequestIds.includes(requestId) ||
-          session.shipmentRequestIds.includes(requestId)
-        );
+          session.shipmentRequestIds.includes(requestId);
+        if (byRequest) return true;
+        // Fallback: same product as this inbound when request id wasn't stored on older clips.
+        if (productName || productSku) {
+          return warehouseCameraSessionMatchesProduct(session, {
+            productName,
+            sku: productSku,
+          });
+        }
+        return false;
+      }
+      if (productName || productSku) {
+        return warehouseCameraSessionMatchesProduct(session, {
+          productName,
+          sku: productSku,
+        });
+      }
+      // Client/user side: never dump every receive clip without a product/request scope.
+      if (!auth.canOperate && jobTypeFilter === "receive") {
+        return false;
       }
       return true;
     })

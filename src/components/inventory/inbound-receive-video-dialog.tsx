@@ -23,6 +23,7 @@ import {
 import {
   isWarehouseCameraSessionActive,
   warehouseCameraSessionHasPlayback,
+  warehouseCameraSessionMatchesProduct,
   warehouseCameraSessionProductLabel,
   type WarehouseCameraSession,
 } from "@/lib/warehouse-camera-types";
@@ -30,6 +31,9 @@ import {
 type Props = {
   /** When omitted, lists this client’s receive sessions (admin ad-hoc evidence). */
   requestId?: string;
+  /** Scope clips to this product when opened from Inventory / Inbound Evidence. */
+  productName?: string;
+  sku?: string;
   clientUserId?: string;
   compact?: boolean;
   triggerLabel?: string;
@@ -53,6 +57,8 @@ function sessionStatus(session: WarehouseCameraSession): string {
 
 export function InboundReceiveVideoDialog({
   requestId,
+  productName,
+  sku,
   clientUserId,
   compact = false,
   triggerLabel,
@@ -116,12 +122,24 @@ export function InboundReceiveVideoDialog({
     refreshInFlightRef.current = true;
     if (!activeOnly) setLoading(true);
     try {
-      const rows = await listWarehouseCameraSessions(user, {
-        ...(requestId ? { requestId } : {}),
-        clientUserId,
-        jobType: "receive",
-        activeOnly,
-      });
+      const rows = (
+        await listWarehouseCameraSessions(user, {
+          ...(requestId ? { requestId } : {}),
+          ...(productName ? { productName } : {}),
+          ...(sku ? { sku } : {}),
+          clientUserId,
+          jobType: "receive",
+          activeOnly,
+        })
+      ).filter((row) =>
+        productName || sku
+          ? warehouseCameraSessionMatchesProduct(row, { productName, sku }) ||
+            (requestId
+              ? row.inventoryRequestIds.includes(requestId) ||
+                row.shipmentRequestIds.includes(requestId)
+              : false)
+          : true
+      );
       setSessions((current) =>
         activeOnly
           ? [
@@ -154,7 +172,7 @@ export function InboundReceiveVideoDialog({
       refreshInFlightRef.current = false;
       if (!activeOnly) setLoading(false);
     }
-  }, [clientUserId, connectLive, disconnect, requestId, toast, user]);
+  }, [clientUserId, connectLive, disconnect, productName, requestId, sku, toast, user]);
 
   useEffect(() => {
     if (!open) {
@@ -190,9 +208,12 @@ export function InboundReceiveVideoDialog({
   const active = sessions.find((row) => isWarehouseCameraSessionActive(row));
   const uploaded = sessions.filter(warehouseCameraSessionHasPlayback);
   const watching = sessions.find((row) => row.id === watchingId) ?? null;
-  const productLabel = (active || watching || sessions[0])
-    ? warehouseCameraSessionProductLabel(active || watching || sessions[0])
-    : "this inbound request";
+  const scopedProductLabel = String(productName || "").trim();
+  const productLabel =
+    scopedProductLabel ||
+    ((active || watching || sessions[0])
+      ? warehouseCameraSessionProductLabel(active || watching || sessions[0]!)
+      : "this inbound request");
   const buttonLabel =
     triggerLabel ||
     (uploaded.length > 0 && !active ? "Watch receiving video" : "Receive video");
@@ -275,9 +296,15 @@ export function InboundReceiveVideoDialog({
           ) : (
             <div className="rounded-xl border border-dashed p-8 text-center">
               <Video className="mx-auto mb-2 h-8 w-8 text-muted-foreground" />
-              <p className="font-medium">No live receiving video</p>
+              <p className="font-medium">
+                {scopedProductLabel
+                  ? `No receiving video for ${scopedProductLabel}`
+                  : "No live receiving video"}
+              </p>
               <p className="mt-1 text-sm text-muted-foreground">
-                This updates automatically when warehouse recording starts.
+                {scopedProductLabel
+                  ? "Only clips recorded for this product are listed here."
+                  : "This updates automatically when warehouse recording starts."}
               </p>
             </div>
           )}
