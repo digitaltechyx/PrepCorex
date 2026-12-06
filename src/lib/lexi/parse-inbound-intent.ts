@@ -103,15 +103,103 @@ function cleanProductHint(raw: string): string {
     )
     .replace(new RegExp(String.raw`^(?:create|make|start|new|open|help\s+me|please|add)\s+`, "i"), "")
     .replace(new RegExp(String.raw`^${INBOUND_WORD}\s+(?:for|of)?\s*`, "i"), "")
+    .replace(/^(?:and|plus|also|then|for|of)\s+/i, "")
+    .replace(/^(?:and|plus|also|then|for|of)\s+/i, "")
     .replace(/\b(?:restock|new\s+product|existing)\b/gi, "")
     .replace(/\b(?:units?|qty|quantity|boxes?|pcs?|pieces?)\s*[:=]?\s*\d+\b/gi, "")
     .replace(/\b\d+\s*(?:units?|qty|quantity|boxes?|pcs?|pieces?)\b/gi, "")
+    .replace(/\s*[x×]\s*\d+\b/gi, "")
+    .replace(/\b\d+\s*[x×]\b/gi, "")
     .replace(/\b(?:tracking|track|tn|carrier)\s*[:=]?\s*\S+/gi, "")
     .replace(/\b(?:sku|upc|ean|fnsku|asin)\s*[:=]?\s*\S+/gi, "")
     .replace(/\b(?:expiry|expires?|exp)\s*[:=]?\s*\S+/gi, "")
+    .replace(/\s+\b(?:and|plus|also|then|for|of)\b\s*$/i, "")
     .replace(/[,"']+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/** Pull every product+qty pair from the full sentence (multi-inbound). */
+function extractAllInboundLines(
+  raw: string,
+  productSubType?: "new" | "restock",
+  sharedSku?: string
+): ParsedInboundLineIntent[] {
+  const found: ParsedInboundLineIntent[] = [];
+
+  // Normalize separators so each product clause is easy to match.
+  const normalized = String(raw || "")
+    .replace(/\s+&\s+/g, " and ")
+    .replace(/\s+\+\s+/g, " and ")
+    .replace(/\s+plus\s+/gi, " and ")
+    .replace(/\s+also\s+/gi, " and ")
+    .replace(/\s+then\s+/gi, " and ");
+
+  // Split into clauses first — most reliable for multi-product inbound.
+  const segments = normalized
+    .split(/\s*(?:,|;|\band\b|\/)\s*/i)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  for (const segment of segments) {
+    const sku = parseSku(segment) || sharedSku;
+    const sub = parseSubType(segment) || productSubType;
+    // Drop leading create/inbound boilerplate so "inbound 100 Vitamin C" works.
+    const clause = segment
+      .replace(
+        /^(?:i\s+(?:want|need|would\s+like)\s+to\s+|help\s+me\s+(?:to\s+)?|please\s+)/i,
+        ""
+      )
+      .replace(/^(?:create|make|start|new|open|add)\s+/i, "")
+      .replace(new RegExp(String.raw`^${INBOUND_WORD}\s+(?:for|of)?\s*`, "i"), "")
+      .replace(/^(?:for|of)\s+/i, "")
+      .trim();
+
+    let m =
+      clause.match(
+        /(?:^)(?:sku\s*[:=]?\s*)?(.+?)\s+(?:units?|qty|quantity|boxes?|pcs?|pieces?)\s*[:=]?\s*(\d+)\b/i
+      ) ||
+      clause.match(
+        /(?:^)(?:sku\s*[:=]?\s*)?(.+?)\s+(\d+)\s*(?:units?|qty|quantity|boxes?|pcs?|pieces?)\b/i
+      ) ||
+      clause.match(/(?:^)(?:sku\s*[:=]?\s*)?(.+?)\s*[x×]\s*(\d+)\b/i);
+
+    if (m) {
+      pushLine(found, m[1], m[2], sub, sku);
+      continue;
+    }
+
+    // "100 units of Vitamin C" / "50 x Zinc"
+    m = clause.match(
+      /\b(\d+)\s*(?:units?|qty|quantity|boxes?|pcs?|pieces?)?\s*(?:of|x|×)\s+(.+)$/i
+    );
+    if (m) {
+      pushLine(found, m[2], m[1], sub, sku);
+      continue;
+    }
+
+    // "100 Vitamin C tables" (qty first, no keyword)
+    m = clause.match(/^(?:sku\s*[:=]?\s*)?(\d{1,7})\s+(.+)$/i);
+    if (m && /[A-Za-z]/.test(m[2])) {
+      pushLine(found, m[2], m[1], sub, sku);
+      continue;
+    }
+
+    // "Vitamin C 100" / "Magnesium 50" (bare trailing qty)
+    m = clause.match(/^(?:sku\s*[:=]?\s*)?(.+?)\s+(\d{1,7})\s*$/i);
+    if (m && /[A-Za-z]/.test(m[1])) {
+      pushLine(found, m[1], m[2], sub, sku);
+      continue;
+    }
+
+    const qty = parseQuantity(clause);
+    if (qty != null) {
+      const nameOnly = cleanProductHint(clause);
+      if (nameOnly) pushLine(found, nameOnly, qty, sub, sku);
+    }
+  }
+
+  return found;
 }
 
 /** True when leftover text is only boilerplate (no real product name). */
@@ -216,60 +304,11 @@ export function parseInboundIntent(text: string): ParsedInboundIntent | null {
   const expiryDate = parseExpiry(raw);
   const tracking = parseTracking(raw);
   const productSubType = parseSubType(raw);
-  const lines: ParsedInboundLineIntent[] = [];
-
-  // Split multi-SKU clauses: "product 1 qty 10, product 2 qty 20"
-  const segments = raw
-    .split(/\s*(?:,|;|\band\b)\s*/i)
-    .map((s) => s.trim())
-    .filter(Boolean);
-
-  for (const segment of segments) {
-    const qty = parseQuantity(segment);
-    const sku = parseSku(segment) || sharedSku;
-    const sub = parseSubType(segment) || productSubType;
-
-    let m =
-      segment.match(
-        /(?:^)(?:sku\s*[:=]?\s*)?(.+?)\s+(?:units?|qty|quantity|boxes?|pcs?|pieces?)\s*[:=]?\s*(\d+)\b/i
-      ) ||
-      segment.match(
-        /(?:^)(?:sku\s*[:=]?\s*)?(.+?)\s+(\d+)\s*(?:units?|qty|quantity|boxes?|pcs?|pieces?)\b/i
-      );
-
-    if (m) {
-      pushLine(lines, m[1], m[2], sub, sku);
-      continue;
-    }
-
-    m = segment.match(
-      /\b(\d+)\s*(?:units?|qty|quantity|boxes?|pcs?|pieces?)?\s*(?:of|x|×)\s+(.+)$/i
-    );
-    if (m) {
-      pushLine(lines, m[2], m[1], sub, sku);
-      continue;
-    }
-
-    if (qty != null) {
-      const nameOnly = cleanProductHint(segment);
-      if (nameOnly) pushLine(lines, nameOnly, qty, sub, sku);
-    }
-  }
-
-  // Global fallback for multi lines if split missed some
-  if (lines.length <= 1) {
-    const globalRe =
-      /(?:^|[\s,;]|and\s+)(?:sku\s*[:=]?\s*)?([^,;]+?)\s+(?:units?|qty|quantity|boxes?|pcs?|pieces?)\s*[:=]?\s*(\d+)\b/gi;
-    const found: ParsedInboundLineIntent[] = [];
-    let gm: RegExpExecArray | null;
-    while ((gm = globalRe.exec(raw)) != null) {
-      pushLine(found, gm[1], gm[2], productSubType, sharedSku);
-    }
-    if (found.length > lines.length) {
-      lines.length = 0;
-      lines.push(...found);
-    }
-  }
+  const lines: ParsedInboundLineIntent[] = extractAllInboundLines(
+    raw,
+    productSubType,
+    sharedSku
+  );
 
   // Single-product fallback without qty in every clause
   if (lines.length === 0) {

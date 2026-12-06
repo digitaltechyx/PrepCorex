@@ -442,15 +442,27 @@ export function LexiClientChat() {
             setInboundIntent(null);
           }
           if (formKind === "inbound_create") {
+            // Prefer the client's full message (multi-product), not only the short form hint.
+            const lastUser = [...nextMessages]
+              .reverse()
+              .find((m) => m.role === "user")
+              ?.content;
+            const fromUser = lastUser ? parseInboundIntent(lastUser) : null;
             const hint = detected?.hint || "";
+            const fromHint = hint
+              ? parseInboundIntent(`create inbound for ${hint}`) || {
+                  lines: [{ productName: hint, quantity: 1, productSubType: "new" as const }],
+                  productName: hint,
+                  productSubType: "new" as const,
+                  quantity: 1,
+                }
+              : null;
             setInboundIntent(
-              hint
-                ? parseInboundIntent(`create inbound for ${hint}`) || {
-                    productName: hint,
-                    productSubType: "new",
-                    quantity: 1,
-                  }
-                : null
+              fromUser?.lines?.length
+                ? fromUser
+                : fromHint?.lines?.length
+                  ? fromHint
+                  : fromUser || fromHint
             );
             setOutboundIntent(null);
             setOutboundProductHint("");
