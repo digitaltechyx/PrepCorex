@@ -32,8 +32,8 @@ export function isPendingReceiveInventoryRequest(
 }
 
 /**
- * Inbound still open for dock receive that is partial work:
- * approved as partial receive mode, and/or some qty already received.
+ * Inbound still open for dock receive that was approved as partial receive mode.
+ * Normal workflow short receives must not appear here.
  */
 export function isInboundPartialReceiveRequest(
   data: Pick<
@@ -43,18 +43,14 @@ export function isInboundPartialReceiveRequest(
     | "inventoryType"
     | "inboundWorkflowVersion"
     | "inboundReceiveMode"
-    | "warehouseGoodReceivedQty"
-    | "receivedQuantity"
-    | "requestedQuantity"
-    | "quantity"
   >
 ): boolean {
   if (!isPendingReceiveInventoryRequest(data)) return false;
-  const mode = String(data.inboundReceiveMode || "")
-    .trim()
-    .toLowerCase();
-  if (mode === "partial") return true;
-  return warehouseGoodReceivedQty(data as InventoryRequest) > 0;
+  return (
+    String(data.inboundReceiveMode || "")
+      .trim()
+      .toLowerCase() === "partial"
+  );
 }
 
 export function pendingReceiveItemFromRequest(

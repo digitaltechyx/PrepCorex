@@ -166,13 +166,27 @@ export async function healInboundReceivedQtyFromPutawayLogs(input: {
   const fulfillment = String(data.fulfillmentStatus ?? "")
     .trim()
     .toLowerCase();
+  const receiveMode = String(data.inboundReceiveMode ?? "normal")
+    .trim()
+    .toLowerCase();
+  const isPartialReceive = receiveMode === "partial";
   const closedByAdmin = Boolean(String(data.closedBy ?? "").trim());
+  // Only reopen accidental closes on *partial* workflow. Normal short receive
+  // (e.g. 90 of 100) is intentionally closed after putaway and must stay closed.
   const shouldReopen =
+    isPartialReceive &&
     data.inventoryType === "product" &&
     fulfillment === "closed" &&
     !closedByAdmin &&
     expected > 0 &&
     totals.good < expected;
+  // Heal can leave normal inbounds wrongly open after a short receive — close them.
+  const shouldCloseNormal =
+    !isPartialReceive &&
+    data.inventoryType === "product" &&
+    fulfillment === "open" &&
+    !closedByAdmin &&
+    totals.good + totals.damaged > 0;
 
   const patch: Record<string, unknown> = {};
   if (prevGood !== totals.good || prevDamaged !== totals.damaged) {
@@ -183,6 +197,11 @@ export async function healInboundReceivedQtyFromPutawayLogs(input: {
     patch.fulfillmentStatus = "open";
     patch.closedAt = deleteField();
     patch.closeReason = deleteField();
+  } else if (shouldCloseNormal) {
+    patch.fulfillmentStatus = "closed";
+    patch.closedAt = serverTimestamp();
+    patch.closeReason = "Normal inbound — closed after receive & putaway";
+    patch.receivingDate = serverTimestamp();
   }
   if (Object.keys(patch).length === 0) {
     return { ...totals, reopened: false };
