@@ -166,6 +166,22 @@ export async function deleteProofOfDeliveryFileClient(
   });
 }
 
+export async function renameProofOfDeliveryFileClient(
+  user: User,
+  fileId: string,
+  fileName: string
+): Promise<ProofOfDeliveryFile> {
+  const data = await podFetch<{ file: ProofOfDeliveryFile }>(
+    user,
+    `/api/proof-of-delivery/${encodeURIComponent(fileId)}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ fileName }),
+    }
+  );
+  return data.file;
+}
+
 export async function getProofOfDeliveryViewUrl(
   user: User,
   fileId: string

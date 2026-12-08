@@ -103,6 +103,12 @@ export function proofOfDeliveryFileUrl(fileId: string, idToken: string): string 
   return `/api/proof-of-delivery/${encodeURIComponent(fileId)}/file?${params.toString()}`;
 }
 
+/** Sanitize a display / Drive base name (same rules as upload-start). */
+export function sanitizeProofOfDeliveryDisplayName(raw: string): string {
+  const trimmed = String(raw || "").trim().slice(0, 180) || "file";
+  return trimmed.replace(/[^\w.\-()+ ]+/g, "_").slice(0, 100) || "file";
+}
+
 export function proofOfDeliveryKindLabel(kind: ProofOfDeliveryKind): string {
   if (kind === "image") return "Photo";
   if (kind === "video") return "Video";

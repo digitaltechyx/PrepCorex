@@ -21,7 +21,7 @@ import {
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
-import { detectCarrier } from "@/lib/carrier-detect";
+import { detectCarrier, extractAllTrackingNumbers } from "@/lib/carrier-detect";
 import { shippoCarrierSelectValue } from "@/lib/inbound-tracking";
 import { addInboundTrackingToRequests } from "@/lib/inbound-tracking-client";
 import { Loader2 } from "lucide-react";
@@ -62,9 +62,13 @@ export function AddInboundTrackingDialog({
     )
   );
 
+  const parsedPreview = extractAllTrackingNumbers(trackingNumber);
+
   function handleTrackingChange(value: string) {
     setTrackingNumber(value);
-    const detected = detectCarrier(value);
+    const numbers = extractAllTrackingNumbers(value);
+    const detectFrom = numbers[0] || value;
+    const detected = detectCarrier(detectFrom);
     if (detected) {
       setCarrier(shippoCarrierSelectValue(detected));
       setCarrierAuto(true);
@@ -76,9 +80,18 @@ export function AddInboundTrackingDialog({
 
   async function handleSubmit() {
     if (!user) return;
-    const tn = trackingNumber.trim();
-    if (!tn) {
+    const raw = trackingNumber.trim();
+    if (!raw) {
       toast({ title: "Tracking number required", variant: "destructive" });
+      return;
+    }
+    const numbers = extractAllTrackingNumbers(raw);
+    if (numbers.length === 0) {
+      toast({
+        title: "No tracking numbers found",
+        description: "Paste one or more numbers separated by comma or space.",
+        variant: "destructive",
+      });
       return;
     }
     if (targetRequestIds.length === 0) {
@@ -96,16 +109,20 @@ export function AddInboundTrackingDialog({
         userId,
         targetRequestIds.map((id) => ({
           requestId: id,
-          trackingNumber: tn,
+          trackingNumber: raw,
           carrier,
         }))
       );
+      const trackingLabel =
+        numbers.length === 1
+          ? numbers[0]
+          : `${numbers.length} tracking numbers`;
       toast({
         title: "Tracking added",
         description:
           targetRequestIds.length > 1
-            ? `Attached to ${targetRequestIds.length} inbound lines. Status refreshes every 3 hours.`
-            : "Status will refresh automatically every 3 hours.",
+            ? `Attached ${trackingLabel} to ${targetRequestIds.length} inbound lines. Status refreshes every 3 hours.`
+            : `${trackingLabel} saved. Status will refresh automatically every 3 hours.`,
       });
       setTrackingNumber("");
       setCarrier("usps");
@@ -129,18 +146,24 @@ export function AddInboundTrackingDialog({
         <DialogHeader className="pr-6 text-left">
           <DialogTitle className="text-base sm:text-lg">Add inbound tracking</DialogTitle>
           <DialogDescription className="break-words text-xs sm:text-sm">
-            {productName} — carrier status updates from Shippo every <strong>3 hours</strong>.
+            {productName} — paste one or many numbers (comma or space separated).
+            Carrier status updates from Shippo every <strong>3 hours</strong>.
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-3 py-2">
           <div className="space-y-1">
-            <Label>Tracking number</Label>
+            <Label>Tracking number(s)</Label>
             <Input
               value={trackingNumber}
               onChange={(e) => handleTrackingChange(e.target.value)}
-              placeholder="1Z999… / 9400…"
+              placeholder="1Z…, 1Z… or 1Z… 1Z…"
               className="font-mono"
             />
+            {parsedPreview.length > 0 ? (
+              <p className="text-[11px] text-muted-foreground">
+                Detected {parsedPreview.length}: {parsedPreview.join(" · ")}
+              </p>
+            ) : null}
           </div>
           <div className="space-y-1">
             <Label>Carrier</Label>
@@ -155,6 +178,11 @@ export function AddInboundTrackingDialog({
                 <SelectItem value="dhl">DHL</SelectItem>
               </SelectContent>
             </Select>
+            {parsedPreview.length > 1 ? (
+              <p className="text-[11px] text-muted-foreground">
+                Carrier is used as a fallback; each number is auto-detected when possible.
+              </p>
+            ) : null}
           </div>
         </div>
         <DialogFooter>

@@ -68,7 +68,7 @@ import {
 } from "@/lib/admin-pending-receive";
 import { InventoryRequestsManagement } from "@/components/admin/inventory-requests-management";
 import { ShipmentRequestsManagement } from "@/components/admin/shipment-requests-management";
-import { AddInboundTrackingDialog } from "@/components/inventory/add-inbound-tracking-dialog";
+import { InboundTrackingDetailDialog } from "@/components/inventory/inbound-tracking-detail-dialog";
 
 type NotificationType =
   | "shipment_request"
@@ -283,7 +283,13 @@ const TRACKING_STATUS_CLASS: Record<
   unknown: "bg-slate-100 text-slate-600 border-slate-200",
 };
 
-function InventoryRequestTrackingLines({ trackings }: { trackings: InboundTrackingEntry[] }) {
+function InventoryRequestTrackingLines({
+  trackings,
+  onOpenTracking,
+}: {
+  trackings: InboundTrackingEntry[];
+  onOpenTracking?: () => void;
+}) {
   if (!trackings.length) return null;
   return (
     <div className="flex flex-col gap-1.5 w-full">
@@ -294,7 +300,20 @@ function InventoryRequestTrackingLines({ trackings }: { trackings: InboundTracki
             key={t.id || t.trackingNumber}
             className="flex min-w-0 flex-wrap items-center gap-2 text-xs"
           >
-            <span className="min-w-0 break-all font-mono text-foreground">{t.trackingNumber}</span>
+            {onOpenTracking ? (
+              <button
+                type="button"
+                onClick={onOpenTracking}
+                className="min-w-0 break-all text-left font-mono text-blue-600 underline-offset-2 hover:underline"
+                title="View full tracking trail"
+              >
+                {t.trackingNumber}
+              </button>
+            ) : (
+              <span className="min-w-0 break-all font-mono text-foreground">
+                {t.trackingNumber}
+              </span>
+            )}
             <Badge
               variant="outline"
               className={cn(
@@ -465,10 +484,11 @@ export default function AdminNotificationsPage() {
   const [notificationPage, setNotificationPage] = useState(1);
   const [loading, setLoading] = useState(false);
   const [notificationsRefreshKey, setNotificationsRefreshKey] = useState(0);
-  const [addTrackingTarget, setAddTrackingTarget] = useState<{
+  const [inboundTrackingTarget, setInboundTrackingTarget] = useState<{
     userId: string;
     requestIds: string[];
     productName: string;
+    trackings: InboundTrackingEntry[];
   } | null>(null);
 
   const [shipmentRequests, setShipmentRequests] = useState<NotificationRow[]>([]);
@@ -1318,7 +1338,19 @@ export default function AdminNotificationsPage() {
                 {r.subtitle && <span className="w-full sm:w-auto">{r.subtitle}</span>}
               </div>
               {r.type === "inventory_request" && (r.inboundTrackings?.length ?? 0) > 0 ? (
-                <InventoryRequestTrackingLines trackings={r.inboundTrackings!} />
+                <InventoryRequestTrackingLines
+                  trackings={r.inboundTrackings!}
+                  onOpenTracking={() =>
+                    setInboundTrackingTarget({
+                      userId: r.userId,
+                      requestIds: r.inboundLineRequestIds || [],
+                      productName: r.title
+                        .replace(/^Inventory Request •\s*/i, "")
+                        .replace(/^Inbound Batch •\s*/i, "Batch: "),
+                      trackings: r.inboundTrackings || [],
+                    })
+                  }
+                />
               ) : null}
             </div>
             <div className="flex flex-col gap-2 sm:flex-row sm:shrink-0">
@@ -1328,15 +1360,20 @@ export default function AdminNotificationsPage() {
                   variant="outline"
                   className="w-full sm:w-auto min-h-[44px] sm:min-h-9 shrink-0 gap-1"
                   onClick={() =>
-                    setAddTrackingTarget({
+                    setInboundTrackingTarget({
                       userId: r.userId,
                       requestIds: r.inboundLineRequestIds || [],
-                      productName: r.title.replace(/^Inventory Request •\s*/i, "").replace(/^Inbound Batch •\s*/i, "Batch: "),
+                      productName: r.title
+                        .replace(/^Inventory Request •\s*/i, "")
+                        .replace(/^Inbound Batch •\s*/i, "Batch: "),
+                      trackings: r.inboundTrackings || [],
                     })
                   }
                 >
                   <Plus className="h-4 w-4" />
-                  Add tracking
+                  {(r.inboundTrackings?.length ?? 0) > 0
+                    ? "Update tracking"
+                    : "Add tracking"}
                 </Button>
               ) : null}
               {!isProcessComplete(r) ? (
@@ -1627,17 +1664,21 @@ export default function AdminNotificationsPage() {
         />
       ) : null}
 
-      {addTrackingTarget ? (
-        <AddInboundTrackingDialog
-          open={Boolean(addTrackingTarget)}
+      {inboundTrackingTarget ? (
+        <InboundTrackingDetailDialog
+          open={Boolean(inboundTrackingTarget)}
           onOpenChange={(open) => {
-            if (!open) setAddTrackingTarget(null);
+            if (!open) setInboundTrackingTarget(null);
           }}
-          userId={addTrackingTarget.userId}
-          requestIds={addTrackingTarget.requestIds}
-          productName={addTrackingTarget.productName}
-          onAdded={() => {
-            setAddTrackingTarget(null);
+          userId={inboundTrackingTarget.userId}
+          requestIds={inboundTrackingTarget.requestIds}
+          productName={inboundTrackingTarget.productName}
+          trackings={inboundTrackingTarget.trackings}
+          allowAdminEdit
+          onTrackingsUpdated={(next) => {
+            setInboundTrackingTarget((prev) =>
+              prev ? { ...prev, trackings: next } : prev
+            );
             setNotificationsRefreshKey((k) => k + 1);
           }}
         />

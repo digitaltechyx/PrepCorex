@@ -1,9 +1,13 @@
 import { Timestamp } from "firebase-admin/firestore";
 import { getAdminDb, getAdminFieldValue } from "@/lib/firebase-admin";
-import { detectCarrier } from "@/lib/carrier-detect";
+import { detectCarrier, extractAllTrackingNumbers } from "@/lib/carrier-detect";
 import { INBOUND_TRACKING_REFRESH_MS, isInboundTrackingDelivered, isInboundTrackingStale } from "@/lib/inbound-tracking";
 import { fetchCarrierTracking } from "@/lib/carrier-tracking-fetch";
-import type { InboundTrackingEntry, InventoryRequest } from "@/types";
+import type {
+  InboundTrackingEntry,
+  InventoryRequest,
+  OutboundShipmentTrackingEvent,
+} from "@/types";
 
 const INDEX_COLLECTION = "inboundTrackingIndex";
 
@@ -26,12 +30,30 @@ function indexDocId(userId: string, requestId: string, entryId: string) {
   return `${userId}__${requestId}__${entryId}`;
 }
 
+function parseTrackingHistory(raw: unknown): OutboundShipmentTrackingEvent[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((row) => {
+      if (!row || typeof row !== "object") return null;
+      const r = row as Record<string, unknown>;
+      return {
+        status: r.status != null ? String(r.status) : null,
+        statusLabel: r.statusLabel != null ? String(r.statusLabel) : null,
+        statusDetails: r.statusDetails != null ? String(r.statusDetails) : null,
+        statusDate: r.statusDate != null ? String(r.statusDate) : null,
+        location: r.location != null ? String(r.location) : null,
+      } satisfies OutboundShipmentTrackingEvent;
+    })
+    .filter((e): e is OutboundShipmentTrackingEvent => !!e);
+}
+
 function entryFromFirestore(raw: unknown): InboundTrackingEntry | null {
   if (!raw || typeof raw !== "object") return null;
   const o = raw as Record<string, unknown>;
   const id = typeof o.id === "string" ? o.id : "";
   const trackingNumber = typeof o.trackingNumber === "string" ? o.trackingNumber : "";
   if (!id || !trackingNumber) return null;
+  const trackingHistory = parseTrackingHistory(o.trackingHistory);
   return {
     id,
     trackingNumber,
@@ -43,6 +65,7 @@ function entryFromFirestore(raw: unknown): InboundTrackingEntry | null {
     lastStatusDetails: o.lastStatusDetails != null ? String(o.lastStatusDetails) : null,
     lastCheckedAt: o.lastCheckedAt as InboundTrackingEntry["lastCheckedAt"],
     lastError: o.lastError != null ? String(o.lastError) : null,
+    ...(trackingHistory.length > 0 ? { trackingHistory } : {}),
   };
 }
 
@@ -127,6 +150,9 @@ export async function refreshOneInboundTrackingEntry(
       lastError: result.error || "Failed to refresh",
       lastStatusLabel: result.statusLabel || entry.lastStatusLabel || null,
       lastStatusDetails: result.statusDetails ?? entry.lastStatusDetails ?? null,
+      ...(result.history?.length
+        ? { trackingHistory: result.history as OutboundShipmentTrackingEvent[] }
+        : {}),
     };
   }
 
@@ -138,7 +164,45 @@ export async function refreshOneInboundTrackingEntry(
     lastStatusLabel: result.statusLabel || null,
     lastStatusDetails: result.statusDetails ?? null,
     lastError: result.isUnknown ? result.error || result.statusDetails || "Not found" : null,
+    trackingHistory: (result.history || []) as OutboundShipmentTrackingEvent[],
   };
+}
+
+async function deleteIndexDocsForEntries(
+  userId: string,
+  requestId: string,
+  entries: InboundTrackingEntry[]
+) {
+  const db = getAdminDb();
+  await Promise.all(
+    entries.map((entry) =>
+      db.collection(INDEX_COLLECTION).doc(indexDocId(userId, requestId, entry.id)).delete()
+    )
+  );
+}
+
+async function buildFreshEntries(input: {
+  numbers: string[];
+  carrier?: string | null;
+  addedBy: string;
+  userId: string;
+}): Promise<InboundTrackingEntry[]> {
+  const out: InboundTrackingEntry[] = [];
+  for (const tn of input.numbers) {
+    const detected = detectCarrier(tn);
+    const carrier = input.carrier?.trim() || detected || "USPS";
+    const entryId = `trk_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    let entry: InboundTrackingEntry = {
+      id: entryId,
+      trackingNumber: tn,
+      carrier,
+      addedAt: trackingNow(),
+      addedBy: input.addedBy,
+    };
+    entry = await refreshOneInboundTrackingEntry(entry, input.userId);
+    out.push(entry);
+  }
+  return out;
 }
 
 export async function addInboundTracking(input: {
@@ -147,6 +211,8 @@ export async function addInboundTracking(input: {
   trackingNumber: string;
   carrier?: string | null;
   addedBy: string;
+  /** `merge` keeps existing numbers; `replace` overwrites the list. */
+  mode?: "merge" | "replace";
 }): Promise<InboundTrackingEntry[]> {
   const db = getAdminDb();
   const requestRef = db.doc(`users/${input.userId}/inventoryRequests/${input.requestId}`);
@@ -159,28 +225,48 @@ export async function addInboundTracking(input: {
     throw new Error("Tracking can only be added for pending or approved requests.");
   }
 
-  const tn = input.trackingNumber.trim();
-  if (!tn) throw new Error("Tracking number is required.");
+  const numbers = extractAllTrackingNumbers(input.trackingNumber);
+  if (numbers.length === 0) throw new Error("Tracking number is required.");
 
-  const detected = detectCarrier(tn);
-  const carrier = input.carrier?.trim() || detected || "USPS";
-
+  const mode = input.mode === "replace" ? "replace" : "merge";
   const existing = parseTrackingsField((data as { inboundTrackings?: unknown }).inboundTrackings);
-  if (existing.some((e) => e.trackingNumber.toLowerCase() === tn.toLowerCase())) {
-    throw new Error("This tracking number is already on the request.");
+
+  if (mode === "replace") {
+    const next = await buildFreshEntries({
+      numbers,
+      carrier: input.carrier,
+      addedBy: input.addedBy,
+      userId: input.userId,
+    });
+    const removed = existing.filter(
+      (e) => !next.some((n) => n.trackingNumber.toLowerCase() === e.trackingNumber.toLowerCase())
+    );
+    if (removed.length > 0) {
+      await deleteIndexDocsForEntries(input.userId, input.requestId, removed);
+    }
+    await persistTrackings(input.userId, input.requestId, next);
+    return next;
   }
 
-  const entryId = `trk_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-  let entry: InboundTrackingEntry = {
-    id: entryId,
-    trackingNumber: tn,
-    carrier,
-    addedAt: trackingNow(),
-    addedBy: input.addedBy,
-  };
+  const existingLower = new Set(
+    existing.map((e) => e.trackingNumber.toLowerCase())
+  );
+  const toAdd = numbers.filter((tn) => !existingLower.has(tn.toLowerCase()));
+  if (toAdd.length === 0) {
+    throw new Error(
+      numbers.length === 1
+        ? "This tracking number is already on the request."
+        : "All of these tracking numbers are already on the request."
+    );
+  }
 
-  entry = await refreshOneInboundTrackingEntry(entry, input.userId);
-  const trackings = [...existing, entry];
+  const fresh = await buildFreshEntries({
+    numbers: toAdd,
+    carrier: input.carrier,
+    addedBy: input.addedBy,
+    userId: input.userId,
+  });
+  const trackings = [...existing, ...fresh];
   await persistTrackings(input.userId, input.requestId, trackings);
   return trackings;
 }
@@ -200,7 +286,8 @@ export async function refreshInboundTrackingsForRequest(
 
   const updated: InboundTrackingEntry[] = [];
   for (const entry of trackings) {
-    if (isInboundTrackingDelivered(entry)) {
+    // Skip delivered on scheduled refresh (cost); force still refreshes so full trail can load.
+    if (!options?.force && isInboundTrackingDelivered(entry)) {
       updated.push(entry);
       continue;
     }

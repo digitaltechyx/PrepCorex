@@ -1078,6 +1078,7 @@ export function InventoryTable({
   const [trackingDetail, setTrackingDetail] = useState<{
     productName: string;
     trackings: InboundTrackingEntry[];
+    requestId?: string;
   } | null>(null);
   const [selectedBatch, setSelectedBatch] = useState<InboundBatch | null>(null);
   const [closedRequestsSheet, setClosedRequestsSheet] = useState<ClosedRequestMode | null>(null);
@@ -2703,9 +2704,12 @@ export function InventoryTable({
                         });
                       }}
                       onViewTracking={() => {
+                        const requestId =
+                          (item as any).requestId || (item as any).sourceRequestId;
                         setTrackingDetail({
                           productName: item.productName,
                           trackings: (item as any).inboundTrackings ?? [],
+                          requestId: requestId ? String(requestId) : undefined,
                         });
                       }}
                     />
@@ -3137,9 +3141,13 @@ export function InventoryTable({
                             });
                           }}
                           onViewTracking={() => {
+                            const requestId =
+                              (item as any).requestId ||
+                              (item as any).sourceRequestId;
                             setTrackingDetail({
                               productName: item.productName,
                               trackings: (item as any).inboundTrackings ?? [],
+                              requestId: requestId ? String(requestId) : undefined,
                             });
                           }}
                         />
@@ -3853,6 +3861,13 @@ export function InventoryTable({
         }}
         productName={trackingDetail?.productName ?? ""}
         trackings={trackingDetail?.trackings}
+        userId={effectiveUserId || undefined}
+        requestId={trackingDetail?.requestId}
+        onTrackingsUpdated={(next) => {
+          setTrackingDetail((prev) =>
+            prev ? { ...prev, trackings: next } : prev
+          );
+        }}
       />
 
       <InventoryClosedRequestsSheet

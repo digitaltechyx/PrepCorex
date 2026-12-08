@@ -988,17 +988,21 @@ export async function adminSaveOutboundTracking(input: {
 }
 
 /**
- * Replace courier tracking after dispatch (admin correction).
+ * Add or replace courier tracking after dispatch (admin correction).
  * Updates shipmentRequests + linked shipped docs, and reseeds outboundTrackings for Shippo.
+ * `mode: "merge"` keeps existing numbers; `"replace"` overwrites the list.
+ * Paste multiple numbers separated by comma or space.
  */
 export async function adminUpdateOutboundTrackingAfterDispatch(input: {
   clientUserId: string;
   shipmentRequestId: string;
   trackingNumber: string;
   operatorId?: string | null;
+  mode?: "replace" | "merge";
 }): Promise<{ trackingJoined: string; shippedDocsUpdated: number }> {
   const tracking = input.trackingNumber.trim();
   if (!tracking) throw new Error("Enter a tracking number.");
+  const mode = input.mode === "merge" ? "merge" : "replace";
 
   const requestRef = doc(
     db,
@@ -1013,27 +1017,53 @@ export async function adminUpdateOutboundTrackingAfterDispatch(input: {
   }
 
   const incoming = extractAllTrackingNumbers(tracking);
-  const numbers = [
+  const incomingNumbers = [
     ...new Set(
       incoming.length
         ? incoming
         : [normalizeCourierScan(tracking)].filter(Boolean)
     ),
   ];
-  if (numbers.length === 0) throw new Error("Enter a valid tracking number.");
+  if (incomingNumbers.length === 0) throw new Error("Enter a valid tracking number.");
+
+  const existingNumbers = extractAllTrackingNumbers(
+    String(data.warehouseCourierTracking || data.trackingNumber || "")
+  );
+  const numbers =
+    mode === "merge"
+      ? [...new Set([...existingNumbers, ...incomingNumbers])]
+      : incomingNumbers;
 
   const trackingJoined = numbers.join(", ");
   const now = Timestamp.now();
-  // Fresh seed only — clear prior Shippo status/history for replaced numbers.
-  const outboundTrackings = resolveOutboundShipmentTrackings({
-    warehouseCourierTracking: trackingJoined,
-  }).map((entry) => ({
-    id: entry.id,
-    trackingNumber: entry.trackingNumber,
-    carrier: entry.carrier ?? null,
-    addedAt: now,
-    addedBy: input.operatorId ?? null,
-  }));
+  const existingEntries = resolveOutboundShipmentTrackings(data as any);
+  const byTn = new Map(
+    existingEntries.map((entry) => [
+      String(entry.trackingNumber || "").trim().toUpperCase(),
+      entry,
+    ])
+  );
+
+  // Keep Shippo history for numbers we still have; seed only brand-new numbers.
+  const outboundTrackings = numbers.map((tn) => {
+    const key = tn.toUpperCase();
+    const prev = byTn.get(key);
+    if (prev && mode === "merge") {
+      return {
+        ...prev,
+        trackingNumber: tn,
+        carrier: prev.carrier ?? null,
+      };
+    }
+    // Replace mode (or new number on merge): fresh seed so client can refresh trail.
+    return {
+      id: prev?.id || `trk_${tn.replace(/\W+/g, "").slice(0, 24) || "trk"}`,
+      trackingNumber: tn,
+      carrier: prev?.carrier ?? null,
+      addedAt: now,
+      addedBy: input.operatorId ?? null,
+    };
+  });
 
   const batch = writeBatch(db);
   batch.update(requestRef, {

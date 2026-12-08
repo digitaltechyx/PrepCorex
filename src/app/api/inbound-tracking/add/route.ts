@@ -36,6 +36,7 @@ export async function POST(request: NextRequest) {
     const requestId = String(body.requestId || "").trim();
     const trackingNumber = String(body.trackingNumber || "").trim();
     const carrier = body.carrier != null ? String(body.carrier) : undefined;
+    const mode = body.mode === "replace" ? "replace" : "merge";
 
     if (!userId || !requestId || !trackingNumber) {
       return NextResponse.json(
@@ -55,6 +56,7 @@ export async function POST(request: NextRequest) {
       trackingNumber,
       carrier,
       addedBy: auth.uid,
+      mode,
     });
 
     return NextResponse.json({ success: true, inboundTrackings: trackings });

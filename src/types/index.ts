@@ -1263,6 +1263,15 @@ export interface InventoryChangeLog {
   at?: { seconds: number; nanoseconds: number } | string | Date;
 }
 
+/** One Shippo / carrier tracking_history event (inbound or outbound trail). */
+export interface OutboundShipmentTrackingEvent {
+  status?: string | null;
+  statusLabel?: string | null;
+  statusDetails?: string | null;
+  statusDate?: string | null;
+  location?: string | null;
+}
+
 /** Inbound shipment tracking (client → warehouse). Status refreshed every 3 hours via Shippo. */
 export interface InboundTrackingEntry {
   id: string;
@@ -1275,15 +1284,8 @@ export interface InboundTrackingEntry {
   lastStatusDetails?: string | null;
   lastCheckedAt?: { seconds: number; nanoseconds: number } | string | Date;
   lastError?: string | null;
-}
-
-/** One Shippo tracking_history event for outbound shipment trail. */
-export interface OutboundShipmentTrackingEvent {
-  status?: string | null;
-  statusLabel?: string | null;
-  statusDetails?: string | null;
-  statusDate?: string | null;
-  location?: string | null;
+  /** Carrier event trail (newest first). Same shape as outbound. */
+  trackingHistory?: OutboundShipmentTrackingEvent[];
 }
 
 /**

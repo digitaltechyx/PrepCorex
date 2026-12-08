@@ -9,7 +9,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { detectCarrier } from "@/lib/carrier-detect";
+import { detectCarrier, extractAllTrackingNumbers } from "@/lib/carrier-detect";
 import { shippoCarrierSelectValue } from "@/lib/inbound-tracking";
 import { useState } from "react";
 
@@ -37,9 +37,12 @@ export function InboundTrackingFields({
   idPrefix = "inbound-trk",
 }: Props) {
   const [carrierAuto, setCarrierAuto] = useState(false);
+  const parsedPreview = extractAllTrackingNumbers(value.trackingNumber);
 
   function handleTrackingChange(tn: string) {
-    const detected = detectCarrier(tn);
+    const numbers = extractAllTrackingNumbers(tn);
+    const detectFrom = numbers[0] || tn;
+    const detected = detectCarrier(detectFrom);
     if (detected) {
       onChange({ trackingNumber: tn, carrier: shippoCarrierSelectValue(detected) });
       setCarrierAuto(true);
@@ -59,15 +62,24 @@ export function InboundTrackingFields({
           htmlFor={`${idPrefix}-num`}
           className={compact ? "text-xs text-muted-foreground" : undefined}
         >
-          Tracking number (optional)
+          Tracking number(s) (optional)
         </Label>
         <Input
           id={`${idPrefix}-num`}
           value={value.trackingNumber}
           onChange={(e) => handleTrackingChange(e.target.value)}
-          placeholder="1Z999… / 9400…"
+          placeholder="1Z…, 1Z… or 1Z… 1Z…"
           className={`font-mono ${compact ? "h-10 rounded-lg" : "rounded-lg"}`}
         />
+        {parsedPreview.length > 1 ? (
+          <p className="text-[11px] text-muted-foreground">
+            Detected {parsedPreview.length}: {parsedPreview.join(" · ")}
+          </p>
+        ) : !compact ? (
+          <p className="text-[11px] text-muted-foreground">
+            Paste multiple numbers separated by comma or space.
+          </p>
+        ) : null}
       </div>
       <div className="space-y-1">
         <Label

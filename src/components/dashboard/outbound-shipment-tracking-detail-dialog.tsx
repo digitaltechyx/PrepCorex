@@ -9,12 +9,20 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/hooks/use-toast";
 import type { OutboundShipmentTrackingEntry } from "@/types";
 import { format } from "date-fns";
-import { toOutboundTrackingMillis } from "@/lib/outbound-shipment-tracking";
-import { Loader2, RefreshCw } from "lucide-react";
+import {
+  resolveOutboundShipmentTrackings,
+  toOutboundTrackingMillis,
+} from "@/lib/outbound-shipment-tracking";
+import { adminUpdateOutboundTrackingAfterDispatch } from "@/lib/admin-warehouse-override";
+import { extractAllTrackingNumbers } from "@/lib/carrier-detect";
+import { getCarrierTrackingUrl } from "@/lib/carrier-track-url";
+import { ExternalLink, Loader2, RefreshCw } from "lucide-react";
 
 function formatCheckedAt(entry: OutboundShipmentTrackingEntry): string {
   const ms = toOutboundTrackingMillis(entry.lastCheckedAt);
@@ -37,6 +45,8 @@ type Props = {
   clientUserId?: string | null;
   shippedId?: string | null;
   shipmentRequestId?: string | null;
+  /** Admin shipped/order view — show add / replace tracking controls. */
+  allowAdminEdit?: boolean;
   onTrackingsUpdated?: (trackings: OutboundShipmentTrackingEntry[]) => void;
 };
 
@@ -48,20 +58,30 @@ export function OutboundShipmentTrackingDetailDialog({
   clientUserId,
   shippedId,
   shipmentRequestId,
+  allowAdminEdit = false,
   onTrackingsUpdated,
 }: Props) {
   const { user } = useAuth();
   const { toast } = useToast();
   const [list, setList] = useState<OutboundShipmentTrackingEntry[]>(trackings ?? []);
   const [refreshing, setRefreshing] = useState(false);
+  const [adminInput, setAdminInput] = useState("");
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (open) setList(trackings ?? []);
+    if (open) {
+      setList(trackings ?? []);
+      setAdminInput("");
+    }
   }, [open, trackings]);
 
   const canRefresh = Boolean(
     user && clientUserId && (shippedId || shipmentRequestId) && list.length > 0
   );
+  const canAdminEdit = Boolean(
+    allowAdminEdit && user && clientUserId && shipmentRequestId
+  );
+  const parsedPreview = extractAllTrackingNumbers(adminInput);
 
   async function handleRefresh() {
     if (!user || !clientUserId || (!shippedId && !shipmentRequestId) || refreshing) {
@@ -111,6 +131,50 @@ export function OutboundShipmentTrackingDetailDialog({
     }
   }
 
+  async function handleAdminSave(mode: "merge" | "replace") {
+    if (!user || !clientUserId || !shipmentRequestId || saving) return;
+    const raw = adminInput.trim();
+    if (!raw) {
+      toast({
+        variant: "destructive",
+        title: "Enter tracking",
+        description: "Paste one or more tracking numbers (comma or space separated).",
+      });
+      return;
+    }
+    setSaving(true);
+    try {
+      const result = await adminUpdateOutboundTrackingAfterDispatch({
+        clientUserId,
+        shipmentRequestId,
+        trackingNumber: raw,
+        operatorId: user.uid,
+        mode,
+      });
+      const next = resolveOutboundShipmentTrackings({
+        warehouseCourierTracking: result.trackingJoined,
+      });
+      setList(next);
+      onTrackingsUpdated?.(next);
+      setAdminInput("");
+      toast({
+        title: mode === "merge" ? "Tracking added" : "Tracking updated",
+        description:
+          result.shippedDocsUpdated > 0
+            ? `Saved ${result.trackingJoined}. Linked shipped row(s) updated.`
+            : `Saved ${result.trackingJoined}.`,
+      });
+    } catch (e) {
+      toast({
+        variant: "destructive",
+        title: "Could not save tracking",
+        description: e instanceof Error ? e.message : "Please try again.",
+      });
+    } finally {
+      setSaving(false);
+    }
+  }
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
@@ -129,7 +193,7 @@ export function OutboundShipmentTrackingDetailDialog({
                 variant="outline"
                 size="sm"
                 className="shrink-0"
-                disabled={refreshing}
+                disabled={refreshing || saving}
                 onClick={() => void handleRefresh()}
               >
                 {refreshing ? (
@@ -142,6 +206,59 @@ export function OutboundShipmentTrackingDetailDialog({
             ) : null}
           </div>
         </DialogHeader>
+
+        {canAdminEdit ? (
+          <div className="space-y-2 rounded-md border border-violet-200 bg-violet-50/50 p-3 dark:border-violet-900 dark:bg-violet-950/20">
+            <Label htmlFor="admin-multi-tracking" className="text-sm font-medium">
+              Add or update tracking
+            </Label>
+            <p className="text-xs text-muted-foreground">
+              Paste one or many numbers. Separate with a comma or space.{" "}
+              <strong>Add</strong> keeps existing numbers; <strong>Replace</strong>{" "}
+              overwrites the list.
+            </p>
+            <Input
+              id="admin-multi-tracking"
+              className="font-mono text-sm"
+              value={adminInput}
+              disabled={saving}
+              placeholder="1Z…, 1Z… or 1Z… 1Z…"
+              onChange={(e) => setAdminInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  void handleAdminSave("merge");
+                }
+              }}
+            />
+            {parsedPreview.length > 0 ? (
+              <p className="text-[11px] text-muted-foreground">
+                Detected {parsedPreview.length}: {parsedPreview.join(" · ")}
+              </p>
+            ) : null}
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                size="sm"
+                disabled={saving || !adminInput.trim()}
+                onClick={() => void handleAdminSave("merge")}
+              >
+                {saving ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : null}
+                Add tracking
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={saving || !adminInput.trim()}
+                onClick={() => void handleAdminSave("replace")}
+              >
+                Replace tracking
+              </Button>
+            </div>
+          </div>
+        ) : null}
+
         {list.length === 0 ? (
           <p className="text-sm text-muted-foreground py-4">No tracking numbers on file.</p>
         ) : (
@@ -171,20 +288,27 @@ export function OutboundShipmentTrackingDetailDialog({
                     {t.lastError ? (
                       <p className="text-xs text-destructive">{t.lastError}</p>
                     ) : null}
-                    {/^TBA/i.test(t.trackingNumber) ||
-                    String(t.carrier || "").toLowerCase().includes("amazon") ? (
-                      <a
-                        href={`https://www.amazon.com/progress-tracker/package/ref=ppx_yo_dt_b_track_package?_encoding=UTF8&trackingNumber=${encodeURIComponent(t.trackingNumber)}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-xs text-blue-600 underline"
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-8 gap-1.5"
+                        onClick={() => {
+                          const url = getCarrierTrackingUrl(
+                            t.trackingNumber,
+                            t.carrier
+                          );
+                          if (url) window.open(url, "_blank", "noopener,noreferrer");
+                        }}
                       >
-                        Open on Amazon tracker
-                      </a>
-                    ) : null}
-                    <p className="text-xs text-muted-foreground">
-                      Last checked: {formatCheckedAt(t)}
-                    </p>
+                        Track on carrier site
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </Button>
+                      <p className="text-xs text-muted-foreground">
+                        Last checked: {formatCheckedAt(t)}
+                      </p>
+                    </div>
                   </div>
                   <div>
                     <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">

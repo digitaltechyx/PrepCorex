@@ -2096,6 +2096,7 @@ export function ShippedTable({
         clientUserId={clientUserId}
         shippedId={trackingDialog?.shippedId}
         shipmentRequestId={trackingDialog?.shipmentRequestId}
+        allowAdminEdit={isAdminView}
         onTrackingsUpdated={(next) => {
           setTrackingDialog((prev) => (prev ? { ...prev, trackings: next } : prev));
         }}

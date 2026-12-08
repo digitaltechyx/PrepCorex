@@ -18,6 +18,7 @@ import {
 import { Loader2, Download, Package, ExternalLink, Filter, RotateCcw, FileText } from "lucide-react";
 import type { LabelPurchase, LabelRefundRequest } from "@/types";
 import { getBuyLabelRateDisplay } from "@/lib/buy-label-rate-display";
+import { getCarrierTrackingUrl } from "@/lib/carrier-track-url";
 import {
   canRequestLabelRefund,
   formatLabelRefundCountdown,
@@ -201,24 +202,8 @@ function isShipBestPurchase(label: LabelPurchase): boolean {
 }
 
 function handleTrackShipment(trackingNumber: string, provider: string) {
-  let trackingUrl = "";
-  switch (provider.toLowerCase()) {
-    case "usps":
-      trackingUrl = `https://tools.usps.com/go/TrackConfirmAction?tLabels=${trackingNumber}`;
-      break;
-    case "ups":
-      trackingUrl = `https://www.ups.com/track?tracknum=${trackingNumber}`;
-      break;
-    case "fedex":
-      trackingUrl = `https://www.fedex.com/fedextrack/?trknbr=${trackingNumber}`;
-      break;
-    case "dhl":
-      trackingUrl = `https://www.dhl.com/en/express/tracking.html?AWB=${trackingNumber}`;
-      break;
-    default:
-      trackingUrl = `https://www.google.com/search?q=track+${trackingNumber}`;
-  }
-  window.open(trackingUrl, "_blank");
+  const trackingUrl = getCarrierTrackingUrl(trackingNumber, provider);
+  if (trackingUrl) window.open(trackingUrl, "_blank", "noopener,noreferrer");
 }
 
 function formatLabelDate(label: LabelPurchase): string {

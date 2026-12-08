@@ -47,6 +47,7 @@ import {
   validateProofOfDeliveryFile,
   type ProofOfDeliveryFile,
 } from "@/lib/proof-of-delivery";
+import { ProofOfDeliveryFileName } from "@/components/dashboard/proof-of-delivery-file-name";
 import type { WarehouseDoc } from "@/types";
 
 type Props = {
@@ -575,7 +576,20 @@ export function InboundEvidenceDialog({
                   <li key={file.id} className="rounded-md border text-sm">
                     <div className="flex items-start justify-between gap-2 p-2">
                       <div className="min-w-0 space-y-1">
-                        <p className="font-medium truncate">{file.fileName}</p>
+                        <ProofOfDeliveryFileName
+                          file={file}
+                          canRename={canUpload}
+                          onRenamed={(updated) => {
+                            setFiles((prev) =>
+                              prev.map((f) => (f.id === updated.id ? updated : f))
+                            );
+                            setViewing((prev) =>
+                              prev?.file.id === updated.id
+                                ? { ...prev, file: updated }
+                                : prev
+                            );
+                          }}
+                        />
                         <div className="flex flex-wrap items-center gap-1.5">
                           <Badge variant="outline" className="text-[10px]">
                             {proofOfDeliveryKindLabel(file.kind)}

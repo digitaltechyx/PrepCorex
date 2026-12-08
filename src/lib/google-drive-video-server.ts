@@ -200,3 +200,33 @@ export async function startGoogleDriveResumableVideoUpload(input: {
   if (!uploadUrl) throw new Error("Google Drive did not return a resumable upload URL");
   return uploadUrl;
 }
+
+/** Rename an existing Drive file (metadata only). */
+export async function renameGoogleDriveFile(
+  driveFileId: string,
+  newName: string
+): Promise<void> {
+  const id = String(driveFileId || "").trim();
+  const name = String(newName || "").trim();
+  if (!id || !name) return;
+  const { drive } = await getGoogleDriveClient();
+  await drive.files.update({
+    fileId: id,
+    requestBody: { name },
+    fields: "id,name",
+  });
+}
+
+/**
+ * Keep the upload timestamp prefix on Drive filenames when present
+ * (`2026-03-09T12-34-56-789Z_original.ext` → same stamp + new base).
+ */
+export function driveFileNameWithPreservedStamp(
+  existingDriveNameOrPath: string | null | undefined,
+  newSafeBase: string
+): string {
+  const base = String(existingDriveNameOrPath || "").split("/").pop() || "";
+  const match = base.match(/^(\d{4}-\d{2}-\d{2}T[\d\-]+Z_)(.*)$/);
+  if (match) return `${match[1]}${newSafeBase}`;
+  return newSafeBase;
+}

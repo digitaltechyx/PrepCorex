@@ -141,7 +141,8 @@ function collectCandidates(compact: string): TrackingCandidate[] {
 
 /**
  * Split one pasted/scanned blob into every distinct carrier tracking number.
- * Handles comma/space lists and concatenated UPS labels (1Z…1Z…).
+ * Handles comma / semicolon / newline lists, space-separated complete numbers,
+ * and concatenated UPS labels (1Z…1Z…).
  */
 export function extractAllTrackingNumbers(raw: string): string[] {
   const text = String(raw ?? "").trim();
@@ -156,15 +157,9 @@ export function extractAllTrackingNumbers(raw: string): string[] {
     out.push(tn);
   };
 
-  const chunks = text
-    .split(/[\n\r,;|]+/)
-    .map((c) => c.trim())
-    .filter(Boolean);
-  const sources = chunks.length > 1 ? chunks : [text];
-
-  for (const source of sources) {
+  const absorbSource = (source: string) => {
     const compact = compactTrackingPayload(source);
-    if (!compact) continue;
+    if (!compact) return;
     const candidates = collectCandidates(compact);
     if (candidates.length > 0) {
       // Prefer unique trackings from this chunk (not only the top-ranked one).
@@ -175,10 +170,39 @@ export function extractAllTrackingNumbers(raw: string): string[] {
         if (!prev || c.rank > prev.rank) uniqueInChunk.set(key, c);
       }
       for (const c of uniqueInChunk.values()) add(c.tracking);
-      continue;
+      return;
     }
     const single = normalizeTrackingScan(source);
     if (single) add(single);
+  };
+
+  const delimChunks = text
+    .split(/[\n\r,;|]+/)
+    .map((c) => c.trim())
+    .filter(Boolean);
+  const sources = delimChunks.length > 1 ? delimChunks : [text];
+
+  for (const source of sources) absorbSource(source);
+
+  // Space-separated complete numbers (e.g. "1Z… 1Z…") when comma split found little.
+  // Do not break a single FedEx human-readable ID that contains spaces.
+  const spaceParts = text.split(/\s+/).map((p) => p.trim()).filter(Boolean);
+  if (spaceParts.length > 1) {
+    const spaceFound: string[] = [];
+    let allPartsLookComplete = true;
+    for (const part of spaceParts) {
+      const found = extractAllTrackingNumbersStrictChunk(part);
+      if (found.length === 0) {
+        allPartsLookComplete = false;
+        break;
+      }
+      spaceFound.push(...found);
+    }
+    if (allPartsLookComplete && spaceFound.length > out.length) {
+      out.length = 0;
+      seen.clear();
+      for (const tn of spaceFound) add(tn);
+    }
   }
 
   if (out.length === 0) {
@@ -186,6 +210,26 @@ export function extractAllTrackingNumbers(raw: string): string[] {
     if (single) add(single);
   }
   return out;
+}
+
+/** Parse one whitespace-free (or single-token) chunk without recursing into space-split. */
+function extractAllTrackingNumbersStrictChunk(source: string): string[] {
+  const text = String(source ?? "").trim();
+  if (!text) return [];
+  const compact = compactTrackingPayload(text);
+  if (!compact) return [];
+  const candidates = collectCandidates(compact);
+  if (candidates.length > 0) {
+    const uniqueInChunk = new Map<string, TrackingCandidate>();
+    for (const c of candidates) {
+      const key = c.tracking.toUpperCase();
+      const prev = uniqueInChunk.get(key);
+      if (!prev || c.rank > prev.rank) uniqueInChunk.set(key, c);
+    }
+    return [...uniqueInChunk.values()].map((c) => c.tracking.toUpperCase());
+  }
+  const single = normalizeTrackingScan(text);
+  return single ? [single.toUpperCase()] : [];
 }
 
 export function normalizeTrackingScan(raw: string): string {

@@ -206,6 +206,7 @@ export function InventoryRequestsManagement({
   const [trackingDetail, setTrackingDetail] = useState<{
     productName: string;
     trackings: InboundTrackingEntry[];
+    requestIds?: string[];
   } | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [statusFilter, setStatusFilter] = useState<string>("all");
@@ -1127,6 +1128,13 @@ export function InventoryRequestsManagement({
         }}
         productName={trackingDetail?.productName || ""}
         trackings={trackingDetail?.trackings}
+        userId={userId || undefined}
+        requestIds={trackingDetail?.requestIds}
+        onTrackingsUpdated={(next) => {
+          setTrackingDetail((prev) =>
+            prev ? { ...prev, trackings: next } : prev
+          );
+        }}
       />
     </>
   );
@@ -1415,6 +1423,7 @@ export function InventoryRequestsManagement({
                               setTrackingDetail({
                                 productName: request.productName || "Inbound request",
                                 trackings: requestTrackings,
+                                requestIds: request.id ? [request.id] : undefined,
                               })
                             }
                           />
@@ -1494,6 +1503,15 @@ export function InventoryRequestsManagement({
                                       batch.totalLines === 1 ? "" : "s"
                                     }`,
                                     trackings: batchTrackings,
+                                    requestIds: requests
+                                      .filter(
+                                        (r) =>
+                                          String(
+                                            (r as InventoryRequest & { batchId?: string })
+                                              .batchId || ""
+                                          ) === batch.id && r.id
+                                      )
+                                      .map((r) => r.id as string),
                                   })
                               : undefined
                           }
@@ -1593,6 +1611,7 @@ export function InventoryRequestsManagement({
                                   setTrackingDetail({
                                     productName: request.productName || "Inbound request",
                                     trackings: requestTrackings,
+                                    requestIds: request.id ? [request.id] : undefined,
                                   })
                               : undefined
                           }
