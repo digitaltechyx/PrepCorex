@@ -78,8 +78,9 @@ export function OutboundShipmentTrackingDetailDialog({
   const canRefresh = Boolean(
     user && clientUserId && (shippedId || shipmentRequestId) && list.length > 0
   );
+  // Warehouse outbound uses shipmentRequestId; DTC quick-fulfill often only has shippedId.
   const canAdminEdit = Boolean(
-    allowAdminEdit && user && clientUserId && shipmentRequestId
+    allowAdminEdit && user && clientUserId && (shipmentRequestId || shippedId)
   );
   const parsedPreview = extractAllTrackingNumbers(adminInput);
 
@@ -132,7 +133,8 @@ export function OutboundShipmentTrackingDetailDialog({
   }
 
   async function handleAdminSave(mode: "merge" | "replace") {
-    if (!user || !clientUserId || !shipmentRequestId || saving) return;
+    if (!user || !clientUserId || saving) return;
+    if (!shipmentRequestId && !shippedId) return;
     const raw = adminInput.trim();
     if (!raw) {
       toast({
@@ -146,7 +148,8 @@ export function OutboundShipmentTrackingDetailDialog({
     try {
       const result = await adminUpdateOutboundTrackingAfterDispatch({
         clientUserId,
-        shipmentRequestId,
+        shipmentRequestId: shipmentRequestId || null,
+        shippedId: shippedId || null,
         trackingNumber: raw,
         operatorId: user.uid,
         mode,

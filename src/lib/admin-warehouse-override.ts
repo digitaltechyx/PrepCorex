@@ -987,56 +987,14 @@ export async function adminSaveOutboundTracking(input: {
   });
 }
 
-/**
- * Add or replace courier tracking after dispatch (admin correction).
- * Updates shipmentRequests + linked shipped docs, and reseeds outboundTrackings for Shippo.
- * `mode: "merge"` keeps existing numbers; `"replace"` overwrites the list.
- * Paste multiple numbers separated by comma or space.
- */
-export async function adminUpdateOutboundTrackingAfterDispatch(input: {
-  clientUserId: string;
-  shipmentRequestId: string;
-  trackingNumber: string;
+function buildOutboundTrackingsForAdminUpdate(input: {
+  existingData: Record<string, unknown>;
+  numbers: string[];
+  mode: "merge" | "replace";
   operatorId?: string | null;
-  mode?: "replace" | "merge";
-}): Promise<{ trackingJoined: string; shippedDocsUpdated: number }> {
-  const tracking = input.trackingNumber.trim();
-  if (!tracking) throw new Error("Enter a tracking number.");
-  const mode = input.mode === "merge" ? "merge" : "replace";
-
-  const requestRef = doc(
-    db,
-    `users/${input.clientUserId}/shipmentRequests`,
-    input.shipmentRequestId
-  );
-  const snap = await getDoc(requestRef);
-  if (!snap.exists()) throw new Error("Shipment request not found.");
-  const data = snap.data() as Record<string, unknown>;
-  if (dispatchStatusFromRequest(data) !== "dispatched") {
-    throw new Error("Order is not dispatched yet. Use Save tracking before dispatch.");
-  }
-
-  const incoming = extractAllTrackingNumbers(tracking);
-  const incomingNumbers = [
-    ...new Set(
-      incoming.length
-        ? incoming
-        : [normalizeCourierScan(tracking)].filter(Boolean)
-    ),
-  ];
-  if (incomingNumbers.length === 0) throw new Error("Enter a valid tracking number.");
-
-  const existingNumbers = extractAllTrackingNumbers(
-    String(data.warehouseCourierTracking || data.trackingNumber || "")
-  );
-  const numbers =
-    mode === "merge"
-      ? [...new Set([...existingNumbers, ...incomingNumbers])]
-      : incomingNumbers;
-
-  const trackingJoined = numbers.join(", ");
+}) {
   const now = Timestamp.now();
-  const existingEntries = resolveOutboundShipmentTrackings(data as any);
+  const existingEntries = resolveOutboundShipmentTrackings(input.existingData as any);
   const byTn = new Map(
     existingEntries.map((entry) => [
       String(entry.trackingNumber || "").trim().toUpperCase(),
@@ -1045,10 +1003,10 @@ export async function adminUpdateOutboundTrackingAfterDispatch(input: {
   );
 
   // Keep Shippo history for numbers we still have; seed only brand-new numbers.
-  const outboundTrackings = numbers.map((tn) => {
+  return input.numbers.map((tn) => {
     const key = tn.toUpperCase();
     const prev = byTn.get(key);
-    if (prev && mode === "merge") {
+    if (prev && input.mode === "merge") {
       return {
         ...prev,
         trackingNumber: tn,
@@ -1064,6 +1022,102 @@ export async function adminUpdateOutboundTrackingAfterDispatch(input: {
       addedBy: input.operatorId ?? null,
     };
   });
+}
+
+function parseAdminTrackingNumbers(raw: string): string[] {
+  const incoming = extractAllTrackingNumbers(raw);
+  return [
+    ...new Set(
+      incoming.length ? incoming : [normalizeCourierScan(raw)].filter(Boolean)
+    ),
+  ];
+}
+
+/**
+ * Add or replace courier tracking after dispatch (admin correction).
+ * Prefer shipmentRequestId (warehouse outbound). For DTC quick-fulfill (Shopify/eBay)
+ * there is often only a shipped doc — pass shippedId instead.
+ * `mode: "merge"` keeps existing numbers; `"replace"` overwrites the list.
+ * Paste multiple numbers separated by comma or space.
+ */
+export async function adminUpdateOutboundTrackingAfterDispatch(input: {
+  clientUserId: string;
+  shipmentRequestId?: string | null;
+  shippedId?: string | null;
+  trackingNumber: string;
+  operatorId?: string | null;
+  mode?: "replace" | "merge";
+}): Promise<{ trackingJoined: string; shippedDocsUpdated: number }> {
+  const tracking = input.trackingNumber.trim();
+  if (!tracking) throw new Error("Enter a tracking number.");
+  const mode = input.mode === "merge" ? "merge" : "replace";
+  const shipmentRequestId = String(input.shipmentRequestId || "").trim();
+  const shippedId = String(input.shippedId || "").trim();
+  if (!shipmentRequestId && !shippedId) {
+    throw new Error("shipmentRequestId or shippedId is required.");
+  }
+
+  const incomingNumbers = parseAdminTrackingNumbers(tracking);
+  if (incomingNumbers.length === 0) throw new Error("Enter a valid tracking number.");
+
+  // DTC / marketplace quick-fulfill: update the shipped row directly.
+  if (!shipmentRequestId) {
+    const shippedRef = doc(db, `users/${input.clientUserId}/shipped`, shippedId);
+    const shippedSnap = await getDoc(shippedRef);
+    if (!shippedSnap.exists()) throw new Error("Shipped order not found.");
+    const data = shippedSnap.data() as Record<string, unknown>;
+    const existingNumbers = extractAllTrackingNumbers(
+      String(data.warehouseCourierTracking || data.trackingNumber || "")
+    );
+    const numbers =
+      mode === "merge"
+        ? [...new Set([...existingNumbers, ...incomingNumbers])]
+        : incomingNumbers;
+    const trackingJoined = numbers.join(", ");
+    const outboundTrackings = buildOutboundTrackingsForAdminUpdate({
+      existingData: data,
+      numbers,
+      mode,
+      operatorId: input.operatorId,
+    });
+    await updateDoc(shippedRef, {
+      warehouseCourierTracking: trackingJoined,
+      trackingNumber: trackingJoined,
+      outboundTrackings,
+      warehouseCourierTrackingUpdatedAt: serverTimestamp(),
+      warehouseCourierTrackingUpdatedBy: input.operatorId ?? null,
+      updatedAt: serverTimestamp(),
+    });
+    return { trackingJoined, shippedDocsUpdated: 1 };
+  }
+
+  const requestRef = doc(
+    db,
+    `users/${input.clientUserId}/shipmentRequests`,
+    shipmentRequestId
+  );
+  const snap = await getDoc(requestRef);
+  if (!snap.exists()) throw new Error("Shipment request not found.");
+  const data = snap.data() as Record<string, unknown>;
+  if (dispatchStatusFromRequest(data) !== "dispatched") {
+    throw new Error("Order is not dispatched yet. Use Save tracking before dispatch.");
+  }
+
+  const existingNumbers = extractAllTrackingNumbers(
+    String(data.warehouseCourierTracking || data.trackingNumber || "")
+  );
+  const numbers =
+    mode === "merge"
+      ? [...new Set([...existingNumbers, ...incomingNumbers])]
+      : incomingNumbers;
+
+  const trackingJoined = numbers.join(", ");
+  const outboundTrackings = buildOutboundTrackingsForAdminUpdate({
+    existingData: data,
+    numbers,
+    mode,
+    operatorId: input.operatorId,
+  });
 
   const batch = writeBatch(db);
   batch.update(requestRef, {
@@ -1075,24 +1129,30 @@ export async function adminUpdateOutboundTrackingAfterDispatch(input: {
   });
 
   let shippedDocsUpdated = 0;
+  const shippedIdsToUpdate = new Set<string>();
+  if (shippedId) shippedIdsToUpdate.add(shippedId);
   try {
     const shippedSnap = await getDocs(
       query(
         collection(db, `users/${input.clientUserId}/shipped`),
-        where("shipmentRequestId", "==", input.shipmentRequestId)
+        where("shipmentRequestId", "==", shipmentRequestId)
       )
     );
     for (const shippedDoc of shippedSnap.docs) {
-      batch.update(shippedDoc.ref, {
-        warehouseCourierTracking: trackingJoined,
-        trackingNumber: trackingJoined,
-        outboundTrackings,
-        updatedAt: serverTimestamp(),
-      });
-      shippedDocsUpdated += 1;
+      shippedIdsToUpdate.add(shippedDoc.id);
     }
   } catch {
-    // Index may be missing — leave request updated; client refresh still seeds from request.
+    // Index may be missing — still update explicit shippedId if provided.
+  }
+
+  for (const id of shippedIdsToUpdate) {
+    batch.update(doc(db, `users/${input.clientUserId}/shipped`, id), {
+      warehouseCourierTracking: trackingJoined,
+      trackingNumber: trackingJoined,
+      outboundTrackings,
+      updatedAt: serverTimestamp(),
+    });
+    shippedDocsUpdated += 1;
   }
 
   await batch.commit();

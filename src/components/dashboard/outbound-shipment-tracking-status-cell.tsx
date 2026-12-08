@@ -19,33 +19,57 @@ const VARIANT_CLASS = {
 type Props = {
   trackings?: OutboundShipmentTrackingEntry[] | null;
   onViewTracking?: () => void;
+  /** Admin: open dialog to add tracking even when none on file. */
+  allowAddTracking?: boolean;
 };
 
 export function OutboundShipmentTrackingStatusCell({
   trackings,
   onViewTracking,
+  allowAddTracking = false,
 }: Props) {
   const summary = summarizeOutboundShipmentTrackings(trackings);
   const hasTracking = (trackings?.length ?? 0) > 0;
+  const showOpen = Boolean(onViewTracking && (hasTracking || allowAddTracking));
 
   return (
     <div className="flex flex-col items-center gap-1">
-      <Badge
-        variant="outline"
-        className={cn(
-          "text-[10px] font-medium whitespace-nowrap",
-          VARIANT_CLASS[summary.variant]
-        )}
-      >
-        {summary.label}
-      </Badge>
-      {hasTracking && onViewTracking ? (
+      {showOpen && !hasTracking ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className={cn(
+            "h-7 rounded-full border px-2.5 text-[10px] font-medium",
+            VARIANT_CLASS.none
+          )}
+          title="Add tracking number"
+          onClick={onViewTracking}
+        >
+          No tracking · Add
+        </Button>
+      ) : (
+        <Badge
+          variant="outline"
+          className={cn(
+            "text-[10px] font-medium whitespace-nowrap",
+            VARIANT_CLASS[summary.variant],
+            showOpen && hasTracking ? "cursor-pointer" : null
+          )}
+          onClick={showOpen && hasTracking ? onViewTracking : undefined}
+          role={showOpen && hasTracking ? "button" : undefined}
+          title={showOpen && hasTracking ? "View / update tracking" : undefined}
+        >
+          {summary.label}
+        </Badge>
+      )}
+      {showOpen && hasTracking ? (
         <Button
           type="button"
           variant="ghost"
           size="icon"
           className="h-7 w-7"
-          title="View full tracking trail"
+          title="View / update tracking"
           onClick={onViewTracking}
         >
           <Eye className="h-3.5 w-3.5" />

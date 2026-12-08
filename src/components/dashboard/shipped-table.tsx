@@ -107,16 +107,33 @@ function proofOfDeliveryIds(item: {
   requestId?: string;
   shipmentRequestId?: string | null;
   shippedDocId?: string | null;
+  shippedDocIds?: string[] | null;
   id?: string;
   isRequest?: boolean;
 }): { shipmentRequestId: string | null; shippedId: string | null } {
-  const shipmentRequestId = String(item.requestId || item.shipmentRequestId || "").trim() || null;
+  const rawId = String(item.id || "").trim();
+  let shipmentRequestId =
+    String(item.requestId || item.shipmentRequestId || "").trim() || null;
+  // Fallback rows / grouped shipped rows encode the request on the display id.
+  if (!shipmentRequestId && rawId.startsWith("shipped-req-")) {
+    shipmentRequestId = rawId.replace(/^shipped-req-/, "") || null;
+  }
+  if (!shipmentRequestId && rawId.startsWith("request-")) {
+    shipmentRequestId = rawId.replace(/^request-/, "") || null;
+  }
+  if (!shipmentRequestId && rawId.startsWith("dispatch-fallback-")) {
+    shipmentRequestId = rawId.replace(/^dispatch-fallback-/, "") || null;
+  }
+
+  const fromDocIds = Array.isArray(item.shippedDocIds)
+    ? String(item.shippedDocIds[0] || "").trim()
+    : "";
   const shippedId = item.isRequest
     ? null
     : String(item.shippedDocId || "").trim() ||
-      (String(item.id || "").startsWith("shipped-doc-")
-        ? String(item.id).replace(/^shipped-doc-/, "")
-        : null);
+      fromDocIds ||
+      (rawId.startsWith("shipped-doc-") ? rawId.replace(/^shipped-doc-/, "") : null) ||
+      null;
   return { shipmentRequestId, shippedId };
 }
 
@@ -928,7 +945,10 @@ export function ShippedTable({
           ...convertRequestToDisplay(req, "Shipped"),
           date: dispatchDate,
           status: "Shipped" as const,
+          // Keep request id so admin can add tracking when no shipped doc exists yet.
           isRequest: false,
+          requestId: req.id,
+          shipmentRequestId: req.id,
           rowKey: `dispatch-fallback-${req.id}`,
         });
       });
@@ -1537,14 +1557,21 @@ export function ShippedTable({
                   )}
                   {(() => {
                     const trackings = trackingsForShippedRow(item as any);
-                    if (trackings.length === 0) return null;
+                    const ids = proofOfDeliveryIds(item as any);
+                    const canOpenTracking =
+                      trackings.length > 0 ||
+                      (isAdminView && Boolean(ids.shippedId || ids.shipmentRequestId));
+                    if (!canOpenTracking) return null;
                     return (
                       <div className="mt-2">
                         <div className="text-xs text-muted-foreground mb-1">Tracking</div>
                         <OutboundShipmentTrackingStatusCell
                           trackings={trackings}
+                          allowAddTracking={
+                            isAdminView &&
+                            Boolean(ids.shippedId || ids.shipmentRequestId)
+                          }
                           onViewTracking={() => {
-                            const ids = proofOfDeliveryIds(item as any);
                             setTrackingDialog({
                               productName: String(item.productName || "Shipment"),
                               trackings,
@@ -1947,11 +1974,15 @@ export function ShippedTable({
                       <TableCell className="text-center align-middle">
                         {(() => {
                           const trackings = trackingsForShippedRow(item as any);
+                          const ids = proofOfDeliveryIds(item as any);
                           return (
                             <OutboundShipmentTrackingStatusCell
                               trackings={trackings}
+                              allowAddTracking={
+                                isAdminView &&
+                                Boolean(ids.shippedId || ids.shipmentRequestId)
+                              }
                               onViewTracking={() => {
-                                const ids = proofOfDeliveryIds(item as any);
                                 setTrackingDialog({
                                   productName: String(item.productName || "Shipment"),
                                   trackings,
