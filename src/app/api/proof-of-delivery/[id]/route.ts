@@ -1,8 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import {
-  driveFileNameWithPreservedStamp,
-  renameGoogleDriveFile,
-} from "@/lib/google-drive-video-server";
 import { sanitizeProofOfDeliveryDisplayName } from "@/lib/proof-of-delivery";
 import {
   adminFieldValue,
@@ -15,7 +11,7 @@ export const dynamic = "force-dynamic";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
-/** Admin: rename display name (and Drive file when linked). */
+/** Admin: rename display name in PrepCorex only (Drive file name unchanged). */
 export async function PATCH(request: NextRequest, context: RouteContext) {
   const access = await requireProofOfDeliveryAuth(request);
   if (!access.ok) {
@@ -45,37 +41,10 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
     return NextResponse.json({ success: true, file });
   }
 
-  let driveStoragePath = file.driveStoragePath || null;
-  if (file.driveFileId) {
-    try {
-      const driveName = driveFileNameWithPreservedStamp(
-        file.driveStoragePath || file.fileName,
-        nextName
-      );
-      await renameGoogleDriveFile(file.driveFileId, driveName);
-      if (driveStoragePath) {
-        const parts = driveStoragePath.split("/");
-        parts[parts.length - 1] = driveName;
-        driveStoragePath = parts.join("/");
-      }
-    } catch (error) {
-      return NextResponse.json(
-        {
-          error:
-            error instanceof Error
-              ? `Could not rename Drive file: ${error.message}`
-              : "Could not rename Drive file",
-        },
-        { status: 502 }
-      );
-    }
-  }
-
   const FieldValue = adminFieldValue();
   await ref.set(
     {
       fileName: nextName,
-      ...(driveStoragePath ? { driveStoragePath } : {}),
       updatedAt: FieldValue.serverTimestamp(),
     },
     { merge: true }
