@@ -31,6 +31,32 @@ export function isPendingReceiveInventoryRequest(
   return adminInboundRequestDisplayStatus(data) === "pending_receive";
 }
 
+/**
+ * Inbound still open for dock receive that is partial work:
+ * approved as partial receive mode, and/or some qty already received.
+ */
+export function isInboundPartialReceiveRequest(
+  data: Pick<
+    InventoryRequest,
+    | "status"
+    | "fulfillmentStatus"
+    | "inventoryType"
+    | "inboundWorkflowVersion"
+    | "inboundReceiveMode"
+    | "warehouseGoodReceivedQty"
+    | "receivedQuantity"
+    | "requestedQuantity"
+    | "quantity"
+  >
+): boolean {
+  if (!isPendingReceiveInventoryRequest(data)) return false;
+  const mode = String(data.inboundReceiveMode || "")
+    .trim()
+    .toLowerCase();
+  if (mode === "partial") return true;
+  return warehouseGoodReceivedQty(data as InventoryRequest) > 0;
+}
+
 export function pendingReceiveItemFromRequest(
   userId: string,
   requestId: string,

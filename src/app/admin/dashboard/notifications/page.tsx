@@ -63,6 +63,7 @@ import {
   type AdminInboundRequestDisplayStatus,
 } from "@/lib/inventory-inbound-display";
 import {
+  isInboundPartialReceiveRequest,
   pendingReceiveItemFromRequest,
   type PendingReceiveItem,
 } from "@/lib/admin-pending-receive";
@@ -83,6 +84,7 @@ type NotificationType =
 type StatusFilter =
   | "all"
   | "pending"
+  | "partial"
   | "paid"
   | "approved"
   | "confirmed"
@@ -108,6 +110,8 @@ type NotificationRow = {
   inboundLineRequestIds?: string[];
   /** Product inbound v2 lifecycle (inventory requests only). */
   inboundDisplayStatus?: AdminInboundRequestDisplayStatus;
+  /** Open inbound approved for partial receive / already partly put away. */
+  isInboundPartialReceive?: boolean;
   /** Approved-but-not-received row (receive is handled on approve / Inventory Requests). */
   pendingReceive?: PendingReceiveItem;
   /** Outbound only — dispatched orders are terminal for admin Process button. */
@@ -117,6 +121,7 @@ type NotificationRow = {
 const STATUS_TAB_VALUES = [
   "all",
   "pending",
+  "partial",
   "paid",
   "approved",
   "confirmed",
@@ -145,21 +150,31 @@ function enrichInventoryNotificationRow(
 ): NotificationRow {
   const inboundDisplayStatus = adminInboundRequestDisplayStatus(data);
   const pendingReceive = pendingReceiveItemFromRequest(userId, requestId, data, createdAtMs);
+  const isInboundPartialReceive = isInboundPartialReceiveRequest(data);
   return {
     ...row,
     inboundDisplayStatus,
+    isInboundPartialReceive,
     pendingReceive: pendingReceive ?? undefined,
+    subtitle:
+      isInboundPartialReceive && pendingReceive
+        ? pendingReceive.subtitle || row.subtitle
+        : row.subtitle,
   };
 }
 
 /** Tab bucket for a notification row. Pending-receive stays under Approved (receive UI lives on the request). */
 function notificationTabStatus(row: NotificationRow): string {
+  // Inbound partial receive (mode=partial and/or qty already received) gets its own tab.
+  if (row.type === "inventory_request" && row.isInboundPartialReceive) {
+    return "partial";
+  }
   if (row.type === "inventory_request" && row.inboundDisplayStatus === "pending_receive") {
     return "approved";
   }
   const status = normStatus(row.status);
   // Multi-line inbound / dispose batches use pending → partial → completed.
-  // Keep partial (still has open lines) on the Pending tab — same as Inventory Requests Management.
+  // Keep batch line-approval partial on Pending (not the inbound partial-receive tab).
   if (
     (row.type === "inventory_request" || row.type === "dispose_request") &&
     status === "partial"
@@ -262,6 +277,7 @@ function statusBadgeClass(status: string): string {
   const s = normStatus(status);
   switch (s) {
     case "pending": return "bg-amber-100 text-amber-800 border-amber-200 dark:bg-amber-900/30 dark:text-amber-300 dark:border-amber-700";
+    case "partial": return "bg-orange-100 text-orange-800 border-orange-200 dark:bg-orange-900/30 dark:text-orange-300 dark:border-orange-700";
     case "pending_receive": return "bg-orange-100 text-orange-800 border-orange-200 dark:bg-orange-900/30 dark:text-orange-300 dark:border-orange-700";
     case "approved": case "confirmed": case "closed": return "bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-300 dark:border-emerald-700";
     case "rejected": case "cancelled": return "bg-red-100 text-red-800 border-red-200 dark:bg-red-900/30 dark:text-red-300 dark:border-red-700";
@@ -345,6 +361,9 @@ function typeIcon(type: NotificationType) {
 }
 
 function notificationStatusLabel(row: NotificationRow): string {
+  if (row.type === "inventory_request" && row.isInboundPartialReceive) {
+    return "Partial receive";
+  }
   if (row.type === "inventory_request" && row.inboundDisplayStatus) {
     return adminInboundRequestStatusLabel(row.inboundDisplayStatus);
   }
@@ -352,6 +371,9 @@ function notificationStatusLabel(row: NotificationRow): string {
 }
 
 function notificationStatusBadgeClass(row: NotificationRow): string {
+  if (row.type === "inventory_request" && row.isInboundPartialReceive) {
+    return statusBadgeClass("partial");
+  }
   if (row.type === "inventory_request" && row.inboundDisplayStatus === "pending_receive") {
     return statusBadgeClass("pending_receive");
   }
@@ -428,7 +450,7 @@ export default function AdminNotificationsPage() {
   const tabFromUrl = searchParams.get("tab");
   const resolvedTabFromUrl =
     tabFromUrl === "pending_receive"
-      ? "approved"
+      ? "partial"
       : tabFromUrl && STATUS_TAB_VALUES.includes(tabFromUrl as (typeof STATUS_TAB_VALUES)[number])
       ? (tabFromUrl as "all" | Exclude<StatusFilter, "all">)
         : null;
@@ -1183,6 +1205,7 @@ export default function AdminNotificationsPage() {
     const counts: Record<string, number> = { all: scoped.length };
     const statuses: Exclude<StatusFilter, "all">[] = [
       "pending",
+      "partial",
       "paid",
       "approved",
       "confirmed",
@@ -1383,7 +1406,8 @@ export default function AdminNotificationsPage() {
                 className="w-full sm:w-auto min-h-[44px] sm:min-h-9 shrink-0 gap-1"
                   onClick={() => openRequest(r, false)}
                 >
-                  {r.inboundDisplayStatus === "pending_receive" ? (
+                  {r.inboundDisplayStatus === "pending_receive" ||
+                  r.isInboundPartialReceive ? (
                     <>
                       <PackageCheck className="h-4 w-4" />
                       Receive
@@ -1578,6 +1602,9 @@ export default function AdminNotificationsPage() {
                 <TabsTrigger value="pending" className="min-h-[40px] shrink-0 rounded-md border border-transparent px-2.5 py-2 text-xs sm:px-3 sm:text-sm data-[state=active]:border-amber-300 data-[state=active]:bg-amber-100 data-[state=active]:text-amber-900 data-[state=active]:shadow-sm dark:data-[state=active]:border-amber-700 dark:data-[state=active]:bg-amber-900/30 dark:data-[state=active]:text-amber-200">
                   Pending <Badge variant="secondary" className="ml-1.5 text-[10px] sm:text-xs">{statusCounts.pending ?? 0}</Badge>
                 </TabsTrigger>
+                <TabsTrigger value="partial" className="min-h-[40px] shrink-0 rounded-md border border-transparent px-2.5 py-2 text-xs sm:px-3 sm:text-sm data-[state=active]:border-orange-300 data-[state=active]:bg-orange-100 data-[state=active]:text-orange-900 data-[state=active]:shadow-sm dark:data-[state=active]:border-orange-700 dark:data-[state=active]:bg-orange-900/30 dark:data-[state=active]:text-orange-200">
+                  Partial <Badge variant="secondary" className="ml-1.5 text-[10px] sm:text-xs">{statusCounts.partial ?? 0}</Badge>
+                </TabsTrigger>
                 <TabsTrigger value="approved" className="min-h-[40px] shrink-0 rounded-md border border-transparent px-2.5 py-2 text-xs sm:px-3 sm:text-sm data-[state=active]:border-emerald-300 data-[state=active]:bg-emerald-100 data-[state=active]:text-emerald-900 data-[state=active]:shadow-sm dark:data-[state=active]:border-emerald-700 dark:data-[state=active]:bg-emerald-900/30 dark:data-[state=active]:text-emerald-200">
                   Approved <Badge variant="secondary" className="ml-1.5 text-[10px] sm:text-xs">{statusCounts.approved ?? 0}</Badge>
                 </TabsTrigger>
@@ -1607,6 +1634,10 @@ export default function AdminNotificationsPage() {
               {paginationUI}
             </TabsContent>
             <TabsContent value="pending" className="mt-4 focus-visible:outline-none">
+              {renderList(paginatedResult.paginatedRows)}
+              {paginationUI}
+            </TabsContent>
+            <TabsContent value="partial" className="mt-4 focus-visible:outline-none">
               {renderList(paginatedResult.paginatedRows)}
               {paginationUI}
             </TabsContent>
