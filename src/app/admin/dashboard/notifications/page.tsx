@@ -8,7 +8,6 @@ import type {
   UserProfile,
   ShipmentRequest,
   InventoryRequest,
-  InboundBatch,
   ProductReturn,
   DisposeRequest,
   DisposeBatch,
@@ -33,7 +32,7 @@ import {
 import { LabelRefundReviewDialog } from "@/components/admin/label-refund-review-dialog";
 import { LabelWalletTopupReviewDialog } from "@/components/admin/label-wallet-topup-review-dialog";
 import { LabelApiFeePaymentReviewDialog } from "@/components/admin/label-api-fee-payment-review-dialog";
-import { summarizeInboundTrackings, resolveInboundTrackings, dedupeInboundTrackings } from "@/lib/inbound-tracking";
+import { summarizeInboundTrackings, resolveInboundTrackings } from "@/lib/inbound-tracking";
 import { db } from "@/lib/firebase";
 import { collection, collectionGroup, getDocs, query } from "firebase/firestore";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -151,42 +150,41 @@ function enrichInventoryNotificationRow(
   const inboundDisplayStatus = adminInboundRequestDisplayStatus(data);
   const pendingReceive = pendingReceiveItemFromRequest(userId, requestId, data, createdAtMs);
   const isInboundPartialReceive = isInboundPartialReceiveRequest(data);
+  const batchId = String((data as InventoryRequest & { batchId?: string }).batchId || "").trim();
+  const qtyLabel = `Qty: ${(data as InventoryRequest & { requestedQty?: number }).quantity ?? (data as InventoryRequest & { requestedQty?: number }).requestedQuantity ?? "N/A"}`;
+  const baseSubtitle =
+    isInboundPartialReceive && pendingReceive
+      ? pendingReceive.subtitle || qtyLabel
+      : row.subtitle || qtyLabel;
   return {
     ...row,
     inboundDisplayStatus,
     isInboundPartialReceive,
     pendingReceive: pendingReceive ?? undefined,
-    subtitle:
-      isInboundPartialReceive && pendingReceive
-        ? pendingReceive.subtitle || row.subtitle
-        : row.subtitle,
+    title: batchId
+      ? `Batch line • ${String(data.productName || (data as InventoryRequest & { newProductName?: string }).newProductName || "Inventory").substring(0, 50)}`
+      : row.title,
+    subtitle: batchId ? `${baseSubtitle} · batch` : baseSubtitle,
   };
 }
 
-/** Tab bucket for a notification row. Pending-receive stays under Approved (receive UI lives on the request). */
+/** Tab bucket for a notification row. Each inbound batch line is its own row/tab. */
 function notificationTabStatus(row: NotificationRow): string {
-  // Inbound partial receive (mode=partial and/or qty already received) gets its own tab.
-  if (row.type === "inventory_request" && row.isInboundPartialReceive) {
-    return "partial";
-  }
-  if (row.type === "inventory_request" && row.inboundDisplayStatus === "pending_receive") {
-    return "approved";
+  if (row.type === "inventory_request") {
+    // Partial receive workflow still open.
+    if (row.isInboundPartialReceive) return "partial";
+    // Approved, waiting on dock receive.
+    if (row.inboundDisplayStatus === "pending_receive") return "approved";
+    // Normal/partial receive finished (or legacy complete).
+    if (row.inboundDisplayStatus === "complete") return "closed";
+    if (row.inboundDisplayStatus === "pending") return "pending";
+    if (row.inboundDisplayStatus === "rejected") return "rejected";
+    if (row.inboundDisplayStatus === "cancelled") return "cancelled";
   }
   const status = normStatus(row.status);
-  // Multi-line inbound / dispose batches use pending → partial → completed.
-  // Keep batch line-approval partial on Pending (not the inbound partial-receive tab).
-  if (
-    (row.type === "inventory_request" || row.type === "dispose_request") &&
-    status === "partial"
-  ) {
-    return "pending";
-  }
-  if (
-    (row.type === "inventory_request" || row.type === "dispose_request") &&
-    status === "completed"
-  ) {
-    return "closed";
-  }
+  // Dispose batches still use pending → partial → completed.
+  if (row.type === "dispose_request" && status === "partial") return "pending";
+  if (row.type === "dispose_request" && status === "completed") return "closed";
   return status;
 }
 
@@ -365,6 +363,7 @@ function notificationStatusLabel(row: NotificationRow): string {
     return "Partial receive";
   }
   if (row.type === "inventory_request" && row.inboundDisplayStatus) {
+    if (row.inboundDisplayStatus === "complete") return "Closed";
     return adminInboundRequestStatusLabel(row.inboundDisplayStatus);
   }
   return row.status;
@@ -376,6 +375,9 @@ function notificationStatusBadgeClass(row: NotificationRow): string {
   }
   if (row.type === "inventory_request" && row.inboundDisplayStatus === "pending_receive") {
     return statusBadgeClass("pending_receive");
+  }
+  if (row.type === "inventory_request" && row.inboundDisplayStatus === "complete") {
+    return statusBadgeClass("closed");
   }
   return statusBadgeClass(row.status);
 }
@@ -403,8 +405,11 @@ function isProcessComplete(row: NotificationRow): boolean {
       if (shipmentNeedsFulfillment(row)) return false;
       return ["closed", "rejected", "cancelled", "paid"].includes(s) || s === "confirmed";
     case "inventory_request":
-      if (row.inboundDisplayStatus === "pending_receive") return false;
-      // Batch parents use completed; single-line requests use approved.
+      // Each batch line is its own row; receive may still be open after approval.
+      if (row.inboundDisplayStatus === "pending_receive" || row.isInboundPartialReceive) {
+        return false;
+      }
+      if (row.inboundDisplayStatus === "complete") return true;
       return ["approved", "rejected", "cancelled", "completed"].includes(s);
     case "product_return":
       return ["confirmed", "closed", "rejected", "cancelled"].includes(s);
@@ -627,65 +632,37 @@ export default function AdminNotificationsPage() {
           }
         })(),
 
-        // Inventory Requests + inbound batch submissions
+        // Inventory Requests — each batch line is its own notification (Pending / Partial / Closed).
         (async () => {
           try {
-            const batchSnap = await getDocs(query(collectionGroup(db, "inboundBatches")));
-            const multiLineBatchIds = new Set(
-              batchSnap.docs
-                .filter((d) => Number((d.data() as InboundBatch).totalLines || 0) > 1)
-                .map((d) => d.id)
-            );
             const base = collectionGroup(db, "inventoryRequests");
             const q = query(base);
             const snap = await getDocs(q);
-            const trackingsByBatchId = new Map<string, ReturnType<typeof resolveInboundTrackings>>();
-            const requestIdsByBatchId = new Map<string, string[]>();
-            for (const d of snap.docs) {
+            const rows: NotificationRow[] = snap.docs.map((d) => {
+              const userId = d.ref.path.split("/")[1];
               const data = d.data() as InventoryRequest & {
-                batchId?: string;
                 trackingNumber?: string;
                 carrier?: string;
+                newProductName?: string;
+                requestedQty?: number;
+                cancellationReason?: string;
               };
-              const batchId = String(data.batchId || "").trim();
-              if (!batchId) continue;
-              const ids = requestIdsByBatchId.get(batchId) ?? [];
-              ids.push(d.id);
-              requestIdsByBatchId.set(batchId, ids);
-              const resolved = resolveInboundTrackings(data);
-              if (!resolved.length) continue;
-              const list = trackingsByBatchId.get(batchId) ?? [];
-              list.push(...resolved);
-              trackingsByBatchId.set(batchId, list);
-            }
-            const rows: NotificationRow[] = snap.docs
-              .map((d) => {
-              const userId = d.ref.path.split("/")[1];
-              const data = d.data() as any as InventoryRequest;
-              // Multi-line batch lines are shown via the parent inbound batch row.
-              // 1-line batch mirrors show as normal inventory requests (product + qty).
-              const batchId = (data as any).batchId as string | undefined;
-              if (batchId && multiLineBatchIds.has(batchId)) return null;
               const dateMs = toMs((data as any).requestedAt) || toMs((data as any).addDate) || 0;
-              const productName = (data as any).productName || (data as any).newProductName || "Inventory Request";
+              const productName = data.productName || data.newProductName || "Inventory Request";
+              const qtyLabel = `Qty: ${data.quantity ?? data.requestedQuantity ?? data.requestedQty ?? "N/A"}`;
               return enrichInventoryNotificationRow(
                 {
                   type: "inventory_request" as const,
-                id: d.id,
-                userId,
-                status: String((data as any).status || ""),
-                createdAtMs: dateMs,
-                title: `Inventory Request • ${String(productName).substring(0, 50)}`,
-                subtitle:
-                  String((data as any).status || "").toLowerCase() === "cancelled"
-                    ? cancelReasonSubtitle(
-                        (data as any).cancellationReason,
-                        `Qty: ${(data as any).quantity ?? (data as any).requestedQty ?? "N/A"}`
-                      )
-                    : `Qty: ${(data as any).quantity ?? (data as any).requestedQty ?? "N/A"}`,
-                  inboundTrackings: resolveInboundTrackings(
-                    data as InventoryRequest & { trackingNumber?: string; carrier?: string }
-                  ),
+                  id: d.id,
+                  userId,
+                  status: String(data.status || ""),
+                  createdAtMs: dateMs,
+                  title: `Inventory Request • ${String(productName).substring(0, 50)}`,
+                  subtitle:
+                    String(data.status || "").toLowerCase() === "cancelled"
+                      ? cancelReasonSubtitle(data.cancellationReason, qtyLabel)
+                      : qtyLabel,
+                  inboundTrackings: resolveInboundTrackings(data),
                   inboundLineRequestIds: [d.id],
                 },
                 userId,
@@ -693,114 +670,46 @@ export default function AdminNotificationsPage() {
                 data,
                 dateMs
               );
-            })
-              .filter((r): r is NotificationRow => r != null);
-            const batchRows: NotificationRow[] = batchSnap.docs.flatMap((d) => {
-              const userId = d.ref.path.split("/")[1];
-              const data = d.data() as any as InboundBatch;
-              const totalLines = Number((data as any).totalLines || 0);
-              // 1-line batches are shown via mirrored inventory request.
-              if (totalLines <= 1) return [];
-              const dateMs = toMs((data as any).requestedAt) || toMs((data as any).addDate) || 0;
-              return [
-                {
-                  type: "inventory_request" as const,
-                  id: d.id,
-                  userId,
-                  status: String((data as any).status || ""),
-                  createdAtMs: dateMs,
-                  title: `Inbound Batch • ${totalLines.toLocaleString()} items`,
-                  subtitle: `${Number((data as any).pendingLines || 0).toLocaleString()} pending · ${Number((data as any).approvedLines || 0).toLocaleString()} approved · ${Number((data as any).rejectedLines || 0).toLocaleString()} rejected`,
-                  inboundTrackings: dedupeInboundTrackings(trackingsByBatchId.get(d.id)),
-                  inboundLineRequestIds: requestIdsByBatchId.get(d.id) ?? [],
-                },
-              ];
             });
-            setInventoryRequests([...rows, ...batchRows]);
+            setInventoryRequests(rows);
           } catch (e) {
             anyFailed = true;
-            const batchMeta = await Promise.all(userIds.map(async (uid) => {
-              const snap = await getDocs(query(collection(db, `users/${uid}/inboundBatches`)));
-              return snap.docs.map((d) => ({ uid, id: d.id, data: d.data() as InboundBatch }));
-            }));
-            const allBatches = batchMeta.flat();
-            const multiLineBatchIds = new Set(
-              allBatches.filter((b) => Number(b.data.totalLines || 0) > 1).map((b) => b.id)
+            const results = await Promise.all(
+              userIds.map(async (uid) => {
+                const snap = await getDocs(query(collection(db, `users/${uid}/inventoryRequests`)));
+                return snap.docs.map((d) => {
+                  const data = d.data() as InventoryRequest & {
+                    trackingNumber?: string;
+                    carrier?: string;
+                    newProductName?: string;
+                    requestedQty?: number;
+                    cancellationReason?: string;
+                  };
+                  return { uid, id: d.id, data };
+                });
+              })
             );
-            const results = await Promise.all(userIds.map(async (uid) => {
-              const base = collection(db, `users/${uid}/inventoryRequests`);
-              const q = query(base);
-              const snap = await getDocs(q);
-              return snap.docs.map((d) => {
-                const data = d.data() as InventoryRequest & {
-                  batchId?: string;
-                  trackingNumber?: string;
-                  carrier?: string;
-                };
-                return { uid, id: d.id, data };
-              });
-            }));
-            const allRequests = results.flat();
-            const trackingsByBatchId = new Map<string, ReturnType<typeof resolveInboundTrackings>>();
-            const requestIdsByBatchId = new Map<string, string[]>();
-            for (const { id, data } of allRequests) {
-              const batchId = String(data.batchId || "").trim();
-              if (!batchId) continue;
-              const ids = requestIdsByBatchId.get(batchId) ?? [];
-              ids.push(id);
-              requestIdsByBatchId.set(batchId, ids);
-              const resolved = resolveInboundTrackings(data);
-              if (!resolved.length) continue;
-              const list = trackingsByBatchId.get(batchId) ?? [];
-              list.push(...resolved);
-              trackingsByBatchId.set(batchId, list);
-            }
-            const requestRows = allRequests
-              .map(({ uid, id, data }) => {
-                const batchId = data.batchId;
-                if (batchId && multiLineBatchIds.has(batchId)) return null;
-                const dateMs = toMs((data as any).requestedAt) || toMs((data as any).addDate) || 0;
-                const productName = (data as any).productName || (data as any).newProductName || "Inventory Request";
-                const row: NotificationRow = {
-                  type: "inventory_request",
-                  id,
-                  userId: uid,
-                  status: String((data as any).status || ""),
-                  createdAtMs: dateMs,
-                  title: `Inventory Request • ${String(productName).substring(0, 50)}`,
-                  subtitle:
-                    String((data as any).status || "").toLowerCase() === "cancelled"
-                      ? cancelReasonSubtitle(
-                          (data as any).cancellationReason,
-                          `Qty: ${(data as any).quantity ?? (data as any).requestedQty ?? "N/A"}`
-                        )
-                      : `Qty: ${(data as any).quantity ?? (data as any).requestedQty ?? "N/A"}`,
-                  inboundTrackings: resolveInboundTrackings(data),
-                  inboundLineRequestIds: [id],
-                };
-                return enrichInventoryNotificationRow(row, uid, id, data, dateMs);
-              })
-              .filter((r): r is NotificationRow => r != null);
-            const batchRows = allBatches
-              .map(({ uid, id, data }) => {
-                const totalLines = Number(data.totalLines || 0);
-                if (totalLines <= 1) return null;
-                const dateMs = toMs((data as any).requestedAt) || toMs((data as any).addDate) || 0;
-                const row: NotificationRow = {
-                  type: "inventory_request",
-                  id,
-                  userId: uid,
-                  status: String(data.status || ""),
-                  createdAtMs: dateMs,
-                  title: `Inbound Batch • ${totalLines.toLocaleString()} items`,
-                  subtitle: `${Number(data.pendingLines || 0).toLocaleString()} pending · ${Number(data.approvedLines || 0).toLocaleString()} approved · ${Number(data.rejectedLines || 0).toLocaleString()} rejected`,
-                  inboundTrackings: dedupeInboundTrackings(trackingsByBatchId.get(id)),
-                  inboundLineRequestIds: requestIdsByBatchId.get(id) ?? [],
-                };
-                return row;
-              })
-              .filter((r): r is NotificationRow => r != null);
-            setInventoryRequests([...requestRows, ...batchRows]);
+            const requestRows = results.flat().map(({ uid, id, data }) => {
+              const dateMs = toMs((data as any).requestedAt) || toMs((data as any).addDate) || 0;
+              const productName = data.productName || data.newProductName || "Inventory Request";
+              const qtyLabel = `Qty: ${data.quantity ?? data.requestedQuantity ?? data.requestedQty ?? "N/A"}`;
+              const row: NotificationRow = {
+                type: "inventory_request",
+                id,
+                userId: uid,
+                status: String(data.status || ""),
+                createdAtMs: dateMs,
+                title: `Inventory Request • ${String(productName).substring(0, 50)}`,
+                subtitle:
+                  String(data.status || "").toLowerCase() === "cancelled"
+                    ? cancelReasonSubtitle(data.cancellationReason, qtyLabel)
+                    : qtyLabel,
+                inboundTrackings: resolveInboundTrackings(data),
+                inboundLineRequestIds: [id],
+              };
+              return enrichInventoryNotificationRow(row, uid, id, data, dateMs);
+            });
+            setInventoryRequests(requestRows);
           }
         })(),
 
