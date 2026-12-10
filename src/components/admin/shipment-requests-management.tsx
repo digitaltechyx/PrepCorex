@@ -479,6 +479,7 @@ export function ShipmentRequestsManagement({
       customProductPricing?: Record<number, { unitPrice: number; packOf: number; packOfPrice: number }>;
       extraServiceQuantities?: Record<string, number>;
       extraServiceUnitPrices?: Record<string, number>;
+      extraServiceNames?: Record<string, string>;
       crossdockHoldFulfillment?: boolean;
     }
   ) => {
@@ -497,7 +498,28 @@ export function ShipmentRequestsManagement({
       const additionalServicesTotal = additionalServices?.totalAdditionalCost || 0;
       const extraServiceQuantities = additionalServices?.extraServiceQuantities;
       const extraServiceUnitPrices = additionalServices?.extraServiceUnitPrices;
+      const extraServiceNames = additionalServices?.extraServiceNames;
       const crossdockHoldFulfillment = additionalServices?.crossdockHoldFulfillment === true;
+      const servicesPayload = {
+        bubbleWrapFeet,
+        stickerRemovalItems,
+        warningLabels,
+        pricePerFoot,
+        pricePerItem,
+        pricePerLabel,
+        total: additionalServicesTotal,
+        ...(extraServiceQuantities && Object.keys(extraServiceQuantities).length > 0
+          ? { extraServiceQuantities }
+          : {}),
+        ...(extraServiceUnitPrices && Object.keys(extraServiceUnitPrices).length > 0
+          ? { extraServiceUnitPrices }
+          : {}),
+        ...(extraServiceNames && Object.keys(extraServiceNames).length > 0
+          ? { extraServiceNames }
+          : {}),
+      };
+      const adminInvoiceServices =
+        outboundAdditionalServicesToAdminInvoiceLines(servicesPayload);
 
       const alreadyReservedAtCreate = Boolean(
         (request as ShipmentRequest & { clientInventoryDeductedAt?: unknown }).clientInventoryDeductedAt
@@ -633,27 +655,31 @@ export function ShipmentRequestsManagement({
           ...(isCustomProduct && additionalServices?.customProductPricing
             ? { adminCustomProductPricing: additionalServices.customProductPricing }
             : {}),
-          adminAdditionalServices: {
-            bubbleWrapFeet,
-            stickerRemovalItems,
-            warningLabels,
-            pricePerFoot,
-            pricePerItem,
-            pricePerLabel,
-            total: additionalServicesTotal,
-            ...(extraServiceQuantities && Object.keys(extraServiceQuantities).length > 0
-              ? { extraServiceQuantities }
-              : {}),
-            ...(extraServiceUnitPrices && Object.keys(extraServiceUnitPrices).length > 0
-              ? { extraServiceUnitPrices }
-              : {}),
-          },
+          // Keep Confirm in sync with Save additional services (priced blob + invoice lines).
+          adminAdditionalServices: servicesPayload,
+          additionalServices: servicesPayload,
+          adminInvoiceServices,
           ...(Array.isArray((request as any).selectedAdditionalServices)
             ? { selectedAdditionalServices: (request as any).selectedAdditionalServices }
             : {}),
-          ...(Number(bubbleWrapFeet) > 0 ? { bubbleWrapFeet } : {}),
-          ...(Number(stickerRemovalItems) > 0 ? { stickerRemovalItems } : {}),
-          ...(Number(warningLabels) > 0 ? { warningLabels } : {}),
+          ...(Array.isArray((request as any).requestSelectedAdditionalServices)
+            ? {
+                requestSelectedAdditionalServices: (request as any)
+                  .requestSelectedAdditionalServices,
+              }
+            : {}),
+          ...((request as any).requestAdditionalServiceQuantities &&
+          typeof (request as any).requestAdditionalServiceQuantities === "object"
+            ? {
+                requestAdditionalServiceQuantities: (request as any)
+                  .requestAdditionalServiceQuantities,
+                additionalServiceQuantities: (request as any)
+                  .requestAdditionalServiceQuantities,
+              }
+            : {}),
+          bubbleWrapFeet: Number(bubbleWrapFeet) || 0,
+          stickerRemovalItems: Number(stickerRemovalItems) || 0,
+          warningLabels: Number(warningLabels) || 0,
         });
 
       });
@@ -683,21 +709,9 @@ export function ShipmentRequestsManagement({
         warehousePickStatus: "ready",
         warehousePackStatus: "pending",
         shipments: resolvedShipments as ShipmentRequest["shipments"],
-        adminAdditionalServices: {
-          bubbleWrapFeet,
-          stickerRemovalItems,
-          warningLabels,
-          pricePerFoot,
-          pricePerItem,
-          pricePerLabel,
-          total: additionalServicesTotal,
-          ...(extraServiceQuantities && Object.keys(extraServiceQuantities).length > 0
-            ? { extraServiceQuantities }
-            : {}),
-          ...(extraServiceUnitPrices && Object.keys(extraServiceUnitPrices).length > 0
-            ? { extraServiceUnitPrices }
-            : {}),
-        },
+        adminAdditionalServices: servicesPayload,
+        additionalServices: servicesPayload,
+        adminInvoiceServices,
         ...(shippingDate && !Number.isNaN(shippingDate.getTime())
           ? { date: Timestamp.fromDate(shippingDate) as ShipmentRequest["date"] }
           : {}),
@@ -1827,6 +1841,9 @@ function ReviewShipmentDialog({
 
   const readOnly =
     request.status !== "pending" && request.status !== "awaiting_label_upload";
+  /** Pending confirm + confirmed (pre/post) can edit & save additional services. */
+  const canEditAdditionalServices =
+    !readOnly || request.status === "confirmed";
   const confirmedUndispatched =
     request.status === "confirmed" &&
     String((request as ShipmentRequest).warehouseDispatchStatus ?? "")
@@ -2100,6 +2117,56 @@ function ReviewShipmentDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reload when admin uid changes
   }, [user?.uid]);
 
+  // After My catalog loads, backfill names + unit prices for active mycat_* / catalog keys
+  // so Save/Confirm persist real prices (not $0 → undercounted shipment details).
+  useEffect(() => {
+    if (myCatalog.length === 0 && serviceCatalog.length === 0) return;
+    setCustomServiceNames((prev) => {
+      const next = { ...prev };
+      let changed = false;
+      const ensureName = (key: string) => {
+        if (next[key]?.trim()) return;
+        if (key.startsWith("mycat_")) {
+          const row = myCatalog.find((r) => r.id === key.slice(6));
+          const label = row?.label || row?.description || "";
+          if (label) {
+            next[key] = label;
+            changed = true;
+          }
+          return;
+        }
+        const cat = serviceCatalog.find((r) => r.key === key);
+        if (cat?.name) {
+          next[key] = cat.name;
+          changed = true;
+        }
+      };
+      Object.values(activeServiceKeysByIndex).forEach((keys) =>
+        (keys || []).forEach(ensureName)
+      );
+      requestActiveServiceKeys.forEach(ensureName);
+      return changed ? next : prev;
+    });
+    setAdminServiceUnitPrices((prev) => {
+      const next = { ...prev };
+      let changed = false;
+      const ensurePrice = (key: string) => {
+        if (next[key] != null && Number.isFinite(next[key]) && next[key]! >= 0) return;
+        const p = unitPriceForServiceKey(key, serviceCatalog, myCatalog);
+        if (p > 0 || key.startsWith("mycat_")) {
+          next[key] = p;
+          changed = true;
+        }
+      };
+      Object.values(activeServiceKeysByIndex).forEach((keys) =>
+        (keys || []).forEach(ensurePrice)
+      );
+      requestActiveServiceKeys.forEach(ensurePrice);
+      ["bubbleWrap", "stickerRemoval", "warningLabels"].forEach(ensurePrice);
+      return changed ? next : prev;
+    });
+  }, [myCatalog, serviceCatalog, activeServiceKeysByIndex, requestActiveServiceKeys]);
+
   const openNewCatalogEntry = (
     target: { scope: "line"; index: number } | { scope: "request" }
   ) => {
@@ -2224,7 +2291,16 @@ function ReviewShipmentDialog({
   const effectiveServiceUnitPrice = (key: string): number => {
     const override = adminServiceUnitPrices[key];
     if (override != null && Number.isFinite(override) && override >= 0) return override;
-    return unitPriceForServiceKey(key, serviceCatalog);
+    return unitPriceForServiceKey(key, serviceCatalog, myCatalog);
+  };
+
+  const resolveServiceDisplayName = (key: string): string => {
+    if (customServiceNames[key]?.trim()) return customServiceNames[key].trim();
+    if (key.startsWith("mycat_")) {
+      const row = myCatalog.find((r) => r.id === key.slice(6));
+      if (row?.label || row?.description) return row.label || row.description;
+    }
+    return serviceCatalog.find((r) => r.key === key)?.name || key;
   };
 
   const setServiceUnitPrice = (key: string, raw: number) => {
@@ -2304,7 +2380,11 @@ function ReviewShipmentDialog({
       liveExtraQty[k] = Number(qty) || 0;
       liveExtraPrice[k] = effectiveServiceUnitPrice(k);
     });
-    const collapsedLive = collapseExtraServicesByLabel(liveExtraQty, liveExtraPrice);
+    const collapsedLive = collapseExtraServicesByLabel(
+      liveExtraQty,
+      liveExtraPrice,
+      customServiceNames
+    );
     Object.entries(collapsedLive.quantities).forEach(([k, qty]) => {
       additionalServicesTotal += (Number(qty) || 0) * (collapsedLive.prices[k] || 0);
     });
@@ -2494,11 +2574,18 @@ function ReviewShipmentDialog({
     const effectiveItem = effectiveServiceUnitPrice("stickerRemoval");
     const effectiveLabel = effectiveServiceUnitPrice("warningLabels");
     const extraUnitPrices: Record<string, number> = {};
+    const extraServiceNames: Record<string, string> = {};
     Object.keys(extraAgg).forEach((k) => {
       extraUnitPrices[k] = effectiveServiceUnitPrice(k);
+      const name = resolveServiceDisplayName(k);
+      if (name && name !== k) extraServiceNames[k] = name;
     });
     // Collapse boxLarge + inv_* "Box (Large)" duplicates before totaling / saving.
-    const collapsedExtras = collapseExtraServicesByLabel(extraAgg, extraUnitPrices);
+    const collapsedExtras = collapseExtraServicesByLabel(
+      extraAgg,
+      extraUnitPrices,
+      extraServiceNames
+    );
     let total =
       bubble * effectiveFoot + sticker * effectiveItem + warning * effectiveLabel;
     Object.entries(collapsedExtras.quantities).forEach(([k, qty]) => {
@@ -2533,6 +2620,14 @@ function ReviewShipmentDialog({
     if (Object.keys(collapsedExtras.quantities).length > 0) {
       payload.extraServiceQuantities = collapsedExtras.quantities;
       payload.extraServiceUnitPrices = collapsedExtras.prices;
+      const namesOut: Record<string, string> = {};
+      Object.keys(collapsedExtras.quantities).forEach((key) => {
+        const name = extraServiceNames[key] || resolveServiceDisplayName(key);
+        if (name.trim() && name !== key) namesOut[key] = name.trim();
+      });
+      if (Object.keys(namesOut).length > 0) {
+        payload.extraServiceNames = namesOut;
+      }
     }
     return {
       payload,
@@ -2689,16 +2784,24 @@ function ReviewShipmentDialog({
       bubbleWrapFeet: Number(payload.bubbleWrapFeet) || 0,
       stickerRemovalItems: Number(payload.stickerRemovalItems) || 0,
       warningLabels: Number(payload.warningLabels) || 0,
-      pricePerFoot,
-      pricePerItem,
-      pricePerLabel,
+      pricePerFoot: Number(payload.pricePerFoot) || 0,
+      pricePerItem: Number(payload.pricePerItem) || 0,
+      pricePerLabel: Number(payload.pricePerLabel) || 0,
       totalAdditionalCost: Number(payload.total) || 0,
       customProductPricing: isCustomProduct ? customProductPricing : undefined,
       crossdockHoldFulfillment,
       ...(payload.extraServiceQuantities
         ? {
             extraServiceQuantities: payload.extraServiceQuantities as Record<string, number>,
-            extraServiceUnitPrices: payload.extraServiceUnitPrices as Record<string, number>,
+            extraServiceUnitPrices: (payload.extraServiceUnitPrices || {}) as Record<
+              string,
+              number
+            >,
+            ...(payload.extraServiceNames
+              ? {
+                  extraServiceNames: payload.extraServiceNames as Record<string, string>,
+                }
+              : {}),
           }
         : {}),
     });
@@ -2783,9 +2886,9 @@ function ReviewShipmentDialog({
 
   return (
     <Dialog open={true} onOpenChange={onClose}>
-      <DialogContent className="w-[calc(100%-1rem)] max-h-[min(90dvh,90vh)] overflow-y-auto overscroll-contain p-4 sm:max-w-[700px] sm:p-6">
-        <DialogHeader className="pr-6 text-left">
-          <DialogTitle className="text-base sm:text-lg">
+      <DialogContent className="w-[calc(100%-1rem)] max-h-[min(92dvh,92vh)] overflow-y-auto overscroll-contain border-0 bg-gradient-to-b from-slate-50 to-white p-0 shadow-2xl sm:max-w-[760px] dark:from-slate-950 dark:to-slate-900">
+        <DialogHeader className="sticky top-0 z-20 border-b bg-white/90 px-4 py-4 pr-12 text-left backdrop-blur-md sm:px-6 dark:bg-slate-950/90">
+          <DialogTitle className="text-base font-semibold tracking-tight sm:text-lg">
             {readOnly
               ? confirmedUndispatched
                 ? "Confirm & fulfill shipment"
@@ -2796,7 +2899,7 @@ function ReviewShipmentDialog({
                     ? "Dispatched — create invoice"
                     : "Dispatched — add services for CRM"
                   : "Shipment Request Details"
-              : "Review Shipment Request"}
+              : "Review outbound request"}
           </DialogTitle>
           <DialogDescription className="text-xs sm:text-sm">
             {readOnly
@@ -2811,12 +2914,12 @@ function ReviewShipmentDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4">
+        <div className="space-y-5 px-4 py-4 sm:px-6">
           {!allowPrepcorexCreateInvoice &&
           (request.status === "pending" ||
             request.status === "awaiting_label_upload" ||
             confirmedUndispatched) ? (
-            <div className="rounded-md border border-amber-200 bg-amber-50/80 p-3 text-xs text-amber-950 dark:bg-amber-950/30 dark:text-amber-100">
+            <div className="rounded-xl border border-amber-200/80 bg-amber-50/90 p-3.5 text-xs leading-relaxed text-amber-950 shadow-sm dark:bg-amber-950/30 dark:text-amber-100">
               CRM draft billing: after confirm, use Continue fulfillment for pick → pack → dispatch.{" "}
               <span className="font-medium">Add services → CRM</span> is available there before or
               after dispatch (not Create Invoice). Confirm alone does not mark the order shipped.
@@ -3517,11 +3620,10 @@ function ReviewShipmentDialog({
                     
                     {/* Additional services: show client picks with qty; admin can add/edit/remove at confirm and after. */}
                     {showServicesEditor ? (
-                      <div className="border rounded-lg p-3 bg-muted/30 space-y-3">
+                      <div className="space-y-3 rounded-2xl border border-slate-200/80 bg-gradient-to-br from-white to-slate-50/80 p-3.5 shadow-sm dark:border-slate-800 dark:from-slate-950/60 dark:to-slate-900/40">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <label className="text-xs font-medium">
-                            Additional Services
-                            {readOnly ? " (edit after confirm)" : " for this product"}
+                          <label className="text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">
+                            Additional services for this product
                           </label>
                           {clientSelectedServices.length > 0 ? (
                             <span className="text-xs text-muted-foreground text-right">
@@ -4048,10 +4150,10 @@ function ReviewShipmentDialog({
 
           {/* Whole-request additional services (coexists with per-line services above) */}
           {(!readOnly || request.status === "confirmed") ? (
-            <div className="border rounded-lg p-3 bg-amber-50/40 border-amber-200/70 space-y-3">
+            <div className="space-y-3 rounded-xl border border-amber-200/80 bg-gradient-to-br from-amber-50/90 to-orange-50/40 p-3.5 shadow-sm dark:from-amber-950/40 dark:to-slate-950/40">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="text-xs font-medium text-amber-950">
-                  Additional services for whole request
+                <label className="text-xs font-semibold uppercase tracking-wide text-amber-950 dark:text-amber-100">
+                  Additional services · whole request
                 </label>
                 <span className="text-[11px] text-muted-foreground">
                   Applied once for this outbound (in addition to per-line services)
@@ -4234,22 +4336,31 @@ function ReviewShipmentDialog({
             </div>
           ) : null}
 
-          {request.status === "confirmed" ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-primary/20 bg-primary/5 p-3">
-              <p className="text-xs text-muted-foreground">
-                Edit per-line or whole-request additional services above, then save. Client-selected
-                line services stay visible with their quantities.
-              </p>
+          {canEditAdditionalServices ? (
+            <div className="sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-violet-200/80 bg-gradient-to-r from-violet-50 via-white to-sky-50 p-4 shadow-lg dark:border-violet-900/50 dark:from-violet-950/40 dark:via-slate-950 dark:to-sky-950/30">
+              <div className="min-w-0 space-y-0.5">
+                <p className="text-sm font-semibold text-slate-900 dark:text-slate-50">
+                  Additional services total{" "}
+                  <span className="tabular-nums text-violet-700 dark:text-violet-300">
+                    ${Number(additionalServicesTotal || 0).toFixed(2)}
+                  </span>
+                </p>
+                <p className="text-[11px] text-muted-foreground">
+                  Qty × unit price is saved on Confirm and when you tap Save — so shipment details
+                  and invoices match what you see here.
+                </p>
+              </div>
               <Button
                 type="button"
                 size="sm"
-                disabled={servicesSaving}
+                className="h-9 shrink-0 bg-violet-600 text-white hover:bg-violet-700"
+                disabled={servicesSaving || !clientUserId}
                 onClick={() => void handleSaveAdditionalServices()}
               >
                 {servicesSaving ? (
                   <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
                 ) : null}
-                Save additional services
+                Save services
               </Button>
             </div>
           ) : null}
@@ -4349,28 +4460,30 @@ function ReviewShipmentDialog({
             const grandTotal = totalProductCost + additionalServicesTotal;
             
             return (
-              <>
-                {/* Total Additional Services (only show if we have services) */}
+              <div className="sticky bottom-0 z-10 -mx-4 space-y-2 border-t bg-white/95 px-4 py-3 backdrop-blur-md sm:-mx-6 sm:px-6 dark:bg-slate-950/95">
                 {additionalServicesTotal > 0 && (
-                  <div className="border rounded-lg p-4 bg-primary/5">
-                    <div className="flex items-center justify-between text-sm font-semibold">
-                      <span>Total Additional Services Cost</span>
-                      <span>${additionalServicesTotal.toFixed(2)}</span>
-                    </div>
+                  <div className="flex items-center justify-between rounded-xl border border-slate-200/80 bg-slate-50 px-4 py-3 text-sm dark:border-slate-800 dark:bg-slate-900/60">
+                    <span className="font-medium text-slate-600 dark:text-slate-300">
+                      Additional services
+                    </span>
+                    <span className="font-semibold tabular-nums">
+                      ${additionalServicesTotal.toFixed(2)}
+                    </span>
                   </div>
                 )}
-                
-                {/* Grand Total */}
-                <div className="border-2 rounded-lg p-4 bg-primary/10 border-primary">
-                  <div className="flex items-center justify-between text-lg font-bold">
-                    <span>Grand Total</span>
-                    <span>${grandTotal.toFixed(2)}</span>
+                <div className="rounded-xl border border-violet-200/80 bg-gradient-to-r from-violet-50 to-fuchsia-50 px-4 py-3.5 shadow-sm dark:border-violet-900/50 dark:from-violet-950/40 dark:to-fuchsia-950/30">
+                  <div className="flex items-center justify-between text-lg font-bold tracking-tight">
+                    <span>Grand total</span>
+                    <span className="tabular-nums">${grandTotal.toFixed(2)}</span>
                   </div>
-                  <div className="text-xs text-muted-foreground mt-1">
-                    Product Total: ${totalProductCost.toFixed(2)} + Additional Services: ${additionalServicesTotal.toFixed(2)}
+                  <div className="mt-1 text-xs text-muted-foreground">
+                    Products ${totalProductCost.toFixed(2)}
+                    {additionalServicesTotal > 0
+                      ? ` + services $${additionalServicesTotal.toFixed(2)}`
+                      : ""}
                   </div>
                 </div>
-              </>
+              </div>
             );
           })()}
 
@@ -4379,9 +4492,8 @@ function ReviewShipmentDialog({
           {/* Action Buttons */}
           <div className="flex flex-col gap-2 sm:flex-row">
             <Button
-              variant="outline"
               onClick={() => setAction("confirm")}
-              className="min-h-[44px] flex-1 sm:min-h-9"
+              className="min-h-[44px] flex-1 bg-slate-900 text-white hover:bg-slate-800 sm:min-h-10"
             >
               <Check className="mr-2 h-4 w-4" />
               Confirm

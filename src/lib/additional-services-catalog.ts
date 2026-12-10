@@ -101,10 +101,18 @@ export function catalogFromPricingDoc(
 
 export function unitPriceForServiceKey(
   key: string,
-  catalogRows: AdditionalServiceCatalogItem[]
+  catalogRows: AdditionalServiceCatalogItem[],
+  myCatalog?: Array<{ id: string; unitPrice?: number }> | null
 ): number {
   const row = catalogRows.find((r) => r.key === key);
-  return row && Number.isFinite(row.price) ? row.price : 0;
+  if (row && Number.isFinite(row.price)) return row.price;
+  if (key.startsWith("mycat_") && Array.isArray(myCatalog)) {
+    const id = key.slice("mycat_".length).trim();
+    const mine = myCatalog.find((r) => r.id === id);
+    const p = Number(mine?.unitPrice);
+    if (Number.isFinite(p) && p >= 0) return p;
+  }
+  return 0;
 }
 
 export function isLegacyAdditionalServiceKey(key: string): key is LegacyAdditionalServiceKey {

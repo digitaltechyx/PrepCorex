@@ -181,7 +181,12 @@ const LEGACY_SERVICE_LABELS: Record<string, string> = {
   boxLarge: "Box (Large)",
 };
 
-function formatExtraServiceLabel(key: string): string {
+function formatExtraServiceLabel(
+  key: string,
+  names?: Record<string, string> | null
+): string {
+  const named = String(names?.[key] || "").trim();
+  if (named) return named;
   const known = LEGACY_SERVICE_LABELS[key];
   if (known) return known;
   if (key.startsWith("mycat_")) {
@@ -236,16 +241,24 @@ export function adminInvoiceServicesTotal(lines: AdminInvoiceServiceLine[]): num
 /**
  * Collapse duplicate extra service keys that share the same display label
  * (e.g. boxLarge + inv_0_Box (Large) → one Box (Large) line).
+ * Pass `names` so my-catalog keys keep distinct human labels instead of
+ * all collapsing into "Catalog service".
  */
 export function collapseExtraServicesByLabel(
   quantities: Record<string, number>,
-  prices: Record<string, number>
+  prices: Record<string, number>,
+  names?: Record<string, string> | null
 ): { quantities: Record<string, number>; prices: Record<string, number> } {
   const byLabel = new Map<string, { key: string; qty: number; price: number }>();
   Object.entries(quantities || {}).forEach(([key, rawQty]) => {
     const qty = Math.floor(coerceNumber(rawQty));
     if (!key || qty <= 0) return;
-    const label = formatExtraServiceLabel(key).trim().toLowerCase();
+    // Keep unnamed mycat_* keys unique — never merge them under "catalog service".
+    const formatted = formatExtraServiceLabel(key, names).trim();
+    const label =
+      key.startsWith("mycat_") && (!names?.[key] || formatted.toLowerCase() === "catalog service")
+        ? `mycat:${key}`
+        : formatted.toLowerCase();
     if (!label) return;
     const price = coerceNumber(prices?.[key]);
     const prev = byLabel.get(label);
@@ -253,11 +266,14 @@ export function collapseExtraServicesByLabel(
       byLabel.set(label, { key, qty, price });
       return;
     }
-    const preferInv = key.startsWith("inv_") || !prev.key.startsWith("inv_");
     byLabel.set(label, {
-      key: key.startsWith("inv_") ? key : prev.key.startsWith("inv_") ? prev.key : preferInv ? key : prev.key,
+      key: key.startsWith("inv_")
+        ? key
+        : prev.key.startsWith("inv_")
+          ? prev.key
+          : prev.key,
       qty: Math.max(prev.qty, qty),
-      price: price > 0 ? price : prev.price,
+      price: Math.max(price, prev.price),
     });
   });
   const quantitiesOut: Record<string, number> = {};
@@ -303,11 +319,12 @@ export function outboundAdditionalServicesToAdminInvoiceLines(
   const prices = add.extraServiceUnitPrices || {};
   const collapsed = collapseExtraServicesByLabel(
     extras as Record<string, number>,
-    prices as Record<string, number>
+    prices as Record<string, number>,
+    add.extraServiceNames || null
   );
   Object.entries(collapsed.quantities).forEach(([key, qty]) => {
     lines.push({
-      description: formatExtraServiceLabel(key),
+      description: formatExtraServiceLabel(key, add.extraServiceNames),
       quantity: qty,
       unitPrice: coerceNumber(collapsed.prices[key]),
     });
@@ -515,19 +532,22 @@ function additionalServicesBreakdown(add: ShippedItem["additionalServices"] | nu
     if (qty <= 0) return;
     const unit = coerceNumber(extraPrices[key]);
     lines.push(
-      `${formatExtraServiceLabel(key)}: ${qty}` + (unit > 0 ? ` × $${unit.toFixed(2)}` : "")
+      `${formatExtraServiceLabel(key, add.extraServiceNames)}: ${qty}` +
+        (unit > 0 ? ` × $${unit.toFixed(2)}` : "")
     );
   });
-  let total = coerceNumber(add.total);
-  if (total <= 0) {
-    total =
-      bubble * coerceNumber(add.pricePerFoot) +
-      sticker * coerceNumber(add.pricePerItem) +
-      warning * coerceNumber(add.pricePerLabel);
-    Object.entries(extras).forEach(([key, rawQty]) => {
-      total += coerceNumber(rawQty) * coerceNumber(extraPrices[key]);
-    });
-  }
+  // Always recompute from qty × unit price so a stale/low stored `total` cannot
+  // undercount (e.g. boxes priced but warning labels / catalog missing prices).
+  const computed =
+    bubble * coerceNumber(add.pricePerFoot) +
+    sticker * coerceNumber(add.pricePerItem) +
+    warning * coerceNumber(add.pricePerLabel) +
+    Object.entries(extras).reduce(
+      (sum, [key, rawQty]) => sum + coerceNumber(rawQty) * coerceNumber(extraPrices[key]),
+      0
+    );
+  const stored = coerceNumber(add.total);
+  const total = Math.round(Math.max(stored, computed) * 100) / 100;
   return { lines, total };
 }
 
@@ -590,11 +610,14 @@ export function buildShippedOrderDetails(
   // Prefer CRM-billed catalog/service lines; fall back to priced additionalServices.
   // If both exist, union by description so Save-to-CRM catalog adds are never hidden.
   // Explicit adminInvoiceServices: [] (after remove in Save→CRM) must clear details.
+  // When billed lines have qty but $0 unit price, prefer the priced blob's total/lines.
   const add = (() => {
     if (Array.isArray(rawBilled) && billedLines.length === 0) {
       return { lines: [] as string[], total: 0 };
     }
     if (billedLines.length === 0) return fromAdd;
+    const billedTotal = adminInvoiceServicesTotal(billedLines);
+    const billedHasZeroPrice = billedLines.some((l) => l.quantity > 0 && !(l.unitPrice > 0));
     if (fromAdd.lines.length === 0) {
       return {
         lines: billedLines.map(
@@ -602,8 +625,12 @@ export function buildShippedOrderDetails(
             `${line.description}: ${line.quantity}` +
             (line.unitPrice > 0 ? ` × $${line.unitPrice.toFixed(2)}` : "")
         ),
-        total: adminInvoiceServicesTotal(billedLines),
+        total: billedTotal,
       };
+    }
+    // Priced blob is more trustworthy when billed lines omitted unit prices.
+    if (billedHasZeroPrice && fromAdd.total > billedTotal) {
+      return fromAdd;
     }
     const seen = new Set(billedLines.map((l) => l.description.trim().toLowerCase()));
     const mergedLines = billedLines.map(
@@ -621,7 +648,7 @@ export function buildShippedOrderDetails(
     }
     return {
       lines: mergedLines,
-      total: Math.max(adminInvoiceServicesTotal(billedLines), fromAdd.total),
+      total: Math.max(billedTotal, fromAdd.total),
     };
   })();
   const tracking = resolveShippedCourierTracking({
@@ -692,6 +719,8 @@ export type OutboundAdditionalServicesPayload = {
   total?: number;
   extraServiceQuantities?: Record<string, number>;
   extraServiceUnitPrices?: Record<string, number>;
+  /** Display names for catalog / custom keys (avoids “Catalog service” in details). */
+  extraServiceNames?: Record<string, string>;
 };
 
 function positiveInt(value: unknown): number {
@@ -720,6 +749,7 @@ function normalizeOutboundAdditionalServices(
   if (!raw || typeof raw !== "object") return undefined;
   const extraRaw = raw.extraServiceQuantities;
   const extraPricesRaw = raw.extraServiceUnitPrices;
+  const extraNamesRaw = raw.extraServiceNames;
   const extraServiceQuantities: Record<string, number> = {};
   if (extraRaw && typeof extraRaw === "object" && !Array.isArray(extraRaw)) {
     Object.entries(extraRaw as Record<string, unknown>).forEach(([key, qty]) => {
@@ -734,6 +764,13 @@ function normalizeOutboundAdditionalServices(
       if (key && n > 0) extraServiceUnitPrices[key] = n;
     });
   }
+  const extraServiceNames: Record<string, string> = {};
+  if (extraNamesRaw && typeof extraNamesRaw === "object" && !Array.isArray(extraNamesRaw)) {
+    Object.entries(extraNamesRaw as Record<string, unknown>).forEach(([key, name]) => {
+      const label = String(name || "").trim();
+      if (key && label) extraServiceNames[key] = label;
+    });
+  }
   const payload: OutboundAdditionalServicesPayload = {
     bubbleWrapFeet: positiveInt(raw.bubbleWrapFeet) || undefined,
     stickerRemovalItems: positiveInt(raw.stickerRemovalItems) || undefined,
@@ -744,6 +781,7 @@ function normalizeOutboundAdditionalServices(
     total: coerceNumber(raw.total) || undefined,
     ...(Object.keys(extraServiceQuantities).length > 0 ? { extraServiceQuantities } : {}),
     ...(Object.keys(extraServiceUnitPrices).length > 0 ? { extraServiceUnitPrices } : {}),
+    ...(Object.keys(extraServiceNames).length > 0 ? { extraServiceNames } : {}),
   };
   return hasOutboundAdditionalServices(payload) ? payload : undefined;
 }
@@ -808,10 +846,27 @@ export function mergeOutboundAdditionalServicesPayloads(
   return hasOutboundAdditionalServices(payload) ? payload : undefined;
 }
 
+function outboundPayloadLooksPriced(
+  add: OutboundAdditionalServicesPayload | null | undefined
+): boolean {
+  if (!add) return false;
+  if (coerceNumber(add.total) > 0) return true;
+  if (positiveInt(add.bubbleWrapFeet) > 0 && coerceNumber(add.pricePerFoot) > 0) return true;
+  if (positiveInt(add.stickerRemovalItems) > 0 && coerceNumber(add.pricePerItem) > 0) return true;
+  if (positiveInt(add.warningLabels) > 0 && coerceNumber(add.pricePerLabel) > 0) return true;
+  const extras = add.extraServiceQuantities || {};
+  const prices = add.extraServiceUnitPrices || {};
+  return Object.keys(extras).some(
+    (key) => positiveInt(extras[key]) > 0 && coerceNumber(prices[key]) > 0
+  );
+}
+
 /**
- * Resolve additional services for invoice / CRM draft seeding.
- * Merges priced additionalServices / adminAdditionalServices with request-level
- * and per-line qty maps so nothing selected on the outbound is dropped.
+ * Resolve additional services for invoice / CRM draft seeding / shipment details.
+ *
+ * Prefer a priced admin/additionalServices blob (written at Confirm / Save).
+ * Only rebuild from selection maps when no priced blob exists — and never
+ * double-add the same tracking of qty from root + per-line maps.
  */
 export function resolveOutboundAdditionalServicesPayload(
   source: unknown
@@ -819,47 +874,41 @@ export function resolveOutboundAdditionalServicesPayload(
   if (!source || typeof source !== "object") return undefined;
   const root = source as Record<string, unknown>;
 
-  const approved =
-    normalizeOutboundAdditionalServices(
-      (root.additionalServices as Record<string, unknown> | undefined) || undefined
-    ) ||
-    normalizeOutboundAdditionalServices(
-      (root.adminAdditionalServices as Record<string, unknown> | undefined) || undefined
-    );
+  const adminPriced = normalizeOutboundAdditionalServices(
+    (root.adminAdditionalServices as Record<string, unknown> | undefined) || undefined
+  );
+  const clientPriced = normalizeOutboundAdditionalServices(
+    (root.additionalServices as Record<string, unknown> | undefined) || undefined
+  );
 
-  let bubble = positiveInt(root.bubbleWrapFeet);
-  let sticker = positiveInt(root.stickerRemovalItems);
-  let warning = positiveInt(root.warningLabels);
+  // Confirm writes the authoritative priced blob on adminAdditionalServices.
+  if (adminPriced && outboundPayloadLooksPriced(adminPriced)) {
+    return adminPriced;
+  }
+  if (clientPriced && outboundPayloadLooksPriced(clientPriced)) {
+    return clientPriced;
+  }
+  if (adminPriced) return adminPriced;
+  if (clientPriced) return clientPriced;
+
+  let bubble = 0;
+  let sticker = 0;
+  let warning = 0;
   const extras: Record<string, number> = {};
 
+  // Use Math.max so root legacy fields + per-line maps of the same key do not double-count.
   const addKeyQty = (key: string, qty: number) => {
     const n = positiveInt(qty);
     if (!key || n <= 0) return;
-    if (key === "bubbleWrap") bubble += n;
-    else if (key === "stickerRemoval") sticker += n;
-    else if (key === "warningLabels") warning += n;
-    else extras[key] = (extras[key] || 0) + n;
+    if (key === "bubbleWrap") bubble = Math.max(bubble, n);
+    else if (key === "stickerRemoval") sticker = Math.max(sticker, n);
+    else if (key === "warningLabels") warning = Math.max(warning, n);
+    else extras[key] = Math.max(extras[key] || 0, n);
   };
 
-  // Prefer explicit whole-request selection fields when present (coexists with per-line).
-  const requestLevelSelected = (
-    Array.isArray(root.requestSelectedAdditionalServices)
-      ? (root.requestSelectedAdditionalServices as unknown[])
-      : Array.isArray(root.selectedAdditionalServices)
-        ? (root.selectedAdditionalServices as unknown[])
-        : []
-  )
-    .map((k) => String(k || "").trim())
-    .filter(Boolean);
-  // Request-level selected flags without explicit qty already counted via bubbleWrapFeet fields.
-  requestLevelSelected.forEach((key) => {
-    if (key === "bubbleWrap" && bubble <= 0) bubble = 1;
-    else if (key === "stickerRemoval" && sticker <= 0) sticker = 1;
-    else if (key === "warningLabels" && warning <= 0) warning = 1;
-    else if (key !== "bubbleWrap" && key !== "stickerRemoval" && key !== "warningLabels") {
-      if (!extras[key]) extras[key] = 1;
-    }
-  });
+  addKeyQty("bubbleWrap", root.bubbleWrapFeet as number);
+  addKeyQty("stickerRemoval", root.stickerRemovalItems as number);
+  addKeyQty("warningLabels", root.warningLabels as number);
 
   const requestQtyMap =
     (root.requestAdditionalServiceQuantities &&
@@ -887,12 +936,49 @@ export function resolveOutboundAdditionalServicesPayload(
         ? (line.additionalServiceQuantities as Record<string, unknown>)
         : {};
     const selected = Array.isArray(line.selectedAdditionalServices)
-      ? (line.selectedAdditionalServices as unknown[]).map((k) => String(k || "").trim()).filter(Boolean)
+      ? (line.selectedAdditionalServices as unknown[])
+          .map((k) => String(k || "").trim())
+          .filter(Boolean)
       : Object.keys(qtyMap);
     selected.forEach((key) => {
       const fromMap = positiveInt(qtyMap[key]);
-      addKeyQty(key, fromMap > 0 ? fromMap : 1);
+      // Only default to 1 when the key is selected and no qty was recorded yet.
+      if (fromMap > 0) addKeyQty(key, fromMap);
+      else if (
+        (key === "bubbleWrap" && bubble <= 0) ||
+        (key === "stickerRemoval" && sticker <= 0) ||
+        (key === "warningLabels" && warning <= 0) ||
+        (key !== "bubbleWrap" &&
+          key !== "stickerRemoval" &&
+          key !== "warningLabels" &&
+          !(extras[key] > 0))
+      ) {
+        addKeyQty(key, 1);
+      }
     });
+  });
+
+  const requestLevelSelected = (
+    Array.isArray(root.requestSelectedAdditionalServices)
+      ? (root.requestSelectedAdditionalServices as unknown[])
+      : Array.isArray(root.selectedAdditionalServices)
+        ? (root.selectedAdditionalServices as unknown[])
+        : []
+  )
+    .map((k) => String(k || "").trim())
+    .filter(Boolean);
+  requestLevelSelected.forEach((key) => {
+    if (key === "bubbleWrap" && bubble <= 0) bubble = 1;
+    else if (key === "stickerRemoval" && sticker <= 0) sticker = 1;
+    else if (key === "warningLabels" && warning <= 0) warning = 1;
+    else if (
+      key !== "bubbleWrap" &&
+      key !== "stickerRemoval" &&
+      key !== "warningLabels" &&
+      !(extras[key] > 0)
+    ) {
+      extras[key] = 1;
+    }
   });
 
   const fromSelections: OutboundAdditionalServicesPayload = {
@@ -901,11 +987,7 @@ export function resolveOutboundAdditionalServicesPayload(
     ...(warning > 0 ? { warningLabels: warning } : {}),
     ...(Object.keys(extras).length > 0 ? { extraServiceQuantities: extras } : {}),
   };
-  const fromSelectionsOrUndef = hasOutboundAdditionalServices(fromSelections)
-    ? fromSelections
-    : undefined;
-  // Merge priced blob with selection maps so request/per-line extras are never dropped.
-  return mergeOutboundAdditionalServicesPayloads([approved, fromSelectionsOrUndef]);
+  return hasOutboundAdditionalServices(fromSelections) ? fromSelections : undefined;
 }
 
 /** Attach catalog unit prices + total onto an additional-services payload. */
