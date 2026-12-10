@@ -856,6 +856,8 @@ export interface InventoryItem {
   remarks?: string;
   /** Copied from approved inbound request; refreshed on same 6-hour schedule. */
   inboundTrackings?: InboundTrackingEntry[];
+  /** Units received per tracking — mirrored from the source inbound request. */
+  receivedByTracking?: InboundReceivedByTrackingEntry[];
   /** Internal warehouse location (admin-facing operations). */
   locationId?: string;
   /** Internal per-location quantity allocation (admin-facing, hidden from user UI). */
@@ -1012,6 +1014,11 @@ export interface InventoryRequest {
   remarksLog?: InventoryRemarksLogEntry[];
   /** Carrier tracking numbers client adds while inbound is pending or in transit to warehouse. */
   inboundTrackings?: InboundTrackingEntry[];
+  /**
+   * Units received attributed to each tracking (partial / multi-tracking).
+   * Shown on inbound evidence; admin can set at receive or edit later.
+   */
+  receivedByTracking?: InboundReceivedByTrackingEntry[];
   /** Warehouse inbound v2: open until fully received or manually closed. */
   fulfillmentStatus?: "open" | "closed";
   /** Where approval entered the shared warehouse workflow. */
@@ -1286,6 +1293,17 @@ export interface InboundTrackingEntry {
   lastError?: string | null;
   /** Carrier event trail (newest first). Same shape as outbound. */
   trackingHistory?: OutboundShipmentTrackingEvent[];
+}
+
+/**
+ * Units attributed to a carrier tracking after receive (partial / multi-tracking).
+ * Cumulative on the request; evidence UI can edit the full list later.
+ */
+export interface InboundReceivedByTrackingEntry {
+  trackingNumber: string;
+  quantity: number;
+  updatedAt?: { seconds: number; nanoseconds: number } | string | Date | null;
+  updatedBy?: string | null;
 }
 
 /**

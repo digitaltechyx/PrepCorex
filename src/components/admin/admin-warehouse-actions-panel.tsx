@@ -78,6 +78,13 @@ import {
   expectedApprovedInboundQty,
   warehouseGoodReceivedQty,
 } from "@/lib/inventory-inbound-display";
+import { resolveInboundTrackings } from "@/lib/inbound-tracking";
+import {
+  buildReceivedByTrackingDraft,
+  validateReceivedByTrackingForReceive,
+  type ReceivedByTrackingDraftRow,
+} from "@/lib/inbound-received-by-tracking";
+import { InboundReceivedByTrackingEditor } from "@/components/inbound/inbound-received-by-tracking-editor";
 import {
   closeInventoryRequest,
   healInboundReceivedQtyFromPutawayLogs,
@@ -201,6 +208,7 @@ export function AdminWarehouseActionsPanel(props: AdminWarehouseActionsPanelProp
   const [expiry, setExpiry] = useState("");
   const [carrier, setCarrier] = useState("");
   const [inboundTracking, setInboundTracking] = useState("");
+  const [trackingQtyRows, setTrackingQtyRows] = useState<ReceivedByTrackingDraftRow[]>([]);
   const [remarkDrafts, setRemarkDrafts] = useState<AdminReceiveRemarkDraft[]>([
     newRemarkDraft(),
   ]);
@@ -424,6 +432,15 @@ export function AdminWarehouseActionsPanel(props: AdminWarehouseActionsPanelProp
     setExpiry(formatExpiryForInput(props.request.expiryDate));
     setCarrier("");
     setInboundTracking("");
+    {
+      const known = resolveInboundTrackings(props.request).map((t) => t.trackingNumber);
+      setTrackingQtyRows(
+        buildReceivedByTrackingDraft({
+          knownTrackings: known,
+          forThisReceiveOnly: true,
+        })
+      );
+    }
     setRemarkDrafts([newRemarkDraft()]);
     setLastInboundResult(null);
     setDamagedDestinationSlot(emptyPutawayLineSlot());
@@ -741,6 +758,21 @@ export function AdminWarehouseActionsPanel(props: AdminWarehouseActionsPanelProp
           ...new Set(remarksLogEntries.flatMap((e) => e.imageUrls)),
         ];
 
+        const trackingCheck = validateReceivedByTrackingForReceive({
+          rows: trackingQtyRows,
+          receiveGoodQty: qty,
+          requireIfTrackingsPresent: false,
+        });
+        if (!trackingCheck.ok) {
+          toast({
+            variant: "destructive",
+            title: "Tracking units",
+            description: trackingCheck.error,
+          });
+          setBusy(false);
+          return;
+        }
+
         const result = await adminCompleteInboundReceiveAndPutaway({
           clientUserId,
           requestId: request.id,
@@ -757,6 +789,7 @@ export function AdminWarehouseActionsPanel(props: AdminWarehouseActionsPanelProp
           expiry,
           carrier,
           trackingNumber: inboundTracking,
+          receivedByTracking: trackingCheck.entries,
           notes: combinedNotes || null,
           photoUrls: allPhotoUrls,
           remarksLogEntries,
@@ -1157,7 +1190,15 @@ export function AdminWarehouseActionsPanel(props: AdminWarehouseActionsPanelProp
             <Input
               value={inboundTracking}
               onChange={(e) => setInboundTracking(e.target.value)}
-              placeholder="Tracking number"
+              placeholder="Single tracking stamp on carton"
+            />
+          </div>
+          <div className="space-y-2 sm:col-span-2 rounded-md border bg-muted/20 p-3">
+            <InboundReceivedByTrackingEditor
+              rows={trackingQtyRows}
+              onChange={setTrackingQtyRows}
+              receiveGoodQty={qty}
+              hint="Select which tracking(s) this receive belongs to and enter units on each. Shown on inbound evidence for the client. You can also add or edit this later on Evidence."
             />
           </div>
           <div className="space-y-2 sm:col-span-2">

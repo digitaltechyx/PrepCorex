@@ -49,6 +49,17 @@ import {
 } from "@/lib/proof-of-delivery";
 import { ProofOfDeliveryFileName } from "@/components/dashboard/proof-of-delivery-file-name";
 import type { WarehouseDoc } from "@/types";
+import {
+  buildReceivedByTrackingDraft,
+  draftToReceivedByTracking,
+  sumReceivedByTracking,
+  type ReceivedByTrackingDraftRow,
+} from "@/lib/inbound-received-by-tracking";
+import {
+  loadReceivedByTrackingForEvidence,
+  replaceReceivedByTrackingOnRequest,
+} from "@/lib/inbound-received-by-tracking-persist";
+import { InboundReceivedByTrackingEditor } from "@/components/inbound/inbound-received-by-tracking-editor";
 
 type Props = {
   clientUserId: string;
@@ -116,6 +127,12 @@ export function InboundEvidenceDialog({
   const [recording, setRecording] = useState(false);
   const [photoArmed, setPhotoArmed] = useState(false);
 
+  const [trackingRows, setTrackingRows] = useState<ReceivedByTrackingDraftRow[]>([]);
+  const [trackingRequestId, setTrackingRequestId] = useState<string | null>(null);
+  const [trackingReceivedTotal, setTrackingReceivedTotal] = useState<number | null>(null);
+  const [trackingLoading, setTrackingLoading] = useState(false);
+  const [trackingSaving, setTrackingSaving] = useState(false);
+
   const selectedWarehouse = activeWarehouses.find((w) => w.id === warehouseId) || null;
   const requestId = String(inventoryRequestId || "").trim() || null;
   const itemId = String(inventoryItemId || "").trim() || null;
@@ -138,6 +155,37 @@ export function InboundEvidenceDialog({
     if (photoVideoRef.current) photoVideoRef.current.srcObject = null;
   }, []);
 
+  const refreshTracking = useCallback(async () => {
+    if (!clientUserId || (!requestId && !itemId)) {
+      setTrackingRows([]);
+      setTrackingRequestId(null);
+      setTrackingReceivedTotal(null);
+      return;
+    }
+    setTrackingLoading(true);
+    try {
+      const data = await loadReceivedByTrackingForEvidence({
+        clientUserId,
+        requestId,
+        inventoryItemId: itemId,
+      });
+      setTrackingRequestId(data.requestId);
+      setTrackingReceivedTotal(data.warehouseGoodReceivedQty);
+      const draft = buildReceivedByTrackingDraft({
+        knownTrackings: data.knownTrackings,
+        existing: data.receivedByTracking,
+        forThisReceiveOnly: false,
+      });
+      // Clients only see trackings that already have units attributed.
+      setTrackingRows(canUpload ? draft : draft.filter((r) => r.selected && Number(r.quantity) > 0));
+    } catch (error) {
+      console.warn("[inbound evidence] tracking load failed", error);
+      setTrackingRows([]);
+    } finally {
+      setTrackingLoading(false);
+    }
+  }, [clientUserId, requestId, itemId, canUpload]);
+
   const refresh = useCallback(async () => {
     if (!user || !clientUserId || (!requestId && !itemId)) return;
     setLoading(true);
@@ -148,6 +196,7 @@ export function InboundEvidenceDialog({
         inventoryItemId: itemId,
       });
       setFiles(list.filter((f) => f.purpose !== "dispatch"));
+      await refreshTracking();
     } catch (error) {
       toast({
         variant: "destructive",
@@ -157,7 +206,43 @@ export function InboundEvidenceDialog({
     } finally {
       setLoading(false);
     }
-  }, [user, clientUserId, requestId, itemId, toast]);
+  }, [user, clientUserId, requestId, itemId, toast, refreshTracking]);
+
+  const saveTrackingBreakdown = async () => {
+    if (!canUpload || !trackingRequestId) {
+      toast({
+        variant: "destructive",
+        title: "Cannot save",
+        description: "Open evidence from an inbound request to save tracking units.",
+      });
+      return;
+    }
+    const entries = draftToReceivedByTracking(trackingRows, {
+      updatedBy: user?.uid ?? null,
+    });
+    setTrackingSaving(true);
+    try {
+      await replaceReceivedByTrackingOnRequest({
+        clientUserId,
+        requestId: trackingRequestId,
+        entries,
+        inventoryItemId: itemId,
+      });
+      toast({
+        title: "Tracking units saved",
+        description: `${sumReceivedByTracking(entries)} unit(s) across ${entries.length} tracking(s).`,
+      });
+      await refreshTracking();
+    } catch (error) {
+      toast({
+        variant: "destructive",
+        title: "Could not save tracking units",
+        description: error instanceof Error ? error.message : "Try again",
+      });
+    } finally {
+      setTrackingSaving(false);
+    }
+  };
 
   useEffect(() => {
     if (!open) {
@@ -383,6 +468,55 @@ export function InboundEvidenceDialog({
             {!canUpload ? " — files shared by the warehouse." : ""}
           </DialogDescription>
         </DialogHeader>
+
+        <div className="space-y-3 rounded-md border p-3">
+          {trackingLoading ? (
+            <p className="text-xs text-muted-foreground flex items-center gap-2">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              Loading tracking units…
+            </p>
+          ) : (
+            <>
+              <InboundReceivedByTrackingEditor
+                rows={trackingRows}
+                onChange={setTrackingRows}
+                receiveGoodQty={canUpload ? trackingReceivedTotal : null}
+                readOnly={!canUpload}
+                hint={
+                  canUpload
+                    ? "Attribute received units to each tracking. You can fill this in at receive time or add/edit it here later. Clients see the same breakdown."
+                    : "Units the warehouse attributed to each tracking number."
+                }
+              />
+              {canUpload && trackingRequestId ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={trackingSaving}
+                  onClick={() => void saveTrackingBreakdown()}
+                >
+                  {trackingSaving ? (
+                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                  ) : null}
+                  Save tracking units
+                </Button>
+              ) : canUpload && !trackingRequestId ? (
+                <p className="text-[11px] text-muted-foreground">
+                  Link an inbound request to save tracking units here.
+                </p>
+              ) : null}
+              {!canUpload &&
+              trackingReceivedTotal != null &&
+              sumReceivedByTracking(draftToReceivedByTracking(trackingRows)) > 0 ? (
+                <p className="text-[11px] text-muted-foreground">
+                  Total attributed:{" "}
+                  {sumReceivedByTracking(draftToReceivedByTracking(trackingRows))} of{" "}
+                  {trackingReceivedTotal} good units received.
+                </p>
+              ) : null}
+            </>
+          )}
+        </div>
 
         {canUpload ? (
           <div className="space-y-2 rounded-md border p-3">

@@ -29,6 +29,8 @@ import type {
   EbayInventoryPushHint,
 } from "@/lib/client-inventory-inbound-sync";
 import { healInboundReceivedQtyFromPutawayLogs } from "@/lib/client-inventory-inbound-sync";
+import { mergeReceivedByTrackingOntoRequest } from "@/lib/inbound-received-by-tracking-persist";
+import { normalizeReceivedByTracking } from "@/lib/inbound-received-by-tracking";
 import {
   binsEligibleForPutawayLine,
   findBinByPath,
@@ -132,6 +134,11 @@ export type AdminInboundCompleteInput = {
    * Persisted to inventory + request remarksLog for the client Remarks dialog.
    */
   remarksLogEntries?: Array<{ text?: string | null; imageUrls?: string[] }>;
+  /**
+   * Units on each tracking for this receive only — merged into request.receivedByTracking.
+   * Sum should equal good quantity for this receive.
+   */
+  receivedByTracking?: Array<{ trackingNumber: string; quantity: number }> | null;
   operatorId?: string | null;
   operatorName?: string | null;
   clientDisplayName?: string | null;
@@ -546,6 +553,44 @@ export async function adminCompleteInboundReceiveAndPutaway(
       : damagedStagingArea || null;
   }
   await updateDoc(requestRef, requestPutawayPatch);
+
+  const trackingBreakdown = normalizeReceivedByTracking(
+    (input.receivedByTracking ?? []).map((e) => ({
+      trackingNumber: e.trackingNumber,
+      quantity: e.quantity,
+      updatedBy: input.operatorId ?? null,
+      updatedAt: new Date().toISOString(),
+    }))
+  );
+  if (trackingBreakdown.length > 0) {
+    try {
+      await mergeReceivedByTrackingOntoRequest({
+        clientUserId: input.clientUserId,
+        requestId: input.requestId,
+        delta: trackingBreakdown,
+      });
+    } catch (err) {
+      console.warn("[adminCompleteInbound] receivedByTracking merge failed", err);
+    }
+  } else if (input.trackingNumber?.trim() && qty > 0) {
+    // Single tracking field → attribute all good units to it.
+    try {
+      await mergeReceivedByTrackingOntoRequest({
+        clientUserId: input.clientUserId,
+        requestId: input.requestId,
+        delta: [
+          {
+            trackingNumber: input.trackingNumber.trim(),
+            quantity: qty,
+            updatedBy: input.operatorId ?? null,
+            updatedAt: new Date().toISOString(),
+          },
+        ],
+      });
+    } catch (err) {
+      console.warn("[adminCompleteInbound] single tracking attribution failed", err);
+    }
+  }
 
   // Structured remarks log (multi-entry with photos) for client Remarks dialog.
   const logEntries = (input.remarksLogEntries ?? [])
