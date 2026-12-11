@@ -22,6 +22,7 @@ import type {
   Organization,
   OrganizationAgencyStaff,
   OrganizationAuditEvent,
+  OrganizationMemberRole,
   OrganizationModel,
   OrganizationStatus,
   UserFeature,
@@ -88,6 +89,16 @@ export function OrganizationsManagement() {
   const [assignOpen, setAssignOpen] = useState(false);
   const [assignOrgId, setAssignOrgId] = useState<string | null>(null);
   const [assignUserId, setAssignUserId] = useState("");
+
+  const [createUserOpen, setCreateUserOpen] = useState(false);
+  const [createUserOrg, setCreateUserOrg] = useState<Organization | null>(null);
+  const [createUserName, setCreateUserName] = useState("");
+  const [createUserEmail, setCreateUserEmail] = useState("");
+  const [createUserPassword, setCreateUserPassword] = useState("");
+  const [createUserPhone, setCreateUserPhone] = useState("");
+  const [createUserCompany, setCreateUserCompany] = useState("");
+  const [createUserRole, setCreateUserRole] =
+    useState<OrganizationMemberRole>("org_owner");
 
   const [editOrg, setEditOrg] = useState<Organization | null>(null);
 
@@ -297,6 +308,80 @@ export function OrganizationsManagement() {
       toast({
         variant: "destructive",
         title: "Assign failed",
+        description: e instanceof Error ? e.message : "Please try again.",
+      });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function openCreatePartnerUser(org: Organization) {
+    setCreateUserOrg(org);
+    setCreateUserName("");
+    setCreateUserEmail(org.ownerEmail || "");
+    setCreateUserPassword("");
+    setCreateUserPhone("");
+    setCreateUserCompany(org.name || "");
+    setCreateUserRole("org_owner");
+    setCreateUserOpen(true);
+  }
+
+  function resetCreatePartnerUser() {
+    setCreateUserOpen(false);
+    setCreateUserOrg(null);
+    setCreateUserName("");
+    setCreateUserEmail("");
+    setCreateUserPassword("");
+    setCreateUserPhone("");
+    setCreateUserCompany("");
+    setCreateUserRole("org_owner");
+  }
+
+  async function handleCreatePartnerUser() {
+    if (!user || !createUserOrg || saving) return;
+    if (!createUserName.trim() || !createUserEmail.trim() || createUserPassword.length < 6) {
+      toast({
+        variant: "destructive",
+        title: "Missing fields",
+        description: "Name, email, and a password of at least 6 characters are required.",
+      });
+      return;
+    }
+    setSaving(true);
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch(
+        `/api/organizations/${encodeURIComponent(createUserOrg.id)}/users`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            name: createUserName.trim(),
+            email: createUserEmail.trim(),
+            password: createUserPassword,
+            phone: createUserPhone.trim() || undefined,
+            companyName: createUserCompany.trim() || createUserOrg.name,
+            organizationRole: createUserRole,
+          }),
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(String(data.error || "Failed to create partner user"));
+      }
+      toast({
+        title: "Partner user created",
+        description: `${data.user?.email || createUserEmail} can sign in now (admin stays signed in).`,
+      });
+      resetCreatePartnerUser();
+      await reload();
+    } catch (e) {
+      toast({
+        variant: "destructive",
+        title: "Create user failed",
         description: e instanceof Error ? e.message : "Please try again.",
       });
     } finally {
@@ -830,6 +915,16 @@ export function OrganizationsManagement() {
                               <Button
                                 type="button"
                                 size="sm"
+                                variant="default"
+                                className="h-8"
+                                onClick={() => openCreatePartnerUser(org)}
+                              >
+                                <UserPlus className="h-3.5 w-3.5 mr-1" />
+                                Create user
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
                                 variant="secondary"
                                 className="h-8"
                                 onClick={() => {
@@ -837,8 +932,7 @@ export function OrganizationsManagement() {
                                   setAssignOpen(true);
                                 }}
                               >
-                                <UserPlus className="h-3.5 w-3.5 mr-1" />
-                                Link user
+                                Link UID
                               </Button>
                             </>
                           ) : null}
@@ -976,7 +1070,115 @@ export function OrganizationsManagement() {
               onClick={() => void handleAssign()}
             >
               {saving ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null}
-              Link user
+              Link UID
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={createUserOpen}
+        onOpenChange={(open) => {
+          if (!open) resetCreatePartnerUser();
+          else setCreateUserOpen(true);
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Create partner user</DialogTitle>
+            <DialogDescription>
+              Creates Auth + profile for{" "}
+              <span className="font-medium text-foreground">
+                {createUserOrg?.name || "this organization"}
+              </span>
+              . You stay signed in as admin.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-1">
+            <div className="space-y-1.5">
+              <Label htmlFor="partner-user-name">Full name</Label>
+              <Input
+                id="partner-user-name"
+                value={createUserName}
+                onChange={(e) => setCreateUserName(e.target.value)}
+                placeholder="Partner owner name"
+                autoComplete="off"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="partner-user-email">Email (sign-in)</Label>
+              <Input
+                id="partner-user-email"
+                type="email"
+                value={createUserEmail}
+                onChange={(e) => setCreateUserEmail(e.target.value)}
+                placeholder="owner@partner.com"
+                autoComplete="off"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="partner-user-password">Temporary password</Label>
+              <Input
+                id="partner-user-password"
+                type="text"
+                value={createUserPassword}
+                onChange={(e) => setCreateUserPassword(e.target.value)}
+                placeholder="Min 6 characters"
+                autoComplete="new-password"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="partner-user-phone">Phone (optional)</Label>
+              <Input
+                id="partner-user-phone"
+                value={createUserPhone}
+                onChange={(e) => setCreateUserPhone(e.target.value)}
+                placeholder="+1..."
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="partner-user-company">Company name</Label>
+              <Input
+                id="partner-user-company"
+                value={createUserCompany}
+                onChange={(e) => setCreateUserCompany(e.target.value)}
+                placeholder={createUserOrg?.name || "Company"}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label>Org role</Label>
+              <Select
+                value={createUserRole}
+                onValueChange={(v) => setCreateUserRole(v as OrganizationMemberRole)}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="org_owner">Owner</SelectItem>
+                  <SelectItem value="org_admin">Admin</SelectItem>
+                  <SelectItem value="org_staff">Staff</SelectItem>
+                  <SelectItem value="org_client">Client</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={resetCreatePartnerUser}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={
+                saving ||
+                !createUserName.trim() ||
+                !createUserEmail.trim() ||
+                createUserPassword.length < 6
+              }
+              onClick={() => void handleCreatePartnerUser()}
+            >
+              {saving ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null}
+              Create & assign
             </Button>
           </DialogFooter>
         </DialogContent>
