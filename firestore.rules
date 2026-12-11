@@ -130,6 +130,20 @@ service cloud.firestore {
       return isPartnerOrgOperator() && userDocBelongsToPartnerOrg(userId);
     }
 
+    // Partner self/managed updates: keep org binding; never promote to platform admin/sub_admin.
+    function partnerUserUpdateKeepsBounds() {
+      return request.resource.data.organizationId == resource.data.organizationId &&
+        request.resource.data.organizationRole == resource.data.organizationRole &&
+        request.resource.data.uid == resource.data.uid &&
+        request.resource.data.clientId == resource.data.clientId &&
+        !(request.resource.data.role is string &&
+          request.resource.data.role.matches('(?i)^\\s*(admin|sub[_\\s-]*admin)\\s*$')) &&
+        !(request.resource.data.roles is list &&
+          request.resource.data.roles.hasAny([
+            'admin', 'Admin', 'ADMIN', 'sub_admin', 'SUB_ADMIN', 'Sub Admin', 'sub-admin', 'subadmin'
+          ]));
+    }
+
     function isCommissionAgent() {
       return signedIn() &&
         currentUserDoc().exists &&
@@ -151,8 +165,14 @@ service cloud.firestore {
 
     // ---- USERS (profiles) ----
     match /users/{userId} {
-      // Same as pre-white-label for PrepCorex (isSelfOrAdmin). Partner same-org via canPartnerManageUser.
-      allow get, update: if isSelfOrAdmin(userId);
+      // PrepCorex: same as old (self or platform admin). Partners: same-org get only.
+      allow get: if isSelfOrAdmin(userId);
+
+      // PrepCorex self/admin updates unchanged. Partners cannot self-promote or rebind org.
+      allow update: if isAdminOrSubAdmin() ||
+        (isSelf(userId) && !isPartnerOrgOperator()) ||
+        (isSelf(userId) && isPartnerOrgOperator() && partnerUserUpdateKeepsBounds()) ||
+        (canPartnerManageUser(userId) && partnerUserUpdateKeepsBounds());
 
       allow create: if isSelf(userId);
 
