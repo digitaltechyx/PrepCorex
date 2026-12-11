@@ -114,13 +114,26 @@ export function hasAllRoles(userProfile: UserProfile | null | undefined, ...role
 }
 
 /**
+ * White-label partner operators (not end clients of that org).
+ * They are provisioned by PrepCorex admin and should not be forced through client MSA.
+ */
+export function isPartnerOrganizationOperator(
+  userProfile: UserProfile | null | undefined
+): boolean {
+  const role = userProfile?.organizationRole;
+  return role === "org_owner" || role === "org_admin" || role === "org_staff";
+}
+
+/**
  * True if client (user role) has accepted MSA and account is activated.
  * Both new and existing users must have accountActivatedAt set (i.e. complete the MSA flow).
+ * Partner org owners/admins/staff skip the client MSA gate.
  */
 export function isAccountActivated(userProfile: UserProfile | null | undefined): boolean {
   if (!userProfile) return false;
   if (!hasRole(userProfile, "user")) return true; // non-clients not gated by MSA
   if (hasRole(userProfile, "warehouse_operator")) return true;
+  if (isPartnerOrganizationOperator(userProfile)) return true;
   return !!(userProfile.accountActivatedAt != null);
 }
 

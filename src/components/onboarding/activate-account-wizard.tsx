@@ -150,9 +150,9 @@ export function ActivateAccountWizard() {
 
     const uniqueCheck = await checkUserFieldsUniqueClient(
       {
-        companyName: userProfile.companyName,
+        companyName: userProfile.companyName ?? undefined,
         ein: ein.trim(),
-        phone: userProfile.phone,
+        phone: userProfile.phone ?? undefined,
       },
       userProfile.uid
     );
@@ -163,9 +163,9 @@ export function ActivateAccountWizard() {
     const token = await auth.currentUser?.getIdToken();
     if (!token) throw new Error("Not authenticated.");
     const claim = await claimUserFieldUniquesClient(token, {
-      companyName: userProfile.companyName,
+      companyName: userProfile.companyName ?? undefined,
       ein: ein.trim(),
-      phone: userProfile.phone,
+      phone: userProfile.phone ?? undefined,
     });
     if (!claim.ok) {
       throw new Error(uniquenessConflictMessage(claim));

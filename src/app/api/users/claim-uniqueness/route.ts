@@ -6,10 +6,10 @@ import { claimUserFieldUniques } from "@/lib/user-uniqueness-server";
 export const dynamic = "force-dynamic";
 
 const bodySchema = z.object({
-  companyName: z.string().max(200).optional(),
-  ein: z.string().max(32).optional(),
-  phone: z.string().max(32).optional(),
-  uid: z.string().max(128).optional(),
+  companyName: z.string().max(200).nullish(),
+  ein: z.string().max(32).nullish(),
+  phone: z.string().max(32).nullish(),
+  uid: z.string().max(128).nullish(),
 });
 
 export async function POST(request: NextRequest) {

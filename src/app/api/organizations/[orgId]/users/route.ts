@@ -199,6 +199,15 @@ export async function POST(
       updatedAt: FieldValue.serverTimestamp(),
       createdBy: decoded.uid,
     };
+    // Partner operators are admin-provisioned — skip client MSA / services wizard.
+    if (
+      organizationRole === "org_owner" ||
+      organizationRole === "org_admin" ||
+      organizationRole === "org_staff"
+    ) {
+      profile.accountActivatedAt = FieldValue.serverTimestamp();
+      profile.onboardingProfileCompletedAt = FieldValue.serverTimestamp();
+    }
     if (defaultWarehouseId) {
       profile.locations = [defaultWarehouseId];
     }
