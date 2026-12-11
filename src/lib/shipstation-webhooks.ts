@@ -1,5 +1,6 @@
 import { randomBytes } from "crypto";
 import { adminDb, adminFieldValue } from "@/lib/firebase-admin";
+import { getIntegrationsBaseUrl } from "@/lib/integrations-public-url";
 import {
   shipstationListWebhooks,
   shipstationSubscribeWebhook,
@@ -10,10 +11,8 @@ import {
 const WEBHOOK_EVENTS = ["ORDER_NOTIFY", "SHIP_NOTIFY"] as const;
 
 export function getShipStationAppBaseUrl(): string | null {
-  const raw =
-    process.env.NEXT_PUBLIC_APP_URL?.trim() ||
-    (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "");
-  const base = raw.replace(/\/$/, "");
+  // Phase 8 Option A: prefer shared integrations host for webhooks.
+  const base = getIntegrationsBaseUrl();
   if (!base || base.includes("localhost") || base.includes("127.0.0.1")) {
     return null;
   }

@@ -1,10 +1,15 @@
 /** Client-safe Amazon URL helpers (no Node Buffer / secrets). */
 
 export function getAmazonAppBaseUrlClient(): string {
-  const raw = process.env.NEXT_PUBLIC_APP_URL?.trim() || "";
-  if (raw) {
-    if (raw.startsWith("http://") || raw.startsWith("https://")) return raw.replace(/\/$/, "");
-    return `https://${raw.replace(/\/$/, "")}`;
+  const integrations =
+    process.env.NEXT_PUBLIC_INTEGRATIONS_HOST?.trim() ||
+    process.env.NEXT_PUBLIC_APP_URL?.trim() ||
+    "";
+  if (integrations) {
+    if (integrations.startsWith("http://") || integrations.startsWith("https://")) {
+      return integrations.replace(/\/$/, "");
+    }
+    return `https://${integrations.replace(/\/$/, "")}`;
   }
   if (typeof window !== "undefined") return window.location.origin;
   return "http://localhost:3000";

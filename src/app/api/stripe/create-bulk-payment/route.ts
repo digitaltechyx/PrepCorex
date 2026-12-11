@@ -7,6 +7,10 @@ import {
   cardSummaryFromPaymentMethodId,
   getOrCreateStripeCustomer,
 } from "@/lib/stripe-customer";
+import {
+  paymentIntentConnectParams,
+  resolveConnectChargeContextForUser,
+} from "@/lib/stripe-connect-server";
 import type { LabelPurchase } from "@/types";
 
 type BulkItem = {
@@ -89,6 +93,14 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const connectCtx = await resolveConnectChargeContextForUser(uid, totalAmount);
+    if (connectCtx.mode === "blocked") {
+      return NextResponse.json(
+        { error: connectCtx.reason, code: connectCtx.code },
+        { status: 400 }
+      );
+    }
+
     const stripe = getStripe();
     const customerId = await getOrCreateStripeCustomer(uid);
     const pmId =
@@ -96,6 +108,8 @@ export async function POST(request: NextRequest) {
         ? paymentMethodId.trim()
         : null;
     const shouldSaveCard = Boolean(saveCard) && !pmId;
+    const connectParams =
+      connectCtx.mode === "connected" ? paymentIntentConnectParams(connectCtx) : null;
 
     const paymentIntent = await stripe.paymentIntents.create({
       amount: totalAmount,
@@ -108,7 +122,14 @@ export async function POST(request: NextRequest) {
         bulkCheckout: "true",
         itemCount: String(items.length),
         saveCard: shouldSaveCard ? "true" : "false",
+        ...(connectParams?.metadata || {}),
       },
+      ...(connectParams?.transfer_data
+        ? { transfer_data: connectParams.transfer_data }
+        : {}),
+      ...(connectParams?.application_fee_amount != null
+        ? { application_fee_amount: connectParams.application_fee_amount }
+        : {}),
       automatic_payment_methods: {
         enabled: true,
         allow_redirects: "never",

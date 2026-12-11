@@ -14,6 +14,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createHmac, randomBytes, timingSafeEqual } from "crypto";
 import { SHOPIFY_SCOPES } from "@/lib/shopify-scopes";
+import { getIntegrationsBaseUrl } from "@/lib/integrations-public-url";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -91,12 +92,10 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const baseUrl =
-    process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, "") ||
-    (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "");
+  const baseUrl = getIntegrationsBaseUrl();
   if (!baseUrl || baseUrl.includes("localhost")) {
     return new NextResponse(
-      "App base URL not configured. Set NEXT_PUBLIC_APP_URL to the public HTTPS origin.",
+      "Integrations base URL not configured. Set INTEGRATIONS_PUBLIC_URL or NEXT_PUBLIC_APP_URL to a public HTTPS origin.",
       { status: 500 }
     );
   }

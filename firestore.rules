@@ -369,6 +369,37 @@ service cloud.firestore {
       allow read, write: if isAdminOrSubAdmin();
     }
 
+    // ---- WHITE LABEL ORGANIZATIONS (Phase 1 + Phase 7 agency staff) ----
+    // Platform admin/sub_admin manage orgs. Signed-in users may read their own org
+    // (branding / pack) by document get — no collection list for clients.
+    // Agency assignees may get the org they co-manage (home org stays master).
+    function isActiveAgencyStaffOf(organizationId) {
+      return signedIn() &&
+        exists(/databases/$(database)/documents/organizations/$(organizationId)/agencyStaff/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/organizations/$(organizationId)/agencyStaff/$(request.auth.uid)).data.active != false;
+    }
+
+    match /organizations/{organizationId} {
+      allow get: if signedIn() && (
+        isAdminOrSubAdmin() ||
+        (currentUserDoc().exists &&
+          currentUserDoc().data.organizationId == organizationId) ||
+        organizationId == 'prepcorex' ||
+        isActiveAgencyStaffOf(organizationId)
+      );
+      allow list, create, update, delete: if isAdminOrSubAdmin();
+
+      match /agencyStaff/{staffUid} {
+        allow read: if isAdminOrSubAdmin() || (signedIn() && request.auth.uid == staffUid);
+        allow write: if isAdminOrSubAdmin();
+      }
+
+      match /auditLog/{eventId} {
+        allow read: if isAdminOrSubAdmin();
+        allow write: if false; // Admin SDK only
+      }
+    }
+
     // ---- WAREHOUSES (barcode / bin hierarchy — Phase 1) ----
     match /warehouses/{warehouseId} {
       allow read: if signedIn();

@@ -1,0 +1,1610 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { useAuth } from "@/hooks/use-auth";
+import { useToast } from "@/hooks/use-toast";
+import { hasRole } from "@/lib/permissions";
+import {
+  assignUserToOrganization,
+  createOrganization,
+  defaultPartnerFeaturePack,
+  ensureMasterOrganization,
+  listOrganizations,
+  updateOrganization,
+} from "@/lib/organizations";
+import {
+  PACK_FEATURE_OPTIONS,
+  syncOrganizationPackToMembers,
+} from "@/lib/organization-feature-pack";
+import type {
+  AgencyStaffRole,
+  Organization,
+  OrganizationAgencyStaff,
+  OrganizationAuditEvent,
+  OrganizationModel,
+  OrganizationStatus,
+  UserFeature,
+} from "@/types";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  Building2,
+  Loader2,
+  Plus,
+  RefreshCw,
+  UserPlus,
+  Package,
+  CreditCard,
+  Cable,
+  Users,
+  ScrollText,
+} from "lucide-react";
+import { Checkbox } from "@/components/ui/checkbox";
+
+function statusBadge(status: OrganizationStatus) {
+  if (status === "active") return "bg-emerald-100 text-emerald-900 border-emerald-200";
+  if (status === "suspended") return "bg-red-100 text-red-900 border-red-200";
+  return "bg-amber-100 text-amber-900 border-amber-200";
+}
+
+export function OrganizationsManagement() {
+  const { user, userProfile } = useAuth();
+  const { toast } = useToast();
+  const searchParams = useSearchParams();
+  const isAdmin = hasRole(userProfile, "admin");
+
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [stripeBusyOrgId, setStripeBusyOrgId] = useState<string | null>(null);
+  const [orgs, setOrgs] = useState<Organization[]>([]);
+
+  const [createOpen, setCreateOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [model, setModel] = useState<OrganizationModel>("subscription");
+  const [ownerEmail, setOwnerEmail] = useState("");
+  const [primaryDomain, setPrimaryDomain] = useState("");
+  const [warehouseOps, setWarehouseOps] = useState(false);
+  const [notes, setNotes] = useState("");
+
+  const [assignOpen, setAssignOpen] = useState(false);
+  const [assignOrgId, setAssignOrgId] = useState<string | null>(null);
+  const [assignUserId, setAssignUserId] = useState("");
+
+  const [editOrg, setEditOrg] = useState<Organization | null>(null);
+
+  const [packOrg, setPackOrg] = useState<Organization | null>(null);
+  const [packFeatures, setPackFeatures] = useState<UserFeature[]>([]);
+  const [packOpsEnabled, setPackOpsEnabled] = useState(false);
+
+  const [connectorsOrg, setConnectorsOrg] = useState<Organization | null>(null);
+  const [smtpEnabled, setSmtpEnabled] = useState(false);
+  const [smtpHost, setSmtpHost] = useState("");
+  const [smtpPort, setSmtpPort] = useState("587");
+  const [smtpSecure, setSmtpSecure] = useState(false);
+  const [smtpUser, setSmtpUser] = useState("");
+  const [smtpFromEmail, setSmtpFromEmail] = useState("");
+  const [smtpFromName, setSmtpFromName] = useState("");
+  const [smtpPassword, setSmtpPassword] = useState("");
+  const [smtpTestTo, setSmtpTestTo] = useState("");
+
+  const [agencyOrg, setAgencyOrg] = useState<Organization | null>(null);
+  const [agencyStaff, setAgencyStaff] = useState<OrganizationAgencyStaff[]>([]);
+  const [agencyLoading, setAgencyLoading] = useState(false);
+  const [agencyUserId, setAgencyUserId] = useState("");
+  const [agencyRole, setAgencyRole] = useState<AgencyStaffRole>("ops");
+  const [auditOrg, setAuditOrg] = useState<Organization | null>(null);
+  const [auditEvents, setAuditEvents] = useState<OrganizationAuditEvent[]>([]);
+  const [auditLoading, setAuditLoading] = useState(false);
+
+  const reload = useCallback(async () => {
+    if (!user) return;
+    setLoading(true);
+    try {
+      await ensureMasterOrganization(user.uid);
+      const rows = await listOrganizations();
+      setOrgs(rows);
+    } catch (e) {
+      toast({
+        variant: "destructive",
+        title: "Could not load organizations",
+        description: e instanceof Error ? e.message : "Please try again.",
+      });
+    } finally {
+      setLoading(false);
+    }
+  }, [user, toast]);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  // After Stripe Connect onboarding return/refresh, sync account status once.
+  useEffect(() => {
+    const flag = searchParams.get("stripeConnect");
+    const orgId = searchParams.get("orgId");
+    if (!user || !flag || !orgId || !isAdmin) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const token = await user.getIdToken();
+        const res = await fetch(
+          `/api/organizations/${encodeURIComponent(orgId)}/stripe-connect/status`,
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (cancelled) return;
+        if (!res.ok) throw new Error(data.error || "Could not refresh Stripe status");
+        toast({
+          title: "Stripe Connect updated",
+          description: `Status: ${data.stripeConnect?.status || "unknown"}`,
+        });
+        await reload();
+      } catch (e) {
+        if (!cancelled) {
+          toast({
+            variant: "destructive",
+            title: "Stripe Connect sync failed",
+            description: e instanceof Error ? e.message : "Please try again.",
+          });
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [searchParams, user, isAdmin, toast, reload]);
+
+  async function handleStripeConnect(orgId: string) {
+    if (!user || stripeBusyOrgId) return;
+    setStripeBusyOrgId(orgId);
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch(
+        `/api/organizations/${encodeURIComponent(orgId)}/stripe-connect/start`,
+        {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Could not start Stripe Connect");
+      if (typeof data.url === "string" && data.url) {
+        window.location.href = data.url;
+        return;
+      }
+      throw new Error("No Stripe onboarding URL returned.");
+    } catch (e) {
+      toast({
+        variant: "destructive",
+        title: "Stripe Connect failed",
+        description: e instanceof Error ? e.message : "Please try again.",
+      });
+    } finally {
+      setStripeBusyOrgId(null);
+    }
+  }
+
+  async function handleStripeRefresh(orgId: string) {
+    if (!user || stripeBusyOrgId) return;
+    setStripeBusyOrgId(orgId);
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch(
+        `/api/organizations/${encodeURIComponent(orgId)}/stripe-connect/status`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Could not refresh Stripe status");
+      toast({
+        title: "Stripe status refreshed",
+        description: `Status: ${data.stripeConnect?.status || "unknown"}`,
+      });
+      await reload();
+    } catch (e) {
+      toast({
+        variant: "destructive",
+        title: "Refresh failed",
+        description: e instanceof Error ? e.message : "Please try again.",
+      });
+    } finally {
+      setStripeBusyOrgId(null);
+    }
+  }
+
+  if (!isAdmin) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle>Organizations</CardTitle>
+          <CardDescription>Only PrepCorex platform admins can manage white-label organizations.</CardDescription>
+        </CardHeader>
+      </Card>
+    );
+  }
+
+  async function handleCreate() {
+    if (!user || saving) return;
+    setSaving(true);
+    try {
+      const org = await createOrganization({
+        name,
+        model,
+        ownerEmail,
+        primaryDomain,
+        warehouseOpsEnabled: warehouseOps,
+        notes,
+        createdBy: user.uid,
+      });
+      toast({
+        title: "Organization created",
+        description: `${org.name} is in Draft. Add domain DNS, then mark Active when ready.`,
+      });
+      setCreateOpen(false);
+      setName("");
+      setOwnerEmail("");
+      setPrimaryDomain("");
+      setWarehouseOps(false);
+      setNotes("");
+      setModel("subscription");
+      await reload();
+    } catch (e) {
+      toast({
+        variant: "destructive",
+        title: "Create failed",
+        description: e instanceof Error ? e.message : "Please try again.",
+      });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleAssign() {
+    if (!assignOrgId || !assignUserId.trim() || saving) return;
+    setSaving(true);
+    try {
+      await assignUserToOrganization({
+        userId: assignUserId.trim(),
+        organizationId: assignOrgId,
+        organizationRole: "org_client",
+      });
+      toast({
+        title: "User linked",
+        description: `User assigned to organization ${assignOrgId}.`,
+      });
+      setAssignOpen(false);
+      setAssignUserId("");
+      setAssignOrgId(null);
+    } catch (e) {
+      toast({
+        variant: "destructive",
+        title: "Assign failed",
+        description: e instanceof Error ? e.message : "Please try again.",
+      });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleSaveEdit() {
+    if (!editOrg || saving) return;
+    setSaving(true);
+    try {
+      await updateOrganization(editOrg.id, {
+        name: editOrg.name,
+        model: editOrg.model,
+        status: editOrg.status,
+        primaryDomain: editOrg.primaryDomain || null,
+        domainVerified: Boolean(editOrg.domainVerified),
+        ownerEmail: editOrg.ownerEmail || null,
+        notes: editOrg.notes || null,
+        branding: editOrg.branding || null,
+      });
+      toast({ title: "Organization updated" });
+      setEditOrg(null);
+      await reload();
+    } catch (e) {
+      toast({
+        variant: "destructive",
+        title: "Update failed",
+        description: e instanceof Error ? e.message : "Please try again.",
+      });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function openPackEditor(org: Organization) {
+    const pack = org.featurePack || defaultPartnerFeaturePack();
+    setPackOrg(org);
+    setPackFeatures([...(pack.allowedFeatures || [])]);
+    setPackOpsEnabled(Boolean(pack.warehouseOpsEnabled));
+  }
+
+  function openConnectors(org: Organization) {
+    const smtp = org.connectors?.smtp;
+    setConnectorsOrg(org);
+    setSmtpEnabled(Boolean(smtp?.enabled));
+    setSmtpHost(smtp?.host || "");
+    setSmtpPort(String(smtp?.port || 587));
+    setSmtpSecure(Boolean(smtp?.secure));
+    setSmtpUser(smtp?.user || "");
+    setSmtpFromEmail(smtp?.fromEmail || "");
+    setSmtpFromName(smtp?.fromName || org.branding?.emailFromName || org.name || "");
+    setSmtpPassword("");
+    setSmtpTestTo(org.ownerEmail || user?.email || "");
+  }
+
+  async function handleSaveSmtp() {
+    if (!connectorsOrg || !user || saving) return;
+    setSaving(true);
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch(
+        `/api/organizations/${encodeURIComponent(connectorsOrg.id)}/connectors`,
+        {
+          method: "PUT",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            action: "save_smtp",
+            enabled: smtpEnabled,
+            host: smtpHost,
+            port: Number(smtpPort) || 587,
+            secure: smtpSecure,
+            user: smtpUser,
+            fromEmail: smtpFromEmail,
+            fromName: smtpFromName,
+            password: smtpPassword || undefined,
+          }),
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Could not save SMTP");
+      toast({ title: "SMTP saved", description: "Partner email connector updated." });
+      setSmtpPassword("");
+      await reload();
+      const refreshed = (await listOrganizations()).find((o) => o.id === connectorsOrg.id);
+      if (refreshed) setConnectorsOrg(refreshed);
+    } catch (e) {
+      toast({
+        variant: "destructive",
+        title: "SMTP save failed",
+        description: e instanceof Error ? e.message : "Please try again.",
+      });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleTestSmtp() {
+    if (!connectorsOrg || !user || saving) return;
+    setSaving(true);
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch(
+        `/api/organizations/${encodeURIComponent(connectorsOrg.id)}/connectors`,
+        {
+          method: "PUT",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ action: "test_smtp", to: smtpTestTo }),
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Test email failed");
+      toast({ title: "Test email sent", description: `Check ${smtpTestTo}` });
+    } catch (e) {
+      toast({
+        variant: "destructive",
+        title: "SMTP test failed",
+        description: e instanceof Error ? e.message : "Please try again.",
+      });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleOrgDriveConnect() {
+    if (!connectorsOrg || !user) return;
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch(
+        `/api/drive/auth?organizationId=${encodeURIComponent(connectorsOrg.id)}`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.authUrl) {
+        throw new Error(data.error || "Could not start Google Drive connect");
+      }
+      window.open(data.authUrl, "google-drive-connect", "width=620,height=760");
+    } catch (e) {
+      toast({
+        variant: "destructive",
+        title: "Drive connect failed",
+        description: e instanceof Error ? e.message : "Please try again.",
+      });
+    }
+  }
+
+  async function handleOrgDriveDisconnect() {
+    if (!connectorsOrg || !user || saving) return;
+    setSaving(true);
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch(
+        `/api/organizations/${encodeURIComponent(connectorsOrg.id)}/connectors`,
+        {
+          method: "PUT",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ action: "disconnect_drive" }),
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Could not disconnect Drive");
+      toast({ title: "Google Drive disconnected" });
+      await reload();
+      const refreshed = (await listOrganizations()).find((o) => o.id === connectorsOrg.id);
+      if (refreshed) setConnectorsOrg(refreshed);
+    } catch (e) {
+      toast({
+        variant: "destructive",
+        title: "Disconnect failed",
+        description: e instanceof Error ? e.message : "Please try again.",
+      });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  useEffect(() => {
+    function onMessage(event: MessageEvent) {
+      if (event.origin !== window.location.origin) return;
+      if (event.data?.type !== "google-drive-connected") return;
+      void reload().then(() => {
+        if (!connectorsOrg) return;
+        void listOrganizations().then((rows) => {
+          const refreshed = rows.find((o) => o.id === connectorsOrg.id);
+          if (refreshed) setConnectorsOrg(refreshed);
+        });
+        toast({ title: "Google Drive connected for organization" });
+      });
+    }
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [connectorsOrg, reload, toast]);
+
+  async function openAgencyStaff(org: Organization) {
+    if (!user) return;
+    setAgencyOrg(org);
+    setAgencyUserId("");
+    setAgencyRole("ops");
+    setAgencyLoading(true);
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch(
+        `/api/organizations/${encodeURIComponent(org.id)}/agency-staff`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Could not load agency staff");
+      setAgencyStaff(Array.isArray(data.staff) ? data.staff : []);
+    } catch (e) {
+      setAgencyStaff([]);
+      toast({
+        variant: "destructive",
+        title: "Agency staff",
+        description: e instanceof Error ? e.message : "Failed to load.",
+      });
+    } finally {
+      setAgencyLoading(false);
+    }
+  }
+
+  async function handleAssignAgencyStaff() {
+    if (!agencyOrg || !user || saving || !agencyUserId.trim()) return;
+    setSaving(true);
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch(
+        `/api/organizations/${encodeURIComponent(agencyOrg.id)}/agency-staff`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ userId: agencyUserId.trim(), role: agencyRole }),
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Assign failed");
+      toast({ title: "Agency staff assigned" });
+      setAgencyUserId("");
+      await openAgencyStaff(agencyOrg);
+    } catch (e) {
+      toast({
+        variant: "destructive",
+        title: "Assign failed",
+        description: e instanceof Error ? e.message : "Please try again.",
+      });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleRevokeAgencyStaff(staffUid: string) {
+    if (!agencyOrg || !user || saving) return;
+    setSaving(true);
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch(
+        `/api/organizations/${encodeURIComponent(agencyOrg.id)}/agency-staff`,
+        {
+          method: "DELETE",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ userId: staffUid }),
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Revoke failed");
+      toast({ title: "Agency access revoked" });
+      await openAgencyStaff(agencyOrg);
+    } catch (e) {
+      toast({
+        variant: "destructive",
+        title: "Revoke failed",
+        description: e instanceof Error ? e.message : "Please try again.",
+      });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function openAuditLog(org: Organization) {
+    if (!user) return;
+    setAuditOrg(org);
+    setAuditLoading(true);
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch(
+        `/api/organizations/${encodeURIComponent(org.id)}/audit-log?limit=50`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Could not load audit log");
+      setAuditEvents(Array.isArray(data.events) ? data.events : []);
+    } catch (e) {
+      setAuditEvents([]);
+      toast({
+        variant: "destructive",
+        title: "Audit log",
+        description: e instanceof Error ? e.message : "Failed to load.",
+      });
+    } finally {
+      setAuditLoading(false);
+    }
+  }
+
+  async function handleSavePack() {
+    if (!packOrg || saving) return;
+    setSaving(true);
+    try {
+      await updateOrganization(packOrg.id, {
+        featurePack: {
+          allowedFeatures: packFeatures,
+          warehouseOpsEnabled: packOpsEnabled,
+        },
+      });
+      const sync = await syncOrganizationPackToMembers(packOrg.id);
+      toast({
+        title: "Feature pack saved",
+        description: `Synced ceiling to ${sync.updated} linked user(s).`,
+      });
+      setPackOrg(null);
+      await reload();
+    } catch (e) {
+      toast({
+        variant: "destructive",
+        title: "Pack update failed",
+        description: e instanceof Error ? e.message : "Please try again.",
+      });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight flex items-center gap-2">
+            <Building2 className="h-6 w-6" />
+            White-label organizations
+          </h1>
+          <p className="text-sm text-muted-foreground mt-1 max-w-2xl">
+            Phase 1: create partner orgs, set model (Subscription / Agency), domain, and link users.
+            Branding, feature packs, and Stripe Connect onboarding. Partners always use their own
+            domain — PrepCorex.com stays the master product.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="outline" size="sm" onClick={() => void reload()} disabled={loading}>
+            {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+            <span className="ml-1.5">Refresh</span>
+          </Button>
+          <Button type="button" size="sm" onClick={() => setCreateOpen(true)}>
+            <Plus className="h-4 w-4 mr-1" />
+            New organization
+          </Button>
+        </div>
+      </div>
+
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base">Organizations</CardTitle>
+          <CardDescription>
+            One-shot load (no live listener) to keep Firestore reads predictable.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          {loading ? (
+            <div className="flex items-center gap-2 text-sm text-muted-foreground py-8 justify-center">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Loading…
+            </div>
+          ) : orgs.length === 0 ? (
+            <p className="text-sm text-muted-foreground py-6 text-center">No organizations yet.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b text-left text-muted-foreground">
+                    <th className="py-2 pr-3 font-medium">Name</th>
+                    <th className="py-2 pr-3 font-medium">Model</th>
+                    <th className="py-2 pr-3 font-medium">Status</th>
+                    <th className="py-2 pr-3 font-medium">Domain</th>
+                    <th className="py-2 pr-3 font-medium">Pack</th>
+                    <th className="py-2 pr-3 font-medium">Stripe</th>
+                    <th className="py-2 pr-3 font-medium text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {orgs.map((org) => (
+                    <tr key={org.id} className="border-b last:border-0 align-top">
+                      <td className="py-3 pr-3">
+                        <div className="font-medium">{org.name}</div>
+                        <div className="text-xs text-muted-foreground font-mono">{org.id}</div>
+                        {org.isMaster ? (
+                          <Badge variant="outline" className="mt-1 text-[10px]">
+                            Master
+                          </Badge>
+                        ) : null}
+                      </td>
+                      <td className="py-3 pr-3 capitalize">{org.model}</td>
+                      <td className="py-3 pr-3">
+                        <Badge variant="outline" className={statusBadge(org.status)}>
+                          {org.status}
+                        </Badge>
+                      </td>
+                      <td className="py-3 pr-3">
+                        <div>{org.primaryDomain || "—"}</div>
+                        {org.primaryDomain ? (
+                          <div className="text-[11px] text-muted-foreground">
+                            {org.domainVerified ? "Verified" : "DNS pending"}
+                          </div>
+                        ) : null}
+                      </td>
+                      <td className="py-3 pr-3 text-xs text-muted-foreground">
+                        {org.isMaster
+                          ? "Full platform"
+                          : `${org.featurePack?.allowedFeatures?.length ?? 0} features` +
+                            (org.featurePack?.warehouseOpsEnabled ? " · Ops on" : " · Ops off")}
+                      </td>
+                      <td className="py-3 pr-3 text-xs">
+                        {org.isMaster ? (
+                          <span className="text-muted-foreground">Platform</span>
+                        ) : (
+                          <div className="space-y-1">
+                            <Badge variant="outline" className="text-[10px] capitalize">
+                              {org.stripeConnect?.status || "not_connected"}
+                            </Badge>
+                            {org.stripeConnect?.accountId ? (
+                              <div className="font-mono text-[10px] text-muted-foreground truncate max-w-[9rem]">
+                                {org.stripeConnect.accountId}
+                              </div>
+                            ) : null}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-3 pr-0">
+                        <div className="flex flex-wrap justify-end gap-1.5">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-8"
+                            onClick={() => setEditOrg({ ...org })}
+                          >
+                            Edit
+                          </Button>
+                          {!org.isMaster ? (
+                            <>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="h-8"
+                                onClick={() => openPackEditor(org)}
+                              >
+                                <Package className="h-3.5 w-3.5 mr-1" />
+                                Pack
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="h-8"
+                                onClick={() => openConnectors(org)}
+                              >
+                                <Cable className="h-3.5 w-3.5 mr-1" />
+                                Connectors
+                              </Button>
+                              {org.model === "agency" ? (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-8"
+                                  onClick={() => void openAgencyStaff(org)}
+                                >
+                                  <Users className="h-3.5 w-3.5 mr-1" />
+                                  Agency staff
+                                </Button>
+                              ) : null}
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                className="h-8"
+                                onClick={() => void openAuditLog(org)}
+                              >
+                                <ScrollText className="h-3.5 w-3.5 mr-1" />
+                                Audit
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="h-8"
+                                disabled={stripeBusyOrgId === org.id}
+                                onClick={() => void handleStripeConnect(org.id)}
+                              >
+                                {stripeBusyOrgId === org.id ? (
+                                  <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+                                ) : (
+                                  <CreditCard className="h-3.5 w-3.5 mr-1" />
+                                )}
+                                {org.stripeConnect?.accountId ? "Continue Stripe" : "Connect Stripe"}
+                              </Button>
+                              {org.stripeConnect?.accountId ? (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  className="h-8"
+                                  disabled={stripeBusyOrgId === org.id}
+                                  onClick={() => void handleStripeRefresh(org.id)}
+                                >
+                                  Refresh Stripe
+                                </Button>
+                              ) : null}
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="secondary"
+                                className="h-8"
+                                onClick={() => {
+                                  setAssignOrgId(org.id);
+                                  setAssignOpen(true);
+                                }}
+                              >
+                                <UserPlus className="h-3.5 w-3.5 mr-1" />
+                                Link user
+                              </Button>
+                            </>
+                          ) : null}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>New organization</DialogTitle>
+            <DialogDescription>
+              Creates a Draft partner. Domain + branding go-live checks come next.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-1">
+            <div className="space-y-1.5">
+              <Label htmlFor="org-name">Company name</Label>
+              <Input
+                id="org-name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Partner Company LLC"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label>Model</Label>
+              <Select value={model} onValueChange={(v) => setModel(v as OrganizationModel)}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="subscription">Subscription (partner runs ops)</SelectItem>
+                  <SelectItem value="agency">Agency (PrepCorex can co-manage)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="org-domain">Partner domain</Label>
+              <Input
+                id="org-domain"
+                value={primaryDomain}
+                onChange={(e) => setPrimaryDomain(e.target.value)}
+                placeholder="app.partnercompany.com"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="org-owner">Owner email</Label>
+              <Input
+                id="org-owner"
+                type="email"
+                value={ownerEmail}
+                onChange={(e) => setOwnerEmail(e.target.value)}
+                placeholder="owner@partnercompany.com"
+              />
+            </div>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={warehouseOps}
+                onChange={(e) => setWarehouseOps(e.target.checked)}
+              />
+              Include Warehouse Ops in feature pack
+            </label>
+            <div className="space-y-1.5">
+              <Label htmlFor="org-notes">Notes</Label>
+              <Input
+                id="org-notes"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Internal notes"
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="button" disabled={saving || !name.trim()} onClick={() => void handleCreate()}>
+              {saving ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null}
+              Create
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={assignOpen}
+        onOpenChange={(open) => {
+          setAssignOpen(open);
+          if (!open) {
+            setAssignOrgId(null);
+            setAssignUserId("");
+          }
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Link user to organization</DialogTitle>
+            <DialogDescription>
+              Sets <span className="font-mono">organizationId</span> on the user profile. Use the
+              Firebase Auth UID for now.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <Label>Organization</Label>
+              <Input value={assignOrgId || ""} disabled className="font-mono text-xs" />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="assign-uid">User UID</Label>
+              <Input
+                id="assign-uid"
+                value={assignUserId}
+                onChange={(e) => setAssignUserId(e.target.value)}
+                placeholder="Firebase user uid"
+                className="font-mono text-sm"
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setAssignOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={saving || !assignUserId.trim()}
+              onClick={() => void handleAssign()}
+            >
+              {saving ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null}
+              Link user
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(editOrg)}
+        onOpenChange={(open) => {
+          if (!open) setEditOrg(null);
+        }}
+      >
+        <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Edit organization</DialogTitle>
+            <DialogDescription className="font-mono text-xs">{editOrg?.id}</DialogDescription>
+          </DialogHeader>
+          {editOrg ? (
+            <div className="space-y-3 py-1">
+              <div className="space-y-1.5">
+                <Label>Name</Label>
+                <Input
+                  value={editOrg.name}
+                  onChange={(e) => setEditOrg({ ...editOrg, name: e.target.value })}
+                  disabled={Boolean(editOrg.isMaster)}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Status</Label>
+                <Select
+                  value={editOrg.status}
+                  onValueChange={(v) =>
+                    setEditOrg({ ...editOrg, status: v as OrganizationStatus })
+                  }
+                  disabled={Boolean(editOrg.isMaster)}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="draft">Draft</SelectItem>
+                    <SelectItem value="active">Active</SelectItem>
+                    <SelectItem value="suspended">Suspended</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label>Model</Label>
+                <Select
+                  value={editOrg.model}
+                  onValueChange={(v) =>
+                    setEditOrg({ ...editOrg, model: v as OrganizationModel })
+                  }
+                  disabled={Boolean(editOrg.isMaster)}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="subscription">Subscription</SelectItem>
+                    <SelectItem value="agency">Agency</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label>Domain</Label>
+                <Input
+                  value={editOrg.primaryDomain || ""}
+                  onChange={(e) =>
+                    setEditOrg({ ...editOrg, primaryDomain: e.target.value })
+                  }
+                />
+              </div>
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={Boolean(editOrg.domainVerified)}
+                  onChange={(e) =>
+                    setEditOrg({ ...editOrg, domainVerified: e.target.checked })
+                  }
+                />
+                Domain verified (HTTPS working)
+              </label>
+
+              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground pt-2">
+                Branding
+              </p>
+              <div className="space-y-1.5">
+                <Label>App display name</Label>
+                <Input
+                  value={editOrg.branding?.appName || ""}
+                  onChange={(e) =>
+                    setEditOrg({
+                      ...editOrg,
+                      branding: { ...(editOrg.branding || {}), appName: e.target.value },
+                    })
+                  }
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Logo URL</Label>
+                <Input
+                  value={editOrg.branding?.logoUrl || ""}
+                  onChange={(e) =>
+                    setEditOrg({
+                      ...editOrg,
+                      branding: { ...(editOrg.branding || {}), logoUrl: e.target.value },
+                    })
+                  }
+                  placeholder="https://…/logo.png"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Favicon URL</Label>
+                <Input
+                  value={editOrg.branding?.faviconUrl || ""}
+                  onChange={(e) =>
+                    setEditOrg({
+                      ...editOrg,
+                      branding: { ...(editOrg.branding || {}), faviconUrl: e.target.value },
+                    })
+                  }
+                  placeholder="https://…/favicon.ico"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Primary color (hex)</Label>
+                <div className="flex gap-2">
+                  <Input
+                    value={editOrg.branding?.primaryColor || ""}
+                    onChange={(e) =>
+                      setEditOrg({
+                        ...editOrg,
+                        branding: {
+                          ...(editOrg.branding || {}),
+                          primaryColor: e.target.value,
+                        },
+                      })
+                    }
+                    placeholder="#0f2744"
+                    className="font-mono"
+                  />
+                  <input
+                    type="color"
+                    aria-label="Pick primary color"
+                    className="h-10 w-12 cursor-pointer rounded border bg-transparent p-1"
+                    value={
+                      /^#[0-9A-Fa-f]{6}$/.test(editOrg.branding?.primaryColor || "")
+                        ? (editOrg.branding?.primaryColor as string)
+                        : "#0f2744"
+                    }
+                    onChange={(e) =>
+                      setEditOrg({
+                        ...editOrg,
+                        branding: {
+                          ...(editOrg.branding || {}),
+                          primaryColor: e.target.value,
+                        },
+                      })
+                    }
+                  />
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <Label>Email from name</Label>
+                <Input
+                  value={editOrg.branding?.emailFromName || ""}
+                  onChange={(e) =>
+                    setEditOrg({
+                      ...editOrg,
+                      branding: {
+                        ...(editOrg.branding || {}),
+                        emailFromName: e.target.value,
+                      },
+                    })
+                  }
+                  placeholder="Partner Company"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Login tagline</Label>
+                <Input
+                  value={editOrg.branding?.loginTagline || ""}
+                  onChange={(e) =>
+                    setEditOrg({
+                      ...editOrg,
+                      branding: {
+                        ...(editOrg.branding || {}),
+                        loginTagline: e.target.value,
+                      },
+                    })
+                  }
+                  placeholder="Warehouse & fulfillment for your brand"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Support email</Label>
+                <Input
+                  value={editOrg.branding?.supportEmail || ""}
+                  onChange={(e) =>
+                    setEditOrg({
+                      ...editOrg,
+                      branding: {
+                        ...(editOrg.branding || {}),
+                        supportEmail: e.target.value,
+                      },
+                    })
+                  }
+                  placeholder="support@partner.com"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label>Owner email</Label>
+                <Input
+                  value={editOrg.ownerEmail || ""}
+                  onChange={(e) => setEditOrg({ ...editOrg, ownerEmail: e.target.value })}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Notes</Label>
+                <Input
+                  value={editOrg.notes || ""}
+                  onChange={(e) => setEditOrg({ ...editOrg, notes: e.target.value })}
+                />
+              </div>
+            </div>
+          ) : null}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setEditOrg(null)}>
+              Cancel
+            </Button>
+            <Button type="button" disabled={saving} onClick={() => void handleSaveEdit()}>
+              {saving ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null}
+              Save
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(packOrg)}
+        onOpenChange={(open) => {
+          if (!open) setPackOrg(null);
+        }}
+      >
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Feature pack — {packOrg?.name}</DialogTitle>
+            <DialogDescription>
+              Modules this partner may grant to their users. Saving also syncs the ceiling to
+              linked users (up to 500) and strips features outside the pack.
+            </DialogDescription>
+          </DialogHeader>
+          {packOrg ? (
+            <div className="space-y-4 py-1">
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <Checkbox
+                  checked={packOpsEnabled}
+                  onCheckedChange={(v) => setPackOpsEnabled(v === true)}
+                />
+                Warehouse Ops pack enabled
+              </label>
+              {(["client", "admin", "ops", "csv", "integrations"] as const).map((group) => {
+                const items = PACK_FEATURE_OPTIONS.filter((f) => f.group === group);
+                if (items.length === 0) return null;
+                return (
+                  <div key={group}>
+                    <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">
+                      {group}
+                    </h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {items.map((f) => {
+                        const on = packFeatures.includes(f.value);
+                        return (
+                          <label
+                            key={f.value}
+                            className="flex items-start gap-2 rounded border p-2 text-sm"
+                          >
+                            <Checkbox
+                              checked={on}
+                              onCheckedChange={(checked) => {
+                                setPackFeatures((prev) =>
+                                  checked === true
+                                    ? Array.from(new Set([...prev, f.value]))
+                                    : prev.filter((x) => x !== f.value)
+                                );
+                              }}
+                              className="mt-0.5"
+                            />
+                            <span>{f.label}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setPackOrg(null)}>
+              Cancel
+            </Button>
+            <Button type="button" disabled={saving} onClick={() => void handleSavePack()}>
+              {saving ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null}
+              Save &amp; sync users
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(connectorsOrg)}
+        onOpenChange={(open) => {
+          if (!open) setConnectorsOrg(null);
+        }}
+      >
+        <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Connectors — {connectorsOrg?.name}</DialogTitle>
+            <DialogDescription>
+              Partner SMTP and Google Drive. When set, outbound email and warehouse camera
+              uploads use these instead of platform defaults. Passwords and Drive refresh
+              tokens are encrypted server-side.
+            </DialogDescription>
+          </DialogHeader>
+          {connectorsOrg ? (
+            <div className="space-y-6 py-1">
+              <section className="space-y-3">
+                <h4 className="text-sm font-semibold">Email (SMTP)</h4>
+                <label className="flex items-center gap-2 text-sm">
+                  <Checkbox
+                    checked={smtpEnabled}
+                    onCheckedChange={(v) => setSmtpEnabled(v === true)}
+                  />
+                  Use partner SMTP
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1.5 sm:col-span-2">
+                    <Label htmlFor="smtp-host">Host</Label>
+                    <Input
+                      id="smtp-host"
+                      value={smtpHost}
+                      onChange={(e) => setSmtpHost(e.target.value)}
+                      placeholder="smtp.example.com"
+                      disabled={!smtpEnabled}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="smtp-port">Port</Label>
+                    <Input
+                      id="smtp-port"
+                      value={smtpPort}
+                      onChange={(e) => setSmtpPort(e.target.value)}
+                      placeholder="587"
+                      disabled={!smtpEnabled}
+                    />
+                  </div>
+                  <label className="flex items-center gap-2 text-sm pt-6">
+                    <Checkbox
+                      checked={smtpSecure}
+                      onCheckedChange={(v) => setSmtpSecure(v === true)}
+                      disabled={!smtpEnabled}
+                    />
+                    TLS / SSL (secure)
+                  </label>
+                  <div className="space-y-1.5 sm:col-span-2">
+                    <Label htmlFor="smtp-user">Username</Label>
+                    <Input
+                      id="smtp-user"
+                      value={smtpUser}
+                      onChange={(e) => setSmtpUser(e.target.value)}
+                      disabled={!smtpEnabled}
+                    />
+                  </div>
+                  <div className="space-y-1.5 sm:col-span-2">
+                    <Label htmlFor="smtp-password">
+                      Password
+                      {connectorsOrg.connectors?.smtp?.hasPassword
+                        ? " (leave blank to keep current)"
+                        : ""}
+                    </Label>
+                    <Input
+                      id="smtp-password"
+                      type="password"
+                      autoComplete="new-password"
+                      value={smtpPassword}
+                      onChange={(e) => setSmtpPassword(e.target.value)}
+                      disabled={!smtpEnabled}
+                      placeholder={
+                        connectorsOrg.connectors?.smtp?.hasPassword ? "••••••••" : undefined
+                      }
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="smtp-from-email">From email</Label>
+                    <Input
+                      id="smtp-from-email"
+                      type="email"
+                      value={smtpFromEmail}
+                      onChange={(e) => setSmtpFromEmail(e.target.value)}
+                      disabled={!smtpEnabled}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="smtp-from-name">From name</Label>
+                    <Input
+                      id="smtp-from-name"
+                      value={smtpFromName}
+                      onChange={(e) => setSmtpFromName(e.target.value)}
+                      disabled={!smtpEnabled}
+                    />
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={saving || !smtpEnabled}
+                    onClick={() => void handleSaveSmtp()}
+                  >
+                    {saving ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null}
+                    Save SMTP
+                  </Button>
+                </div>
+                <div className="flex flex-wrap items-end gap-2 pt-1">
+                  <div className="space-y-1.5 flex-1 min-w-[12rem]">
+                    <Label htmlFor="smtp-test-to">Test recipient</Label>
+                    <Input
+                      id="smtp-test-to"
+                      type="email"
+                      value={smtpTestTo}
+                      onChange={(e) => setSmtpTestTo(e.target.value)}
+                      disabled={!smtpEnabled}
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={saving || !smtpEnabled || !smtpTestTo.trim()}
+                    onClick={() => void handleTestSmtp()}
+                  >
+                    Send test
+                  </Button>
+                </div>
+              </section>
+
+              <section className="space-y-3 border-t pt-4">
+                <h4 className="text-sm font-semibold">Google Drive</h4>
+                <p className="text-sm text-muted-foreground">
+                  {connectorsOrg.connectors?.googleDrive?.connected
+                    ? `Connected${
+                        connectorsOrg.connectors.googleDrive.email
+                          ? ` as ${connectorsOrg.connectors.googleDrive.email}`
+                          : ""
+                      }. Warehouse camera clips upload here.`
+                    : "Not connected — uploads fall back to platform Drive."}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {connectorsOrg.connectors?.googleDrive?.connected ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={saving}
+                      onClick={() => void handleOrgDriveDisconnect()}
+                    >
+                      Disconnect Drive
+                    </Button>
+                  ) : null}
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={saving}
+                    onClick={() => void handleOrgDriveConnect()}
+                  >
+                    {connectorsOrg.connectors?.googleDrive?.connected
+                      ? "Reconnect Drive"
+                      : "Connect Google Drive"}
+                  </Button>
+                </div>
+              </section>
+            </div>
+          ) : null}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setConnectorsOrg(null)}>
+              Close
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(agencyOrg)}
+        onOpenChange={(open) => {
+          if (!open) setAgencyOrg(null);
+        }}
+      >
+        <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Agency staff — {agencyOrg?.name}</DialogTitle>
+            <DialogDescription>
+              Assign PrepCorex operators into this Agency org without moving their home
+              organization. They keep master identity and gain co-manage access.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-1">
+            <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_auto] gap-2 items-end">
+              <div className="space-y-1.5">
+                <Label htmlFor="agency-uid">PrepCorex user UID</Label>
+                <Input
+                  id="agency-uid"
+                  value={agencyUserId}
+                  onChange={(e) => setAgencyUserId(e.target.value)}
+                  placeholder="Firebase Auth UID"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Role</Label>
+                <Select
+                  value={agencyRole}
+                  onValueChange={(v) => setAgencyRole(v as AgencyStaffRole)}
+                >
+                  <SelectTrigger className="w-[7.5rem]">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="ops">Ops</SelectItem>
+                    <SelectItem value="admin">Admin</SelectItem>
+                    <SelectItem value="full">Full</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <Button
+                type="button"
+                disabled={saving || !agencyUserId.trim()}
+                onClick={() => void handleAssignAgencyStaff()}
+              >
+                {saving ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null}
+                Assign
+              </Button>
+            </div>
+
+            {agencyLoading ? (
+              <div className="flex items-center gap-2 text-sm text-muted-foreground py-4">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Loading staff…
+              </div>
+            ) : agencyStaff.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No active agency staff yet.</p>
+            ) : (
+              <ul className="space-y-2">
+                {agencyStaff.map((s) => (
+                  <li
+                    key={s.uid}
+                    className="flex items-center justify-between gap-2 rounded border p-2 text-sm"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-medium truncate">{s.name || s.email || s.uid}</div>
+                      <div className="text-xs text-muted-foreground truncate">
+                        {s.email ? `${s.email} · ` : ""}
+                        {s.role} · {s.uid}
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={saving}
+                      onClick={() => void handleRevokeAgencyStaff(s.uid)}
+                    >
+                      Revoke
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setAgencyOrg(null)}>
+              Close
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(auditOrg)}
+        onOpenChange={(open) => {
+          if (!open) setAuditOrg(null);
+        }}
+      >
+        <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Audit log — {auditOrg?.name}</DialogTitle>
+            <DialogDescription>
+              Recent organization events (agency assign/revoke and related actions). Loaded
+              once when opened — no live listener.
+            </DialogDescription>
+          </DialogHeader>
+          {auditLoading ? (
+            <div className="flex items-center gap-2 text-sm text-muted-foreground py-4">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Loading…
+            </div>
+          ) : auditEvents.length === 0 ? (
+            <p className="text-sm text-muted-foreground py-2">No audit events yet.</p>
+          ) : (
+            <ul className="space-y-2 max-h-[50vh] overflow-y-auto">
+              {auditEvents.map((ev) => (
+                <li key={ev.id} className="rounded border p-2 text-sm">
+                  <div className="font-medium">{ev.description || ev.action || ev.type}</div>
+                  <div className="text-xs text-muted-foreground mt-0.5">
+                    {ev.type}
+                    {ev.occurredAt ? ` · ${new Date(ev.occurredAt).toLocaleString()}` : ""}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setAuditOrg(null)}>
+              Close
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

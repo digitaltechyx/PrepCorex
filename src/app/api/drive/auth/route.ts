@@ -23,6 +23,8 @@ export async function GET(request: NextRequest) {
       );
     }
 
+    const organizationId = String(request.nextUrl.searchParams.get("organizationId") || "").trim() || null;
+
     const scopes = [
       'https://www.googleapis.com/auth/drive.file',
       'https://www.googleapis.com/auth/drive',
@@ -36,7 +38,7 @@ export async function GET(request: NextRequest) {
     authUrl.searchParams.set('access_type', 'offline');
     authUrl.searchParams.set('prompt', 'consent');
     authUrl.searchParams.set('include_granted_scopes', 'true');
-    authUrl.searchParams.set('state', createGoogleDriveOAuthState(admin.uid));
+    authUrl.searchParams.set('state', createGoogleDriveOAuthState(admin.uid, organizationId));
 
     return NextResponse.json({
       authUrl: authUrl.toString(),

@@ -7,6 +7,10 @@ import {
   cardSummaryFromPaymentMethodId,
   getOrCreateStripeCustomer,
 } from '@/lib/stripe-customer';
+import {
+  paymentIntentConnectParams,
+  resolveConnectChargeContextForUser,
+} from '@/lib/stripe-connect-server';
 import type { LabelPurchase } from '@/types';
 
 export async function POST(request: NextRequest) {
@@ -69,17 +73,28 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const amountCents = Math.round(amount);
+    const connectCtx = await resolveConnectChargeContextForUser(uid, amountCents);
+    if (connectCtx.mode === 'blocked') {
+      return NextResponse.json(
+        { error: connectCtx.reason, code: connectCtx.code },
+        { status: 400 }
+      );
+    }
+
     const stripe = getStripe();
     const customerId = await getOrCreateStripeCustomer(uid);
     const pmId = typeof paymentMethodId === 'string' && paymentMethodId.trim()
       ? paymentMethodId.trim()
       : null;
     const shouldSaveCard = Boolean(saveCard) && !pmId;
+    const connectParams =
+      connectCtx.mode === 'connected' ? paymentIntentConnectParams(connectCtx) : null;
 
     let paymentIntent;
     try {
       paymentIntent = await stripe.paymentIntents.create({
-        amount: Math.round(amount),
+        amount: amountCents,
         currency: currency.toLowerCase(),
         customer: customerId,
         ...(pmId ? { payment_method: pmId } : {}),
@@ -93,7 +108,14 @@ export async function POST(request: NextRequest) {
           shipmentId: selectedRate.shipmentId || '',
           shippedItemId: shippedItemId || '',
           saveCard: shouldSaveCard ? 'true' : 'false',
+          ...(connectParams?.metadata || {}),
         },
+        ...(connectParams?.transfer_data
+          ? { transfer_data: connectParams.transfer_data }
+          : {}),
+        ...(connectParams?.application_fee_amount != null
+          ? { application_fee_amount: connectParams.application_fee_amount }
+          : {}),
         automatic_payment_methods: {
           enabled: true,
           allow_redirects: 'never',

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import { AuthProvider } from "@/hooks/use-auth";
+import { OrganizationProvider } from "@/hooks/use-organization";
 import { Toaster } from "@/components/ui/toaster";
 import { WhatsAppFloatingButton } from "@/components/whatsapp-floating-button";
 import { ViewAsClientProviders } from "@/components/admin/view-as-client-providers";
@@ -42,11 +43,13 @@ export default function RootLayout({
       </head>
       <body className="font-body antialiased">
         <AuthProvider>
-          <ViewAsClientProviders>
-            {children}
-            <Toaster />
-            <WhatsAppFloatingButton />
-          </ViewAsClientProviders>
+          <OrganizationProvider>
+            <ViewAsClientProviders>
+              {children}
+              <Toaster />
+              <WhatsAppFloatingButton />
+            </ViewAsClientProviders>
+          </OrganizationProvider>
         </AuthProvider>
       </body>
     </html>

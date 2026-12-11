@@ -1,4 +1,9 @@
 import nodemailer from "nodemailer";
+import { resolveEmailFromNameForHost } from "@/lib/organization-resolve-server";
+import {
+  resolveOrganizationIdForUser,
+  resolveSmtpConfigForOrganization,
+} from "@/lib/organization-connectors-server";
 
 export type SendMailInput = {
   to: string;
@@ -6,9 +11,15 @@ export type SendMailInput = {
   text: string;
   html: string;
   fromName?: string;
+  /** When set (and fromName omitted), resolve partner email from-name from this host. */
+  appHost?: string | null;
+  /** Prefer this org's SMTP connector when configured. */
+  organizationId?: string | null;
+  /** Resolve organizationId from this user when organizationId omitted. */
+  userId?: string | null;
 };
 
-function getSmtpConfig() {
+function getPlatformSmtpConfig() {
   const smtpHost = process.env.SMTP_HOST;
   const smtpPort = Number(process.env.SMTP_PORT || 587);
   const smtpUser = process.env.SMTP_USER;
@@ -26,7 +37,25 @@ function getSmtpConfig() {
 }
 
 export async function sendTransactionalEmail(input: SendMailInput): Promise<void> {
-  const cfg = getSmtpConfig();
+  let organizationId = String(input.organizationId || "").trim() || null;
+  if (!organizationId && input.userId) {
+    organizationId = await resolveOrganizationIdForUser(input.userId);
+  }
+
+  const orgCfg = organizationId
+    ? await resolveSmtpConfigForOrganization(organizationId)
+    : null;
+  const cfg = orgCfg || getPlatformSmtpConfig();
+
+  let fromName = input.fromName || cfg.smtpFromName;
+  if (!input.fromName && !orgCfg && input.appHost) {
+    try {
+      fromName = await resolveEmailFromNameForHost(input.appHost);
+    } catch {
+      /* keep env default */
+    }
+  }
+
   const transporter = nodemailer.createTransport({
     host: cfg.smtpHost,
     port: cfg.smtpPort,
@@ -43,7 +72,7 @@ export async function sendTransactionalEmail(input: SendMailInput): Promise<void
 
   await transporter.verify();
   await transporter.sendMail({
-    from: `${input.fromName || cfg.smtpFromName} <${cfg.smtpFrom}>`,
+    from: `${fromName} <${cfg.smtpFrom}>`,
     to: input.to,
     replyTo: cfg.smtpFrom,
     subject: input.subject,
@@ -68,7 +97,7 @@ export function friendlySmtpErrorMessage(error: unknown): string {
 
 export function getAppLoginUrl(): string {
   try {
-    const cfg = getSmtpConfig();
+    const cfg = getPlatformSmtpConfig();
     return `${cfg.appUrl.replace(/\/$/, "")}/login`;
   } catch {
     return "/login";

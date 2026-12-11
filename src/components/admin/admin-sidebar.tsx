@@ -49,6 +49,7 @@ import {
   MoreHorizontal,
   LockKeyhole,
   FlaskConical,
+  Building2,
 } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import { useManagedUsers } from "@/hooks/use-managed-users";
@@ -410,6 +411,14 @@ export function AdminSidebar() {
       url: "/admin/dashboard/roles-permissions",
       icon: ShieldCheck,
       color: "text-slate-700",
+      requiredFeature: "admin_dashboard" as const,
+      adminOnly: true,
+    },
+    {
+      title: "Organizations",
+      url: "/admin/dashboard/organizations",
+      icon: Building2,
+      color: "text-sky-700",
       requiredFeature: "admin_dashboard" as const,
       adminOnly: true,
     },

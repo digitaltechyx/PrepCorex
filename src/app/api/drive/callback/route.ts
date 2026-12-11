@@ -6,6 +6,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from "@/lib/firebase-admin";
 import { verifyGoogleDriveOAuthState } from "@/lib/google-drive-oauth-state";
+import { saveOrganizationGoogleDriveTokens } from "@/lib/organization-connectors-server";
+import { MASTER_ORGANIZATION_ID } from "@/lib/organization-constants";
 
 export async function GET(request: NextRequest) {
   try {
@@ -134,30 +136,65 @@ export async function GET(request: NextRequest) {
     }
 
     const tokenData = await tokenResponse.json();
-    const driveRef = adminDb().collection("system").doc("googleDrive");
-    const existing = await driveRef.get();
-    const refreshToken =
-      tokenData.refresh_token || (existing.exists ? existing.data()?.refreshToken : null);
+    const orgId = String(oauthState.organizationId || "").trim();
+    const isOrgConnect = Boolean(orgId && orgId !== MASTER_ORGANIZATION_ID);
 
-    if (!refreshToken) {
-      return NextResponse.json(
-        { error: 'No refresh token received. Make sure to include access_type=offline and prompt=consent in the authorization URL.' },
-        { status: 500 }
-      );
+    let refreshToken: string | null = tokenData.refresh_token || null;
+    if (!refreshToken && isOrgConnect) {
+      // Re-consent sometimes omits refresh_token; keep existing org token if present.
+      const orgSnap = await adminDb().collection("organizations").doc(orgId).get();
+      const prevEnc = orgSnap.data()?.connectors?.googleDrive?.refreshTokenEnc;
+      if (prevEnc) {
+        // Keep previous encrypted token by re-saving with same decrypted value later if needed.
+        refreshToken = null;
+      }
     }
 
-    await driveRef.set(
-      {
+    if (!isOrgConnect) {
+      const driveRef = adminDb().collection("system").doc("googleDrive");
+      const existing = await driveRef.get();
+      refreshToken =
+        tokenData.refresh_token || (existing.exists ? existing.data()?.refreshToken : null);
+      if (!refreshToken) {
+        return NextResponse.json(
+          { error: 'No refresh token received. Make sure to include access_type=offline and prompt=consent in the authorization URL.' },
+          { status: 500 }
+        );
+      }
+      await driveRef.set(
+        {
+          refreshToken,
+          accessToken: tokenData.access_token || null,
+          expiresAt: Date.now() + (Number(tokenData.expires_in) || 3600) * 1000,
+          connectedAt: new Date(),
+          connectedBy: oauthState.uid,
+          updatedAt: new Date(),
+          disabled: false,
+        },
+        { merge: true }
+      );
+    } else {
+      if (!refreshToken) {
+        return NextResponse.json(
+          {
+            error:
+              "No refresh token received for organization Drive. Disconnect and reconnect with consent prompted.",
+          },
+          { status: 500 }
+        );
+      }
+      await saveOrganizationGoogleDriveTokens({
+        organizationId: orgId,
         refreshToken,
         accessToken: tokenData.access_token || null,
         expiresAt: Date.now() + (Number(tokenData.expires_in) || 3600) * 1000,
-        connectedAt: new Date(),
-        connectedBy: oauthState.uid,
-        updatedAt: new Date(),
-        disabled: false,
-      },
-      { merge: true }
-    );
+        actorUserId: oauthState.uid,
+      });
+    }
+
+    const storageLabel = isOrgConnect
+      ? `organizations/${orgId}.connectors.googleDrive`
+      : "system/googleDrive";
 
     // Return success page
     const html = `
@@ -190,13 +227,13 @@ export async function GET(request: NextRequest) {
             <p class="success">Your Google Drive account has been connected.</p>
             <div class="info">
               <p>The refresh token was stored securely in Firestore at
-              <strong>system/googleDrive</strong>. No manual environment-variable update is required.</p>
+              <strong>${storageLabel}</strong>. No manual environment-variable update is required.</p>
             </div>
             <p>This window will close automatically.</p>
           </div>
           <script>
             if (window.opener) {
-              window.opener.postMessage({ type: "google-drive-connected" }, window.location.origin);
+              window.opener.postMessage({ type: "google-drive-connected", organizationId: ${JSON.stringify(orgId || null)} }, window.location.origin);
               window.setTimeout(() => window.close(), 1200);
             }
           </script>

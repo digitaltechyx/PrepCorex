@@ -29,6 +29,7 @@ import type { UserProfile } from "@/types";
 import {
   isEmailVerificationSatisfied,
 } from "@/lib/email-verification";
+import { useOrganization } from "@/hooks/use-organization";
 
 const formSchema = z.object({
   email: z.string().email({ message: "Invalid email address." }),
@@ -53,6 +54,7 @@ function LoginPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { toast } = useToast();
+  const { appName, loginTagline, supportEmail, isMaster } = useOrganization();
   const [isLoading, setIsLoading] = useState(false);
   const authBg = PlaceHolderImages.find(p => p.id === 'auth-background');
 
@@ -176,7 +178,12 @@ function LoginPageContent() {
         <div className="mx-auto grid w-[350px] gap-6">
           <div className="grid gap-2 text-center">
             <Logo variant="auth" />
-            <h1 className="text-3xl font-bold font-headline mt-4">Login</h1>
+            <h1 className="text-3xl font-bold font-headline mt-4">
+              {isMaster ? "Login" : `Sign in to ${appName}`}
+            </h1>
+            {loginTagline ? (
+              <p className="text-sm text-muted-foreground">{loginTagline}</p>
+            ) : null}
           </div>
           <Form {...form}>
             <form onSubmit={form.handleSubmit(onSubmit)} className="grid gap-4">
@@ -231,12 +238,24 @@ function LoginPageContent() {
                 Create your account
               </Link>
             </div>
-            <div>
-              Want to join our affiliate program?{" "}
-              <Link href="/register-agent" className="underline text-primary font-medium">
-                Apply as Affiliate
-            </Link>
-            </div>
+            {isMaster ? (
+              <div>
+                Want to join our affiliate program?{" "}
+                <Link href="/register-agent" className="underline text-primary font-medium">
+                  Apply as Affiliate
+                </Link>
+              </div>
+            ) : supportEmail ? (
+              <div>
+                Need help?{" "}
+                <a
+                  href={`mailto:${supportEmail}`}
+                  className="underline text-primary font-medium"
+                >
+                  {supportEmail}
+                </a>
+              </div>
+            ) : null}
           </div>
         </div>
       </div>

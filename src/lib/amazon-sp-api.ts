@@ -2,6 +2,8 @@
  * Amazon SP-API / LWA helpers (LWA-only — no AWS SigV4).
  */
 
+import { getIntegrationsBaseUrl } from "@/lib/integrations-public-url";
+
 export function isAmazonSpApiSandbox(): boolean {
   return process.env.AMAZON_SP_API_SANDBOX === "true";
 }
@@ -37,13 +39,10 @@ export function getAmazonSpApiAppId(): string | undefined {
 }
 
 export function getAmazonAppBaseUrl(): string {
-  const raw =
-    process.env.NEXT_PUBLIC_APP_URL?.trim() ||
-    process.env.VERCEL_URL?.trim() ||
-    "";
-  if (!raw) return "http://localhost:3000";
-  if (raw.startsWith("http://") || raw.startsWith("https://")) return raw.replace(/\/$/, "");
-  return `https://${raw.replace(/\/$/, "")}`;
+  // Phase 8 Option A: shared integrations host when configured.
+  const integrations = getIntegrationsBaseUrl();
+  if (integrations) return integrations;
+  return "http://localhost:3000";
 }
 
 export function getAmazonRedirectUri(): string {

@@ -61,7 +61,9 @@ export async function POST(request: NextRequest, context: RouteContext) {
   }
 
   try {
-    const { drive, accessToken } = await getGoogleDriveClient();
+    const { drive, accessToken } = await getGoogleDriveClient({
+      clientUserId: session.clientUserId,
+    });
     let requestSummaries = session.inventoryRequestSummaries;
     let requestDate = session.startedAt;
     if (session.jobType === "receive" && session.inventoryRequestIds.length > 0) {
@@ -190,7 +192,9 @@ export async function PUT(request: NextRequest, context: RouteContext) {
     return NextResponse.json({ error: "Google Drive file ID is required" }, { status: 400 });
   }
   try {
-    const { drive } = await getGoogleDriveClient();
+    const { drive } = await getGoogleDriveClient({
+      clientUserId: String((snap.data() as { clientUserId?: string } | undefined)?.clientUserId || ""),
+    });
     const file = await drive.files.get({
       fileId,
       fields: "id,name,size,webViewLink,parents",

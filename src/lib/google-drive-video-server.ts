@@ -1,8 +1,24 @@
 import { google, type drive_v3 } from "googleapis";
 import { adminDb } from "@/lib/firebase-admin";
 import { cleanCameraLabel } from "@/lib/warehouse-camera-server";
+import {
+  resolveOrganizationGoogleDriveRefreshToken,
+  resolveOrganizationIdForUser,
+} from "@/lib/organization-connectors-server";
 
-export async function getGoogleDriveRefreshToken(): Promise<string> {
+export async function getGoogleDriveRefreshToken(options?: {
+  organizationId?: string | null;
+  clientUserId?: string | null;
+}): Promise<string> {
+  let organizationId = String(options?.organizationId || "").trim() || null;
+  if (!organizationId && options?.clientUserId) {
+    organizationId = await resolveOrganizationIdForUser(options.clientUserId);
+  }
+  if (organizationId) {
+    const orgToken = await resolveOrganizationGoogleDriveRefreshToken(organizationId);
+    if (orgToken) return orgToken;
+  }
+
   const snap = await adminDb().collection("system").doc("googleDrive").get();
   const data = snap.exists ? snap.data() : null;
   if (data?.disabled === true) {
@@ -16,7 +32,10 @@ export async function getGoogleDriveRefreshToken(): Promise<string> {
   return token;
 }
 
-export async function getGoogleDriveClient(): Promise<{
+export async function getGoogleDriveClient(options?: {
+  organizationId?: string | null;
+  clientUserId?: string | null;
+}): Promise<{
   drive: drive_v3.Drive;
   accessToken: string;
 }> {
@@ -30,7 +49,7 @@ export async function getGoogleDriveClient(): Promise<{
     clientSecret,
     process.env.GOOGLE_REDIRECT_URI
   );
-  auth.setCredentials({ refresh_token: await getGoogleDriveRefreshToken() });
+  auth.setCredentials({ refresh_token: await getGoogleDriveRefreshToken(options) });
   const access = await auth.getAccessToken();
   if (!access.token) {
     throw new Error("Google Drive access token could not be created");

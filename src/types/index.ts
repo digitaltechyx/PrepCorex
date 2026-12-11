@@ -469,6 +469,48 @@ export type UserFeature =
   | "ops_supervisor"
   | "ops_view_expected_inbound";
 
+/** Membership role within a white-label organization (partner side). */
+export type OrganizationMemberRole = "org_owner" | "org_admin" | "org_staff" | "org_client";
+
+/** PrepCorex staff assigned into an Agency org (Phase 7 co-manage). */
+export type AgencyStaffRole = "ops" | "admin" | "full";
+
+export interface OrganizationAgencyStaff {
+  uid: string;
+  email?: string | null;
+  name?: string | null;
+  role: AgencyStaffRole;
+  active: boolean;
+  assignedAt?: { seconds: number; nanoseconds: number } | string | Date | null;
+  assignedBy?: string | null;
+  revokedAt?: { seconds: number; nanoseconds: number } | string | Date | null;
+  revokedBy?: string | null;
+}
+
+/** Org-scoped audit events (Agency assign, pack, connectors, status, etc.). */
+export type OrganizationAuditEventType =
+  | "agency_staff_assigned"
+  | "agency_staff_revoked"
+  | "agency_staff_updated"
+  | "org_status_changed"
+  | "org_pack_updated"
+  | "org_connectors_updated"
+  | "org_stripe_updated"
+  | "org_user_linked"
+  | "org_note";
+
+export interface OrganizationAuditEvent {
+  id: string;
+  organizationId: string;
+  type: OrganizationAuditEventType;
+  action?: string | null;
+  description?: string | null;
+  actorUserId?: string | null;
+  targetUserId?: string | null;
+  metadata?: Record<string, unknown> | null;
+  occurredAt: string;
+}
+
 export interface UserProfile {
   uid: string;
   email: string | null;
@@ -575,6 +617,131 @@ export interface UserProfile {
    * lines roll into a CRM `external_invoices` draft instead.
    */
   outboundBilling?: OutboundBillingSettings | null;
+  /**
+   * White-label organization this user belongs to.
+   * PrepCorex master org id is `prepcorex`. Missing = treat as master until backfill.
+   */
+  organizationId?: string | null;
+  /** Partner-admin / staff role inside the organization (not platform admin). */
+  organizationRole?: OrganizationMemberRole | null;
+  /**
+   * Agency orgs this PrepCorex operator co-manages (Phase 7).
+   * Primary home org stays master; does not replace organizationId.
+   */
+  agencyOrgIds?: string[] | null;
+  /**
+   * Denormalized org feature-pack ceiling (Phase 4).
+   * null/undefined = no ceiling (PrepCorex master). Array (even empty) = partner clamp.
+   */
+  organizationAllowedFeatures?: UserFeature[] | null;
+  /** Denormalized: partner Warehouse Ops pack on/off. null = unconstrained (master). */
+  organizationWarehouseOpsEnabled?: boolean | null;
+}
+
+/** White-label partner commercial model. */
+export type OrganizationModel = "subscription" | "agency";
+
+/** Org lifecycle — Draft until domain/branding ready; Active for live partners. */
+export type OrganizationStatus = "draft" | "active" | "suspended";
+
+/** Branding shown on partner domain (Phase 3). */
+export interface OrganizationBranding {
+  appName?: string | null;
+  logoUrl?: string | null;
+  faviconUrl?: string | null;
+  /** Hex color e.g. #0f2744 — applied as CSS --primary on partner hosts. */
+  primaryColor?: string | null;
+  emailFromName?: string | null;
+  /** Short line under the logo on login. */
+  loginTagline?: string | null;
+  /** Support contact shown on partner auth screens. */
+  supportEmail?: string | null;
+}
+
+/**
+ * Feature pack = ceiling of UserFeatures this org may grant to its users.
+ * Empty / missing on master org means “no ceiling” (full PrepCorex).
+ */
+export interface OrganizationFeaturePack {
+  /** Client + admin/ops features allowed for this org. */
+  allowedFeatures: UserFeature[];
+  /** Convenience flag — Warehouse Ops pack on/off. */
+  warehouseOpsEnabled?: boolean;
+}
+
+/** Stripe Connect Express status stored on the organization. */
+export type OrganizationStripeConnectStatus =
+  | "not_connected"
+  | "pending"
+  | "active"
+  | "restricted"
+  | "disabled";
+
+export interface OrganizationStripeConnect {
+  accountId?: string | null;
+  status: OrganizationStripeConnectStatus;
+  chargesEnabled?: boolean;
+  payoutsEnabled?: boolean;
+  detailsSubmitted?: boolean;
+  connectedAt?: { seconds: number; nanoseconds: number } | string | Date | null;
+  lastSyncedAt?: { seconds: number; nanoseconds: number } | string | Date | null;
+  connectedBy?: string | null;
+}
+
+/** Public SMTP connector view (password never returned). */
+export interface OrganizationSmtpConnector {
+  enabled: boolean;
+  host?: string | null;
+  port?: number;
+  secure?: boolean;
+  user?: string | null;
+  fromEmail?: string | null;
+  fromName?: string | null;
+  hasPassword?: boolean;
+  updatedAt?: { seconds: number; nanoseconds: number } | string | Date | null;
+  updatedBy?: string | null;
+}
+
+/** Public Google Drive connector view (refresh token never returned). */
+export interface OrganizationGoogleDriveConnector {
+  connected: boolean;
+  email?: string | null;
+  rootFolderName?: string | null;
+  hasRefreshToken?: boolean;
+  connectedAt?: { seconds: number; nanoseconds: number } | string | Date | null;
+  connectedBy?: string | null;
+  disabled?: boolean;
+}
+
+export interface OrganizationConnectors {
+  smtp?: OrganizationSmtpConnector | null;
+  googleDrive?: OrganizationGoogleDriveConnector | null;
+}
+
+/** Top-level Firestore `organizations/{organizationId}` document. */
+export interface Organization {
+  id: string;
+  name: string;
+  model: OrganizationModel;
+  status: OrganizationStatus;
+  /** Partner hostname, e.g. app.partnercompany.com (required before go-live). */
+  primaryDomain?: string | null;
+  domainVerified?: boolean;
+  branding?: OrganizationBranding | null;
+  featurePack?: OrganizationFeaturePack | null;
+  /** Partner Stripe Connect (invoice + Buy Labels card charges). */
+  stripeConnect?: OrganizationStripeConnect | null;
+  /** Partner SMTP / Google Drive connectors (Phase 6). Secrets encrypted server-side. */
+  connectors?: OrganizationConnectors | null;
+  /** Partner owner contact (invited as org admin). */
+  ownerEmail?: string | null;
+  ownerUserId?: string | null;
+  /** True for the PrepCorex platform org — never delete. */
+  isMaster?: boolean;
+  createdAt?: { seconds: number; nanoseconds: number } | string | Date | null;
+  updatedAt?: { seconds: number; nanoseconds: number } | string | Date | null;
+  createdBy?: string | null;
+  notes?: string | null;
 }
 
 /** Per-client outbound invoice routing (stored on `users/{uid}.outboundBilling`). */

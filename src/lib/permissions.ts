@@ -1,6 +1,7 @@
 import type { UserProfile, UserRole, UserFeature } from "@/types";
 import { canAccessIntegrationPath } from "@/lib/integration-permissions";
 import { getRequiredFeatureForPath } from "@/lib/dashboard-routes";
+import { isFeatureAllowedByUserPack } from "@/lib/organization-feature-pack";
 
 /**
  * Default features for client users after MSA activation (and for legacy users with features).
@@ -142,7 +143,10 @@ function hasCommissionAgentFeature(
 export function hasFeature(userProfile: UserProfile | null | undefined, feature: UserFeature): boolean {
   if (!userProfile) return false;
 
+  // Platform PrepCorex admin bypasses partner packs.
   if (hasRole(userProfile, "admin")) return true;
+
+  if (!isFeatureAllowedByUserPack(userProfile, feature)) return false;
 
   if (hasCommissionAgentFeature(userProfile, feature)) return true;
 
@@ -183,34 +187,8 @@ export function hasFeature(userProfile: UserProfile | null | undefined, feature:
  */
 export function hasAnyFeature(userProfile: UserProfile | null | undefined, ...requestedFeatures: UserFeature[]): boolean {
   if (!userProfile) return false;
-
   if (hasRole(userProfile, "admin")) return true;
-
-  if (requestedFeatures.some((f) => hasCommissionAgentFeature(userProfile, f))) return true;
-
-  const userFeatures = userProfile.features;
-  const hasExplicitFeatures = Array.isArray(userFeatures) && userFeatures.length > 0;
-
-  if (hasRole(userProfile, "user")) {
-    if (!isAccountActivated(userProfile)) return false;
-    if (hasExplicitFeatures) {
-      return requestedFeatures.some((f) => userFeatures.includes(f));
-    }
-    return requestedFeatures.some((f) => DEFAULT_CLIENT_FEATURES_FOR_NEW_USERS.includes(f));
-  }
-
-  if (hasRole(userProfile, "warehouse_operator")) {
-    if (hasExplicitFeatures) {
-      return requestedFeatures.some((f) => userFeatures.includes(f));
-    }
-    const defaults = getDefaultFeaturesForRole("warehouse_operator");
-    return requestedFeatures.some((f) => defaults.includes(f));
-  }
-
-  if (hasExplicitFeatures) {
-    return requestedFeatures.some((f) => userFeatures.includes(f));
-  }
-  return false;
+  return requestedFeatures.some((f) => hasFeature(userProfile, f));
 }
 
 /**

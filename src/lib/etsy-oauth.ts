@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "crypto";
 import { etsyScopeParam } from "@/lib/etsy-scopes";
+import { resolveOAuthBaseUrl } from "@/lib/integrations-public-url";
 
 const AUTH_AUTHORIZE = "https://www.etsy.com/oauth/connect";
 const TOKEN_URL = "https://api.etsy.com/v3/public/oauth/token";
@@ -42,15 +43,11 @@ export function createEtsyPkcePair(): { verifier: string; challenge: string } {
 }
 
 export function getEtsyRedirectUri(baseUrl?: string): string {
-  const origin =
-    (baseUrl || process.env.NEXT_PUBLIC_APP_URL || "").replace(/\/$/, "") ||
-    (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "");
-  if (!origin) {
-    throw new Error("App base URL not configured. Set NEXT_PUBLIC_APP_URL.");
-  }
   // Must match Etsy Developer Portal callback exactly.
   const explicit = process.env.ETSY_REDIRECT_URI?.trim();
   if (explicit) return explicit;
+  // Phase 8 Option A: prefer shared integrations host.
+  const origin = resolveOAuthBaseUrl(baseUrl);
   return `${origin}/api/integrations/etsy/callback`;
 }
 

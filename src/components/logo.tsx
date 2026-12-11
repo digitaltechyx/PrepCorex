@@ -1,5 +1,8 @@
+"use client";
+
 import Link from "next/link";
 import { cn } from "@/lib/utils";
+import { useOrganization } from "@/hooks/use-organization";
 
 /** Public URL for the PrepCorex wordmark SVG (spaces URL-encoded). */
 export const brandLogoSrc = "/PCX%20Testing-16.svg";
@@ -16,6 +19,10 @@ type LogoProps = {
 
 export function Logo({ className, variant = "default", href = "/" }: LogoProps) {
   const isAuth = variant === "auth";
+  const { appName, logoUrl } = useOrganization();
+  const src = logoUrl || brandLogoSrc;
+  const alt = appName || "PrepCorex";
+
   return (
     <Link
       href={href}
@@ -26,8 +33,8 @@ export function Logo({ className, variant = "default", href = "/" }: LogoProps) 
       )}
     >
       <img
-        src={brandLogoSrc}
-        alt="PrepCorex"
+        src={src}
+        alt={alt}
         className={cn(
           "h-auto w-full object-contain",
           isAuth

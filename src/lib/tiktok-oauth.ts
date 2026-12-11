@@ -1,4 +1,5 @@
 import { randomBytes } from "crypto";
+import { resolveOAuthBaseUrl } from "@/lib/integrations-public-url";
 
 /** US Partner Center auth host (PrepCorex registered on partner.us). */
 const AUTH_AUTHORIZE_US = "https://services.us.tiktokshop.com/open/authorize";
@@ -32,11 +33,6 @@ export function buildTikTokAuthorizeUrl(options: { serviceId: string; state?: st
 }
 
 export function getTikTokRedirectUri(baseUrl?: string): string {
-  const origin =
-    (baseUrl || process.env.NEXT_PUBLIC_APP_URL || "").replace(/\/$/, "") ||
-    (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "");
-  if (!origin) {
-    throw new Error("App base URL not configured. Set NEXT_PUBLIC_APP_URL.");
-  }
+  const origin = resolveOAuthBaseUrl(baseUrl);
   return `${origin}/dashboard/integrations/tiktok/callback`;
 }

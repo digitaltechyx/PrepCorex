@@ -34,6 +34,10 @@ import {
   type IntegrationPlatformId,
 } from "@/lib/integration-permissions";
 import { getUserRoles, getDefaultFeaturesForRole } from "@/lib/permissions";
+import {
+  isFeatureAllowedByUserPack,
+  userHasOrganizationPackCeiling,
+} from "@/lib/organization-feature-pack";
 import { generateUniqueReferralCode } from "@/lib/commission-utils";
 import { generateClientId } from "@/lib/client-id";
 import { formatUserDisplayName } from "@/lib/format-user-display";
@@ -201,6 +205,9 @@ export function RoleFeatureManagement({ user, onSuccess }: RoleFeatureManagement
             ? getDefaultFeaturesForRole("warehouse_operator")
             : [];
   const [selectedFeatures, setSelectedFeatures] = useState<UserFeature[]>(effectiveFeatures);
+  const packCeilingActive = userHasOrganizationPackCeiling(user);
+  const featureLockedByPack = (feature: UserFeature) =>
+    packCeilingActive && !isFeatureAllowedByUserPack(user, feature);
 
   const [managedLocationIds, setManagedLocationIds] = useState<string[]>(safeManagedLocationIds);
   const [assignedUserIds, setAssignedUserIds] = useState<string[]>(safeAssignedUserIds);
@@ -345,6 +352,10 @@ export function RoleFeatureManagement({ user, onSuccess }: RoleFeatureManagement
           enabledPlatformIds,
         });
         featuresToSave = [...base, ...integrationSlice];
+      }
+      // White-label Phase 4: never grant above the org feature pack ceiling.
+      if (userHasOrganizationPackCeiling(user)) {
+        featuresToSave = featuresToSave.filter((f) => isFeatureAllowedByUserPack(user, f));
       }
 
       if (selectedRoles.includes("commission_agent")) {
@@ -925,6 +936,12 @@ export function RoleFeatureManagement({ user, onSuccess }: RoleFeatureManagement
             Grant specific feature access to this user. Features can be assigned to any role. 
             For sub admins, select admin features to grant access to specific admin pages.
           </CardDescription>
+          {packCeilingActive ? (
+            <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-3 py-2 mt-2">
+              This user belongs to a white-label organization. Features outside the org pack
+              are locked. Edit the pack under Admin → Organizations.
+            </p>
+          ) : null}
         </CardHeader>
         <CardContent>
           {/* Client Features Section */}
@@ -934,14 +951,18 @@ export function RoleFeatureManagement({ user, onSuccess }: RoleFeatureManagement
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {CLIENT_FEATURES.map((feature) => {
                   const isSelected = selectedFeatures.includes(feature.value);
+                  const locked = featureLockedByPack(feature.value);
                   return (
                     <div
                       key={feature.value}
-                      className="flex items-start gap-2.5 rounded-lg border p-2.5 hover:bg-accent/50 sm:gap-3 sm:p-4"
+                      className={`flex items-start gap-2.5 rounded-lg border p-2.5 sm:gap-3 sm:p-4 ${
+                        locked ? "opacity-50" : "hover:bg-accent/50"
+                      }`}
                     >
                       <Checkbox
                         id={`feature-${feature.value}`}
                         checked={isSelected}
+                        disabled={locked}
                         onCheckedChange={() => handleFeatureToggle(feature.value)}
                         className="mt-1"
                       />
@@ -951,6 +972,9 @@ export function RoleFeatureManagement({ user, onSuccess }: RoleFeatureManagement
                           className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70 cursor-pointer"
                         >
                           {feature.label}
+                          {locked ? (
+                            <span className="ml-1 text-[10px] text-amber-700">· not in pack</span>
+                          ) : null}
                         </Label>
                         <p className="text-xs text-muted-foreground">{feature.description}</p>
                       </div>
@@ -1027,14 +1051,18 @@ export function RoleFeatureManagement({ user, onSuccess }: RoleFeatureManagement
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {CSV_IMPORT_FEATURES_CONFIG.map((feature) => {
                   const isSelected = selectedFeatures.includes(feature.value);
+                  const locked = featureLockedByPack(feature.value);
                   return (
                     <div
                       key={feature.value}
-                      className="flex items-start gap-2.5 rounded-lg border p-2.5 hover:bg-accent/50 sm:gap-3 sm:p-4"
+                      className={`flex items-start gap-2.5 rounded-lg border p-2.5 sm:gap-3 sm:p-4 ${
+                        locked ? "opacity-50" : "hover:bg-accent/50"
+                      }`}
                     >
                       <Checkbox
                         id={`feature-${feature.value}`}
                         checked={isSelected}
+                        disabled={locked}
                         onCheckedChange={() => handleFeatureToggle(feature.value)}
                         className="mt-1"
                       />
@@ -1044,6 +1072,9 @@ export function RoleFeatureManagement({ user, onSuccess }: RoleFeatureManagement
                           className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70 cursor-pointer"
                         >
                           {feature.label}
+                          {locked ? (
+                            <span className="ml-1 text-[10px] text-amber-700">· not in pack</span>
+                          ) : null}
                         </Label>
                         <p className="text-xs text-muted-foreground">{feature.description}</p>
                       </div>
@@ -1069,14 +1100,18 @@ export function RoleFeatureManagement({ user, onSuccess }: RoleFeatureManagement
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {ADMIN_FEATURES.map((feature) => {
                   const isSelected = selectedFeatures.includes(feature.value);
+                  const locked = featureLockedByPack(feature.value);
                   return (
                     <div
                       key={feature.value}
-                      className="flex items-start gap-2.5 rounded-lg border border-primary/20 p-2.5 hover:bg-accent/50 sm:gap-3 sm:p-4"
+                      className={`flex items-start gap-2.5 rounded-lg border border-primary/20 p-2.5 sm:gap-3 sm:p-4 ${
+                        locked ? "opacity-50" : "hover:bg-accent/50"
+                      }`}
                     >
                       <Checkbox
                         id={`feature-${feature.value}`}
                         checked={isSelected}
+                        disabled={locked}
                         onCheckedChange={() => handleFeatureToggle(feature.value)}
                         className="mt-1"
                       />
@@ -1086,6 +1121,9 @@ export function RoleFeatureManagement({ user, onSuccess }: RoleFeatureManagement
                           className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70 cursor-pointer"
                         >
                           {feature.label}
+                          {locked ? (
+                            <span className="ml-1 text-[10px] text-amber-700">· not in pack</span>
+                          ) : null}
                         </Label>
                         <p className="text-xs text-muted-foreground">{feature.description}</p>
                       </div>
@@ -1134,20 +1172,27 @@ export function RoleFeatureManagement({ user, onSuccess }: RoleFeatureManagement
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {OPS_FEATURES_CONFIG.map((feature) => {
                   const isSelected = selectedFeatures.includes(feature.value);
+                  const locked = featureLockedByPack(feature.value);
                   return (
                     <div
                       key={feature.value}
-                      className="flex items-start gap-2.5 rounded-lg border border-orange-200/50 p-2.5 sm:gap-3 sm:p-4"
+                      className={`flex items-start gap-2.5 rounded-lg border border-orange-200/50 p-2.5 sm:gap-3 sm:p-4 ${
+                        locked ? "opacity-50" : ""
+                      }`}
                     >
                       <Checkbox
                         id={`ops-feature-${feature.value}`}
                         checked={isSelected}
+                        disabled={locked}
                         onCheckedChange={() => handleFeatureToggle(feature.value)}
                         className="mt-1"
                       />
                       <div className="flex-1 space-y-1">
                         <Label htmlFor={`ops-feature-${feature.value}`} className="cursor-pointer text-sm font-medium">
                           {feature.label}
+                          {locked ? (
+                            <span className="ml-1 text-[10px] text-amber-700">· not in pack</span>
+                          ) : null}
                         </Label>
                         <p className="text-xs text-muted-foreground">{feature.description}</p>
                       </div>

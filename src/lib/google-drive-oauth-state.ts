@@ -3,6 +3,8 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 type GoogleDriveOAuthState = {
   uid: string;
   expiresAt: number;
+  /** When set, tokens are stored on organizations/{organizationId}.connectors.googleDrive */
+  organizationId?: string | null;
 };
 
 function stateSecret(): string {
@@ -15,10 +17,14 @@ function signature(payload: string): string {
   return createHmac("sha256", stateSecret()).update(payload).digest("base64url");
 }
 
-export function createGoogleDriveOAuthState(uid: string): string {
+export function createGoogleDriveOAuthState(
+  uid: string,
+  organizationId?: string | null
+): string {
   const payload = Buffer.from(
     JSON.stringify({
       uid,
+      organizationId: organizationId || null,
       expiresAt: Date.now() + 10 * 60 * 1000,
     } satisfies GoogleDriveOAuthState)
   ).toString("base64url");
