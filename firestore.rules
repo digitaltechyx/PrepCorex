@@ -21,10 +21,31 @@ service cloud.firestore {
         );
     }
 
+    function isPartnerOrgOperator() {
+      // Must stay above isAdminOrSubAdmin — partners never inherit platform admin via features.
+      return signedIn() &&
+        currentUserDoc().exists &&
+        currentUserDoc().data.organizationId is string &&
+        currentUserDoc().data.organizationId.size() > 0 &&
+        currentUserDoc().data.organizationId != 'prepcorex' &&
+        currentUserDoc().data.organizationRole in ['org_owner', 'org_admin', 'org_staff'];
+    }
+
+    function isPrepCorexOrLegacyUser() {
+      // Master-tenant / pre-white-label accounts (no partner organizationId).
+      return signedIn() &&
+        currentUserDoc().exists &&
+        (
+          !('organizationId' in currentUserDoc().data) ||
+          !(currentUserDoc().data.organizationId is string) ||
+          currentUserDoc().data.organizationId.size() == 0 ||
+          currentUserDoc().data.organizationId == 'prepcorex'
+        );
+    }
+
     function isAdminOrSubAdmin() {
-      // Platform PrepCorex staff only — ROLE / claims based.
-      // Do NOT elevate from UI feature flags (admin_dashboard, manage_*).
-      // Partner org operators are scoped separately via isPartnerOrgOperator().
+      // Platform PrepCorex staff: roles/claims, plus legacy PrepCorex feature-based admins.
+      // Partner org operators are NEVER elevated here (even if they hold admin_dashboard features).
       return signedIn() &&
         (
           (request.auth.token.admin == true) ||
@@ -79,18 +100,30 @@ service cloud.firestore {
                 'sub admin',
                 'sub-admin',
                 'subadmin'
-              ]))
+              ])) ||
+
+            // Legacy PrepCorex only — restore pre-white-label feature elevation.
+            // Partners keep role=user + features without becoming platform admin.
+            (!isPartnerOrgOperator() &&
+              currentUserDoc().data.features is list &&
+              currentUserDoc().data.features.hasAny([
+                'admin_dashboard',
+                'manage_users',
+                'manage_invoices',
+                'manage_quotes',
+                'manage_labels'
+              ])) ||
+            (!isPartnerOrgOperator() &&
+              currentUserDoc().data.features is map &&
+              (
+                currentUserDoc().data.features.admin_dashboard == true ||
+                currentUserDoc().data.features.manage_users == true ||
+                currentUserDoc().data.features.manage_invoices == true ||
+                currentUserDoc().data.features.manage_quotes == true ||
+                currentUserDoc().data.features.manage_labels == true
+              ))
           ))
         );
-    }
-
-    function isPartnerOrgOperator() {
-      return signedIn() &&
-        currentUserDoc().exists &&
-        currentUserDoc().data.organizationId is string &&
-        currentUserDoc().data.organizationId.size() > 0 &&
-        currentUserDoc().data.organizationId != 'prepcorex' &&
-        currentUserDoc().data.organizationRole in ['org_owner', 'org_admin', 'org_staff'];
     }
 
     function partnerOrgId() {
@@ -165,10 +198,15 @@ service cloud.firestore {
       // Referral-code validation during registration (unauthenticated).
       allow list: if request.auth == null;
 
-      // Platform staff: full list. Partner operators: only when query is org-scoped
-      // (each returned doc must share their organizationId).
-      allow list: if isAdminOrSubAdmin() ||
-        (isPartnerOrgOperator() && resource.data.organizationId == partnerOrgId());
+      // PrepCorex / legacy: restore pre-white-label signed-in list (main admin dashboard).
+      allow list: if isPrepCorexOrLegacyUser();
+
+      // Platform staff (role/claims/legacy features): full list.
+      allow list: if isAdminOrSubAdmin();
+
+      // Partner operators: only when the query is org-scoped.
+      allow list: if isPartnerOrgOperator() &&
+        resource.data.organizationId == partnerOrgId();
     }
 
     // Ops floor staff: read client inbound requests for receiving queue.

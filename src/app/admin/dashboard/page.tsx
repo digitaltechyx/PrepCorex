@@ -279,7 +279,8 @@ export default function AdminDashboardPage() {
     dateRangeTo,
     hasDateRange,
     topClientsDays: topUsersRange,
-    enabled: Boolean(users?.length && adminUser?.uid),
+    // Never gate KPIs on users.length — a permission/empty users list was zeroing the whole dashboard.
+    enabled: Boolean(adminUser?.uid) && !usersLoading,
   });
 
   const requestsLoading = dashboardSummaryLoading;

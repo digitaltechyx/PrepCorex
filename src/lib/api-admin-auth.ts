@@ -18,6 +18,40 @@ export function isAdminLikeToken(claims: Record<string, unknown> | undefined): b
   return roles.includes("admin") || roles.includes("sub_admin") || roles.includes("subadmin");
 }
 
+function isPartnerOrgOperatorDoc(data: FirebaseFirestore.DocumentData): boolean {
+  const orgId = String(data.organizationId || "").trim();
+  const orgRole = String(data.organizationRole || "").trim();
+  return (
+    orgId.length > 0 &&
+    orgId !== "prepcorex" &&
+    (orgRole === "org_owner" || orgRole === "org_admin" || orgRole === "org_staff")
+  );
+}
+
+function hasLegacyPrepCorexAdminFeatures(data: FirebaseFirestore.DocumentData): boolean {
+  // Restore pre-white-label PrepCorex feature elevation — never for partner operators.
+  if (isPartnerOrgOperatorDoc(data)) return false;
+  const features = data.features;
+  if (Array.isArray(features)) {
+    return features.some((f) =>
+      ["admin_dashboard", "manage_users", "manage_invoices", "manage_quotes", "manage_labels"].includes(
+        String(f)
+      )
+    );
+  }
+  if (features && typeof features === "object") {
+    const map = features as Record<string, unknown>;
+    return (
+      map.admin_dashboard === true ||
+      map.manage_users === true ||
+      map.manage_invoices === true ||
+      map.manage_quotes === true ||
+      map.manage_labels === true
+    );
+  }
+  return false;
+}
+
 export function isAdminLikeUserDoc(data: FirebaseFirestore.DocumentData | undefined | null): boolean {
   if (!data) return false;
   if (data.isAdmin === true || data.admin === true || data.is_admin === true) return true;
@@ -26,9 +60,8 @@ export function isAdminLikeUserDoc(data: FirebaseFirestore.DocumentData | undefi
   if (role === "admin" || role === "sub_admin" || role === "subadmin") return true;
   const roles = Array.isArray(data.roles) ? data.roles.map(normalizeRole) : [];
   if (roles.includes("admin") || roles.includes("sub_admin") || roles.includes("subadmin")) return true;
-  // Do NOT elevate from UI feature flags (admin_dashboard / manage_*).
-  // Partner org operators may hold those features without platform API access.
-  return false;
+  // Legacy PrepCorex feature admins only — partners stay role=user without platform API access.
+  return hasLegacyPrepCorexAdminFeatures(data);
 }
 
 export function isFullAdminUserDoc(data: FirebaseFirestore.DocumentData | undefined | null): boolean {
