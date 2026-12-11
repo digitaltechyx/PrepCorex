@@ -21,7 +21,7 @@ service cloud.firestore {
         );
     }
 
-    // Partner operators: never treated as platform admin (even with admin_dashboard features).
+    // White-label partner operators (role=user + organizationRole). Not platform admin.
     function isPartnerOrgOperator() {
       return signedIn() &&
         currentUserDoc().exists &&
@@ -31,10 +31,37 @@ service cloud.firestore {
         currentUserDoc().data.organizationRole in ['org_owner', 'org_admin', 'org_staff'];
     }
 
+    function partnerOrgId() {
+      return currentUserDoc().data.organizationId;
+    }
+
+    function userDocBelongsToPartnerOrg(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+        get(/databases/$(database)/documents/users/$(userId)).data.organizationId == partnerOrgId();
+    }
+
+    function canPartnerManageUser(userId) {
+      return isPartnerOrgOperator() && userDocBelongsToPartnerOrg(userId);
+    }
+
+    function partnerUserUpdateKeepsBounds() {
+      return request.resource.data.organizationId == resource.data.organizationId &&
+        request.resource.data.organizationRole == resource.data.organizationRole &&
+        request.resource.data.uid == resource.data.uid &&
+        request.resource.data.clientId == resource.data.clientId &&
+        !(request.resource.data.role is string &&
+          request.resource.data.role.matches('(?i)^\\s*(admin|sub[_\\s-]*admin)\\s*$')) &&
+        !(request.resource.data.roles is list &&
+          request.resource.data.roles.hasAny([
+            'admin', 'Admin', 'ADMIN', 'sub_admin', 'SUB_ADMIN', 'Sub Admin', 'sub-admin', 'subadmin'
+          ]));
+    }
+
     function isAdminOrSubAdmin() {
-      // EXACT pre-white-label PrepCorex check (incl. feature elevation + legacy OR precedence).
-      // Outer !isPartnerOrgOperator() is the only white-label change — partners stay role=user.
-      return signedIn() && !isPartnerOrgOperator() &&
+      // IDENTICAL to working PrepCorex rules, except feature elevation skips partners.
+      // Do NOT wrap the whole function in !isPartnerOrgOperator() — that locked out
+      // PrepCorex admins who also had org fields stamped on their user doc.
+      return signedIn() &&
         (
           // Custom claims (if configured)
           (request.auth.token.admin == true) ||
@@ -95,9 +122,9 @@ service cloud.firestore {
               'subadmin'
             ])) ||
 
-          // Feature-gated admin UI accounts (some installs use features instead of role)
-          // features as array
-          (currentUserDoc().data.features is list &&
+          // Feature-gated admin — PrepCorex only (partners keep features without platform admin)
+          (!isPartnerOrgOperator() &&
+            currentUserDoc().data.features is list &&
             currentUserDoc().data.features.hasAny([
               'admin_dashboard',
               'manage_users',
@@ -105,8 +132,8 @@ service cloud.firestore {
               'manage_quotes',
               'manage_labels'
             ])) ||
-          // features as map { admin_dashboard: true, ... }
-          (currentUserDoc().data.features is map &&
+          (!isPartnerOrgOperator() &&
+            currentUserDoc().data.features is map &&
             (
               currentUserDoc().data.features.admin_dashboard == true ||
               currentUserDoc().data.features.manage_users == true ||
@@ -115,33 +142,6 @@ service cloud.firestore {
               currentUserDoc().data.features.manage_labels == true
             )))
         );
-    }
-
-    function partnerOrgId() {
-      return currentUserDoc().data.organizationId;
-    }
-
-    function userDocBelongsToPartnerOrg(userId) {
-      return exists(/databases/$(database)/documents/users/$(userId)) &&
-        get(/databases/$(database)/documents/users/$(userId)).data.organizationId == partnerOrgId();
-    }
-
-    function canPartnerManageUser(userId) {
-      return isPartnerOrgOperator() && userDocBelongsToPartnerOrg(userId);
-    }
-
-    // Partner self/managed updates: keep org binding; never promote to platform admin/sub_admin.
-    function partnerUserUpdateKeepsBounds() {
-      return request.resource.data.organizationId == resource.data.organizationId &&
-        request.resource.data.organizationRole == resource.data.organizationRole &&
-        request.resource.data.uid == resource.data.uid &&
-        request.resource.data.clientId == resource.data.clientId &&
-        !(request.resource.data.role is string &&
-          request.resource.data.role.matches('(?i)^\\s*(admin|sub[_\\s-]*admin)\\s*$')) &&
-        !(request.resource.data.roles is list &&
-          request.resource.data.roles.hasAny([
-            'admin', 'Admin', 'ADMIN', 'sub_admin', 'SUB_ADMIN', 'Sub Admin', 'sub-admin', 'subadmin'
-          ]));
     }
 
     function isCommissionAgent() {
@@ -158,40 +158,35 @@ service cloud.firestore {
       return signedIn() && request.auth.uid == userId;
     }
 
-    // PrepCorex admin path unchanged; partners get same-org access via canPartnerManageUser.
+    // Exact PrepCorex helper — partners use separate allow lines, not this function.
     function isSelfOrAdmin(userId) {
-      return isSelf(userId) || isAdminOrSubAdmin() || canPartnerManageUser(userId);
+      return isSelf(userId) || isAdminOrSubAdmin();
     }
 
     // ---- USERS (profiles) ----
     match /users/{userId} {
-      // PrepCorex: same as old (self or platform admin). Partners: same-org get only.
-      allow get: if isSelfOrAdmin(userId);
+      // PrepCorex path unchanged
+      allow get, update: if isSelfOrAdmin(userId);
 
-      // PrepCorex self/admin updates unchanged. Partners cannot self-promote or rebind org.
-      allow update: if isAdminOrSubAdmin() ||
-        (isSelf(userId) && !isPartnerOrgOperator()) ||
-        (isSelf(userId) && isPartnerOrgOperator() && partnerUserUpdateKeepsBounds()) ||
-        (canPartnerManageUser(userId) && partnerUserUpdateKeepsBounds());
+      // Additive partner same-org access (separate allows — do not rewrite PrepCorex path)
+      allow get: if canPartnerManageUser(userId);
+      allow update: if canPartnerManageUser(userId) && partnerUserUpdateKeepsBounds();
+      allow update: if isSelf(userId) && isPartnerOrgOperator() && partnerUserUpdateKeepsBounds();
 
       allow create: if isSelf(userId);
 
       allow delete: if isAdminOrSubAdmin();
 
-      // Referral-code validation during registration (unauthenticated).
       allow list: if request.auth == null;
 
-      // Authenticated listing — required for PrepCorex Users page + dashboard user counts.
       allow list: if signedIn();
     }
 
-    // Ops floor staff: read client inbound requests for receiving queue.
-    // Keep read rules free of get()-based partner checks so collectionGroup queries work.
-    // Partner same-org access for direct paths comes from the catch-all below.
     match /users/{userId}/inventoryRequests/{requestId} {
       allow read: if isSelf(userId) || isAdminOrSubAdmin() || isWarehouseOperator();
-      allow create: if isSelf(userId) || isAdminOrSubAdmin() || isWarehouseOperator() || canPartnerManageUser(userId);
-      allow update: if isAdminOrSubAdmin() || isWarehouseOperator() || canPartnerManageUser(userId) || (
+      allow create: if isSelf(userId) || isAdminOrSubAdmin() || isWarehouseOperator();
+      allow create: if canPartnerManageUser(userId);
+      allow update: if isAdminOrSubAdmin() || isWarehouseOperator() || (
         isSelf(userId) &&
         resource.data.status == 'pending' &&
         request.resource.data.status == 'cancelled' &&
@@ -199,7 +194,9 @@ service cloud.firestore {
         request.resource.data.cancellationReason.size() > 0 &&
         request.resource.data.cancellationReason.size() <= 500
       );
-      allow delete: if isAdminOrSubAdmin() || canPartnerManageUser(userId);
+      allow update: if canPartnerManageUser(userId);
+      allow delete: if isAdminOrSubAdmin();
+      allow delete: if canPartnerManageUser(userId);
     }
 
     match /users/{userId}/inboundBatches/{batchId} {
@@ -208,9 +205,12 @@ service cloud.firestore {
 
     match /users/{userId}/inboundBatches/{batchId}/lines/{lineId} {
       allow read: if isSelf(userId) || isAdminOrSubAdmin() || isWarehouseOperator();
-      allow create: if isSelf(userId) || canPartnerManageUser(userId);
-      allow update: if isAdminOrSubAdmin() || isWarehouseOperator() || canPartnerManageUser(userId);
-      allow delete: if isAdminOrSubAdmin() || canPartnerManageUser(userId);
+      allow create: if isSelf(userId);
+      allow create: if canPartnerManageUser(userId);
+      allow update: if isAdminOrSubAdmin() || isWarehouseOperator();
+      allow update: if canPartnerManageUser(userId);
+      allow delete: if isAdminOrSubAdmin();
+      allow delete: if canPartnerManageUser(userId);
     }
 
     match /users/{userId}/inboundImportJobs/{jobId} {
@@ -241,18 +241,21 @@ service cloud.firestore {
       allow create: if isAdminOrSubAdmin() || isWarehouseOperator();
     }
 
-    // Ops floor staff: read/update client return requests for dock intake + QC
     match /users/{userId}/productReturns/{returnId} {
       allow read: if isSelf(userId) || isAdminOrSubAdmin() || isWarehouseOperator();
-      allow create: if isSelf(userId) || canPartnerManageUser(userId);
-      allow update: if isAdminOrSubAdmin() || isWarehouseOperator() || isSelf(userId) || canPartnerManageUser(userId);
-      allow delete: if isAdminOrSubAdmin() || canPartnerManageUser(userId);
+      allow create: if isSelf(userId);
+      allow create: if canPartnerManageUser(userId);
+      allow update: if isAdminOrSubAdmin() || isWarehouseOperator() || isSelf(userId);
+      allow update: if canPartnerManageUser(userId);
+      allow delete: if isAdminOrSubAdmin();
+      allow delete: if canPartnerManageUser(userId);
     }
 
     match /users/{userId}/shipmentRequests/{requestId} {
       allow read: if isSelf(userId) || isAdminOrSubAdmin() || isWarehouseOperator();
-      allow create: if isSelf(userId) || canPartnerManageUser(userId);
-      allow update: if isAdminOrSubAdmin() || isWarehouseOperator() || canPartnerManageUser(userId) || (
+      allow create: if isSelf(userId);
+      allow create: if canPartnerManageUser(userId);
+      allow update: if isAdminOrSubAdmin() || isWarehouseOperator() || (
         isSelf(userId) && (
           (
             resource.data.status == 'pending' &&
@@ -290,22 +293,27 @@ service cloud.firestore {
           )
         )
       );
-      allow delete: if isAdminOrSubAdmin() || canPartnerManageUser(userId);
+      allow update: if canPartnerManageUser(userId);
+      allow delete: if isAdminOrSubAdmin();
+      allow delete: if canPartnerManageUser(userId);
     }
 
-    // Ops floor staff: read client product catalog for UPC/SKU scan lookup at receiving
     match /users/{userId}/inventory/{itemId} {
       allow read: if isSelf(userId) || isAdminOrSubAdmin() || isWarehouseOperator();
-      allow create, update: if isSelf(userId) || isAdminOrSubAdmin() || isWarehouseOperator() || canPartnerManageUser(userId);
-      allow delete: if isSelf(userId) || isAdminOrSubAdmin() || canPartnerManageUser(userId);
+      allow create, update: if isSelf(userId) || isAdminOrSubAdmin() || isWarehouseOperator();
+      allow create, update: if canPartnerManageUser(userId);
+      allow delete: if isSelf(userId) || isAdminOrSubAdmin();
+      allow delete: if canPartnerManageUser(userId);
     }
 
-    // ---- ALL USER SUBCOLLECTIONS (inventory, invoices, requests, logs, pricing, etc.) ----
+    // ---- ALL USER SUBCOLLECTIONS ----
     match /users/{userId}/{document=**} {
       allow read, write: if isSelfOrAdmin(userId);
+      // Additive partner same-org (separate allow — PrepCorex path untouched)
+      allow read, write: if canPartnerManageUser(userId);
     }
 
-    // ---- GLOBAL DEFAULT PRICING (fallback for all users) ----
+    // ---- GLOBAL DEFAULT PRICING ----
     match /defaultPricing/{docId} {
       allow read: if signedIn();
       allow write: if isAdminOrSubAdmin();
@@ -335,7 +343,6 @@ service cloud.firestore {
       allow write: if isAdminOrSubAdmin();
     }
 
-    // ---- PRICING PROFILES (global + custom per-user tables) ----
     match /pricingProfiles/{profileId} {
       allow read: if signedIn();
       allow write: if isAdminOrSubAdmin();
@@ -346,7 +353,6 @@ service cloud.firestore {
       }
     }
 
-    // ---- UPLOADED PDFs ----
     match /uploadedPDFs/{pdfId} {
       allow read: if signedIn() && (resource.data.uploadedBy == request.auth.uid || isAdminOrSubAdmin());
       allow create: if signedIn() && request.resource.data.uploadedBy == request.auth.uid;
@@ -354,26 +360,21 @@ service cloud.firestore {
       allow list: if signedIn();
     }
 
-    // ---- COMMISSIONS ----
     match /commissions/{commissionId} {
       allow read, write: if isAdminOrSubAdmin();
       allow get: if signedIn() && resource.data.agentId == request.auth.uid;
       allow list: if isCommissionAgent();
     }
 
-    // ---- QUOTES (Quotation Management) ----
     match /quotes/{quoteId} {
       allow read, write: if isAdminOrSubAdmin();
     }
 
-    // ---- QUOTE INVOICES (Converted Quotes) ----
     match /quote_invoices/{invoiceId} {
       allow read, write: if isAdminOrSubAdmin();
     }
 
-    // ---- EXTERNAL INVOICES (Admin Invoice Management) ----
-    // Keep PrepCorex admin rule identical to previous (no resource.data in the admin allow).
-    // Partner org access is a separate allow so unconstrained admin list queries still work.
+    // PrepCorex admin allow unchanged; partner org is a separate allow.
     match /external_invoices/{invoiceId} {
       allow read, write: if isAdminOrSubAdmin();
       allow read, write: if isPartnerOrgOperator() &&
@@ -385,7 +386,6 @@ service cloud.firestore {
       allow read, write: if isAdminOrSubAdmin();
     }
 
-    // Warehouse camera sessions
     match /warehouseCameraSessions/{sessionId} {
       allow read: if isAdminOrSubAdmin() ||
         (signedIn() && resource.data.clientUserId == request.auth.uid) ||
@@ -395,17 +395,14 @@ service cloud.firestore {
       allow delete: if isAdminOrSubAdmin();
     }
 
-    // ---- PrepCorex → CRM invoice sync queue ----
     match /prepcorex_invoice_sync/{docId} {
       allow read, write: if isAdminOrSubAdmin();
     }
 
-    // ---- CRM per-client invoice templates (terms / company / FOB) ----
     match /crmClientInvoiceTemplates/{templateId} {
       allow read, write: if isAdminOrSubAdmin();
     }
 
-    // ---- LOCATIONS ----
     match /locations/{locationId} {
       allow read: if signedIn();
       allow write: if isAdminOrSubAdmin();
@@ -415,7 +412,6 @@ service cloud.firestore {
       allow read, write: if isAdminOrSubAdmin();
     }
 
-    // ---- WHITE LABEL ORGANIZATIONS ----
     function isActiveAgencyStaffOf(organizationId) {
       return signedIn() &&
         exists(/databases/$(database)/documents/organizations/$(organizationId)/agencyStaff/$(request.auth.uid)) &&
@@ -443,7 +439,6 @@ service cloud.firestore {
       }
     }
 
-    // ---- WAREHOUSES ----
     match /warehouses/{warehouseId} {
       allow read: if signedIn();
       allow write: if isAdminOrSubAdmin();
@@ -521,7 +516,6 @@ service cloud.firestore {
       allow delete: if isAdminOrSubAdmin();
     }
 
-    // ---- ADMIN OVERRIDE ----
     match /{document=**} {
       allow read, write: if isAdminOrSubAdmin();
     }
