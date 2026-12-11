@@ -81,6 +81,7 @@ const USERS_ACCESS_CHILD_PATHS = [
   "/admin/dashboard/users",
   "/admin/dashboard/affiliate-management",
   "/admin/dashboard/roles-permissions",
+  "/admin/dashboard/organizations",
   "/admin/dashboard/tracker-settings",
 ];
 
