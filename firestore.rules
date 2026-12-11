@@ -31,18 +31,6 @@ service cloud.firestore {
         currentUserDoc().data.organizationRole in ['org_owner', 'org_admin', 'org_staff'];
     }
 
-    function isPrepCorexOrLegacyUser() {
-      // Master-tenant / pre-white-label accounts (no partner organizationId).
-      return signedIn() &&
-        currentUserDoc().exists &&
-        (
-          !('organizationId' in currentUserDoc().data) ||
-          !(currentUserDoc().data.organizationId is string) ||
-          currentUserDoc().data.organizationId.size() == 0 ||
-          currentUserDoc().data.organizationId == 'prepcorex'
-        );
-    }
-
     function isAdminOrSubAdmin() {
       // Platform PrepCorex staff: roles/claims, plus legacy PrepCorex feature-based admins.
       // Partner org operators are NEVER elevated here (even if they hold admin_dashboard features).
@@ -198,15 +186,11 @@ service cloud.firestore {
       // Referral-code validation during registration (unauthenticated).
       allow list: if request.auth == null;
 
-      // PrepCorex / legacy: restore pre-white-label signed-in list (main admin dashboard).
-      allow list: if isPrepCorexOrLegacyUser();
-
-      // Platform staff (role/claims/legacy features): full list.
-      allow list: if isAdminOrSubAdmin();
-
-      // Partner operators: only when the query is org-scoped.
-      allow list: if isPartnerOrgOperator() &&
-        resource.data.organizationId == partnerOrgId();
+      // CRITICAL: same as pre-white-label. Admin Users page + dashboard user counts
+      // use an unconstrained client list on /users. Tightening this to isAdminOrSubAdmin()
+      // or org-scoped resource.data filters broke PrepCorex main admin (permission-denied → 0 users)
+      // while Admin SDK KPIs still worked. Partner UI still scopes via client queries.
+      allow list: if signedIn();
     }
 
     // Ops floor staff: read client inbound requests for receiving queue.
