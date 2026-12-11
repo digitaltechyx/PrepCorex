@@ -107,7 +107,7 @@ export async function POST(request: NextRequest) {
     `TikTok Shop ${shopId.slice(-6)}`;
 
   const db = adminDb();
-  const { fetchOrganizationIdForUserAdmin } = await import("@/lib/organization-tenancy");
+  const { fetchOrganizationIdForUserAdmin } = await import("@/lib/organization-tenancy-server");
   const organizationId = await fetchOrganizationIdForUserAdmin(uid);
   const col = db.collection("users").doc(uid).collection("tiktokConnections");
   const snapshot = await col.where("shopId", "==", shopId).limit(1).get();

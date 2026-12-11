@@ -135,7 +135,7 @@ export async function POST(request: NextRequest) {
     const accessToken = tokenFields.accessToken;
 
     const db = adminDb();
-    const { fetchOrganizationIdForUserAdmin } = await import("@/lib/organization-tenancy");
+    const { fetchOrganizationIdForUserAdmin } = await import("@/lib/organization-tenancy-server");
     const organizationId = await fetchOrganizationIdForUserAdmin(uid);
     const col = db.collection("users").doc(uid).collection("shopifyConnections");
     const snapshot = await col.where("shop", "==", normalizedShop).limit(1).get();

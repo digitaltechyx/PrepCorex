@@ -144,7 +144,7 @@ export async function POST(request: NextRequest) {
   }
 
   const db = adminDb();
-  const { fetchOrganizationIdForUserAdmin } = await import("@/lib/organization-tenancy");
+  const { fetchOrganizationIdForUserAdmin } = await import("@/lib/organization-tenancy-server");
   const organizationId = await fetchOrganizationIdForUserAdmin(uid);
   const col = db.collection("users").doc(uid).collection("etsyConnections");
   const snapshot = await col.where("shopId", "==", shopId).limit(1).get();

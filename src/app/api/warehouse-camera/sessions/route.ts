@@ -311,7 +311,7 @@ export async function POST(request: NextRequest) {
   const ref = adminDb().collection(WAREHOUSE_CAMERA_SESSIONS_COLLECTION).doc();
   const roomName = `prepcorex-${jobType}-${ref.id}`;
   const now = adminFieldValue().serverTimestamp();
-  const { fetchOrganizationIdForUserAdmin } = await import("@/lib/organization-tenancy");
+  const { fetchOrganizationIdForUserAdmin } = await import("@/lib/organization-tenancy-server");
   const organizationId = await fetchOrganizationIdForUserAdmin(clientUserId);
   const importMimeType = fileImport
     ? String(body.mimeType || "video/webm").slice(0, 100)

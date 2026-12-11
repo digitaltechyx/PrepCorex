@@ -101,7 +101,7 @@ export async function POST(request: NextRequest) {
         : 47304000;
 
     const db = adminDb();
-    const { fetchOrganizationIdForUserAdmin } = await import("@/lib/organization-tenancy");
+    const { fetchOrganizationIdForUserAdmin } = await import("@/lib/organization-tenancy-server");
     const organizationId = await fetchOrganizationIdForUserAdmin(uid);
     const col = db.collection("users").doc(uid).collection("ebayConnections");
     const snapshot = await col.limit(1).get();

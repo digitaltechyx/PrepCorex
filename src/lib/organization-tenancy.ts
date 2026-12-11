@@ -1,6 +1,7 @@
 /**
- * White-label data-plane tenancy helpers.
+ * White-label data-plane tenancy helpers (client-safe).
  * Every business document should carry organizationId (master → "prepcorex").
+ * Admin SDK helpers live in organization-tenancy-server.ts — do not import that from client pages.
  */
 import { doc, getDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
@@ -29,16 +30,6 @@ export async function fetchOrganizationIdForUserClient(userId: string): Promise<
   const snap = await getDoc(doc(db, "users", uid));
   if (!snap.exists()) return MASTER_ORGANIZATION_ID;
   return organizationIdFromProfile(snap.data() as UserProfile);
-}
-
-/** Admin SDK: resolve org id for a user uid (defaults to prepcorex). */
-export async function fetchOrganizationIdForUserAdmin(userId: string): Promise<string> {
-  const uid = String(userId || "").trim();
-  if (!uid) return MASTER_ORGANIZATION_ID;
-  const { adminDb } = await import("@/lib/firebase-admin");
-  const snap = await adminDb().collection("users").doc(uid).get();
-  const orgId = String(snap.data()?.organizationId || "").trim();
-  return orgId || MASTER_ORGANIZATION_ID;
 }
 
 /** True when a record belongs to the given org (missing field treated as master). */

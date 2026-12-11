@@ -88,7 +88,7 @@ export async function POST(request: NextRequest) {
       };
     }
 
-    const { fetchOrganizationIdForUserAdmin } = await import("@/lib/organization-tenancy");
+    const { fetchOrganizationIdForUserAdmin } = await import("@/lib/organization-tenancy-server");
     const organizationId = await fetchOrganizationIdForUserAdmin(uid);
     const docData = {
       accessToken: tokens.access_token,

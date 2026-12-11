@@ -34,7 +34,7 @@ export async function POST(request: NextRequest) {
     const col = adminDb().collection("users").doc(uid).collection("veeqoConnections");
     const existing = await col.where("apiKey", "==", apiKey).limit(1).get();
 
-    const { fetchOrganizationIdForUserAdmin } = await import("@/lib/organization-tenancy");
+    const { fetchOrganizationIdForUserAdmin } = await import("@/lib/organization-tenancy-server");
     const organizationId = await fetchOrganizationIdForUserAdmin(uid);
 
     let connectionId: string;
