@@ -22,10 +22,11 @@ service cloud.firestore {
     }
 
     function isAdminOrSubAdmin() {
-      // Be tolerant to older/dirty data (case/format variations) and feature-based admin access.
+      // Platform PrepCorex staff only — ROLE / claims based.
+      // Do NOT elevate from UI feature flags (admin_dashboard, manage_*).
+      // Partner org operators are scoped separately via isPartnerOrgOperator().
       return signedIn() &&
         (
-          // Custom claims (if configured)
           (request.auth.token.admin == true) ||
           (request.auth.token.isAdmin == true) ||
           (request.auth.token.sub_admin == true) ||
@@ -39,71 +40,83 @@ service cloud.firestore {
           ((request.auth.token.roles is list) &&
             request.auth.token.roles.hasAny(['admin', 'sub_admin', 'sub-admin', 'subadmin', 'Admin', 'SUB_ADMIN', 'ADMIN'])) ||
 
-          // Firestore user doc
           (currentUserDoc().exists &&
-          // Explicit booleans used in some installs
-          (currentUserDoc().data.isAdmin == true) ||
-          (currentUserDoc().data.isSubAdmin == true) ||
-          (currentUserDoc().data.admin == true) ||
-          (currentUserDoc().data.is_admin == true) ||
-          (currentUserDoc().data.is_sub_admin == true) ||
+          (
+            (currentUserDoc().data.isAdmin == true) ||
+            (currentUserDoc().data.isSubAdmin == true) ||
+            (currentUserDoc().data.admin == true) ||
+            (currentUserDoc().data.is_admin == true) ||
+            (currentUserDoc().data.is_sub_admin == true) ||
 
-          // Role (single)
-          (currentUserDoc().data.role is string &&
-            (
-              currentUserDoc().data.role.matches('(?i)^\\s*admin\\s*$') ||
-              currentUserDoc().data.role.matches('(?i)^\\s*sub[_\\s-]*admin\\s*$')
-            )
-          ) ||
+            (currentUserDoc().data.role is string &&
+              (
+                currentUserDoc().data.role.matches('(?i)^\\s*admin\\s*$') ||
+                currentUserDoc().data.role.matches('(?i)^\\s*sub[_\\s-]*admin\\s*$')
+              )
+            ) ||
 
-          // Alternate field names used in some installs
-          (currentUserDoc().data.userType is string &&
-            (
-              currentUserDoc().data.userType.matches('(?i)^\\s*admin\\s*$') ||
-              currentUserDoc().data.userType.matches('(?i)^\\s*sub[_\\s-]*admin\\s*$')
-            )
-          ) ||
-          (currentUserDoc().data.userRole is string &&
-            (
-              currentUserDoc().data.userRole.matches('(?i)^\\s*admin\\s*$') ||
-              currentUserDoc().data.userRole.matches('(?i)^\\s*sub[_\\s-]*admin\\s*$')
-            )
-          ) ||
+            (currentUserDoc().data.userType is string &&
+              (
+                currentUserDoc().data.userType.matches('(?i)^\\s*admin\\s*$') ||
+                currentUserDoc().data.userType.matches('(?i)^\\s*sub[_\\s-]*admin\\s*$')
+              )
+            ) ||
+            (currentUserDoc().data.userRole is string &&
+              (
+                currentUserDoc().data.userRole.matches('(?i)^\\s*admin\\s*$') ||
+                currentUserDoc().data.userRole.matches('(?i)^\\s*sub[_\\s-]*admin\\s*$')
+              )
+            ) ||
 
-          // Roles (array)
-          (currentUserDoc().data.roles is list &&
-            currentUserDoc().data.roles.hasAny([
-              'admin',
-              'sub_admin',
-              'Admin',
-              'ADMIN',
-              'Sub Admin',
-              'SUB_ADMIN',
-              'sub admin',
-              'sub-admin',
-              'subadmin'
-            ])) ||
-
-          // Feature-gated admin UI accounts (some installs use features instead of role)
-          // features as array
-          (currentUserDoc().data.features is list &&
-            currentUserDoc().data.features.hasAny([
-              'admin_dashboard',
-              'manage_users',
-              'manage_invoices',
-              'manage_quotes',
-              'manage_labels'
-            ])) ||
-          // features as map { admin_dashboard: true, ... }
-          (currentUserDoc().data.features is map &&
-            (
-              currentUserDoc().data.features.admin_dashboard == true ||
-              currentUserDoc().data.features.manage_users == true ||
-              currentUserDoc().data.features.manage_invoices == true ||
-              currentUserDoc().data.features.manage_quotes == true ||
-              currentUserDoc().data.features.manage_labels == true
-            )))
+            (currentUserDoc().data.roles is list &&
+              currentUserDoc().data.roles.hasAny([
+                'admin',
+                'sub_admin',
+                'Admin',
+                'ADMIN',
+                'Sub Admin',
+                'SUB_ADMIN',
+                'sub admin',
+                'sub-admin',
+                'subadmin'
+              ]))
+          ))
         );
+    }
+
+    function isPartnerOrgOperator() {
+      return signedIn() &&
+        currentUserDoc().exists &&
+        currentUserDoc().data.organizationId is string &&
+        currentUserDoc().data.organizationId.size() > 0 &&
+        currentUserDoc().data.organizationId != 'prepcorex' &&
+        currentUserDoc().data.organizationRole in ['org_owner', 'org_admin', 'org_staff'];
+    }
+
+    function partnerOrgId() {
+      return currentUserDoc().data.organizationId;
+    }
+
+    function userDocBelongsToPartnerOrg(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+        get(/databases/$(database)/documents/users/$(userId)).data.organizationId == partnerOrgId();
+    }
+
+    function canPartnerManageUser(userId) {
+      return isPartnerOrgOperator() && userDocBelongsToPartnerOrg(userId);
+    }
+
+    function selfUpdateKeepsSensitiveFields() {
+      return request.resource.data.uid == resource.data.uid &&
+        request.resource.data.organizationId == resource.data.organizationId &&
+        request.resource.data.organizationRole == resource.data.organizationRole &&
+        request.resource.data.organizationAllowedFeatures == resource.data.organizationAllowedFeatures &&
+        request.resource.data.organizationWarehouseOpsEnabled == resource.data.organizationWarehouseOpsEnabled &&
+        request.resource.data.role == resource.data.role &&
+        request.resource.data.roles == resource.data.roles &&
+        request.resource.data.features == resource.data.features &&
+        request.resource.data.status == resource.data.status &&
+        request.resource.data.clientId == resource.data.clientId;
     }
 
     function isCommissionAgent() {
@@ -120,37 +133,51 @@ service cloud.firestore {
       return signedIn() && request.auth.uid == userId;
     }
 
+    // Self, PrepCorex platform admin/sub_admin, or partner operator for same-org users.
     function isSelfOrAdmin(userId) {
-      return isSelf(userId) || isAdminOrSubAdmin();
+      return isSelf(userId) || isAdminOrSubAdmin() || canPartnerManageUser(userId);
     }
 
     // ---- USERS (profiles) ----
     match /users/{userId} {
-      // Users: read/update their own profile.
-      // Admin/sub_admin: read/update any profile.
-      allow get, update: if isSelfOrAdmin(userId);
+      allow get: if isSelf(userId) || isAdminOrSubAdmin() ||
+        (isPartnerOrgOperator() && resource.data.organizationId == partnerOrgId());
 
-      // Create own profile during registration.
+      // Self: non-sensitive fields only.
+      // Platform admin: any profile.
+      // Partner operator: same-org profiles; cannot change org binding or promote to platform admin.
+      allow update: if isAdminOrSubAdmin() ||
+        (isSelf(userId) && selfUpdateKeepsSensitiveFields()) ||
+        (canPartnerManageUser(userId) &&
+          request.resource.data.organizationId == resource.data.organizationId &&
+          request.resource.data.uid == resource.data.uid &&
+          request.resource.data.clientId == resource.data.clientId &&
+          request.resource.data.organizationRole == resource.data.organizationRole &&
+          !(request.resource.data.role is string &&
+            request.resource.data.role.matches('(?i)^\\s*admin\\s*$')) &&
+          !(request.resource.data.roles is list &&
+            request.resource.data.roles.hasAny(['admin', 'Admin', 'ADMIN', 'sub_admin', 'SUB_ADMIN'])));
+
       allow create: if isSelf(userId);
 
-      // Delete user profile only for admin/sub_admin.
       allow delete: if isAdminOrSubAdmin();
 
       // Referral-code validation during registration (unauthenticated).
-      // NOTE: This is intentionally permissive for list to support referral lookup.
-      // Consider moving referral codes to a dedicated collection later for tighter security.
       allow list: if request.auth == null;
 
-      // Authenticated listing is allowed (client will filter based on role/features).
-      allow list: if signedIn();
+      // Platform staff: full list. Partner operators: only when query is org-scoped
+      // (each returned doc must share their organizationId).
+      allow list: if isAdminOrSubAdmin() ||
+        (isPartnerOrgOperator() && resource.data.organizationId == partnerOrgId());
     }
 
     // Ops floor staff: read client inbound requests for receiving queue.
+    // Partner org operators may access same-org client docs only.
     // Admins/operators may create mirrors from inbound batch lines for dock receiving.
     match /users/{userId}/inventoryRequests/{requestId} {
-      allow read: if isSelf(userId) || isAdminOrSubAdmin() || isWarehouseOperator();
-      allow create: if isSelf(userId) || isAdminOrSubAdmin() || isWarehouseOperator();
-      allow update: if isAdminOrSubAdmin() || isWarehouseOperator() || (
+      allow read: if isSelf(userId) || isAdminOrSubAdmin() || isWarehouseOperator() || canPartnerManageUser(userId);
+      allow create: if isSelf(userId) || isAdminOrSubAdmin() || isWarehouseOperator() || canPartnerManageUser(userId);
+      allow update: if isAdminOrSubAdmin() || isWarehouseOperator() || canPartnerManageUser(userId) || (
         isSelf(userId) &&
         resource.data.status == 'pending' &&
         request.resource.data.status == 'cancelled' &&
@@ -158,18 +185,18 @@ service cloud.firestore {
         request.resource.data.cancellationReason.size() > 0 &&
         request.resource.data.cancellationReason.size() <= 500
       );
-      allow delete: if isAdminOrSubAdmin();
+      allow delete: if isAdminOrSubAdmin() || canPartnerManageUser(userId);
     }
 
     match /users/{userId}/inboundBatches/{batchId} {
-      allow read: if isSelf(userId) || isAdminOrSubAdmin() || isWarehouseOperator();
+      allow read: if isSelf(userId) || isAdminOrSubAdmin() || isWarehouseOperator() || canPartnerManageUser(userId);
     }
 
     match /users/{userId}/inboundBatches/{batchId}/lines/{lineId} {
-      allow read: if isSelf(userId) || isAdminOrSubAdmin() || isWarehouseOperator();
-      allow create: if isSelf(userId);
-      allow update: if isAdminOrSubAdmin() || isWarehouseOperator();
-      allow delete: if isAdminOrSubAdmin();
+      allow read: if isSelf(userId) || isAdminOrSubAdmin() || isWarehouseOperator() || canPartnerManageUser(userId);
+      allow create: if isSelf(userId) || canPartnerManageUser(userId);
+      allow update: if isAdminOrSubAdmin() || isWarehouseOperator() || canPartnerManageUser(userId);
+      allow delete: if isAdminOrSubAdmin() || canPartnerManageUser(userId);
     }
 
     match /users/{userId}/inboundImportJobs/{jobId} {
@@ -202,15 +229,15 @@ service cloud.firestore {
 
     // Ops floor staff: read/update client return requests for dock intake + QC
     match /users/{userId}/productReturns/{returnId} {
-      allow read: if isSelf(userId) || isAdminOrSubAdmin() || isWarehouseOperator();
-      allow create: if isSelf(userId);
-      allow update: if isAdminOrSubAdmin() || isWarehouseOperator() || isSelf(userId);
-      allow delete: if isAdminOrSubAdmin();
+      allow read: if isSelf(userId) || isAdminOrSubAdmin() || isWarehouseOperator() || canPartnerManageUser(userId);
+      allow create: if isSelf(userId) || canPartnerManageUser(userId);
+      allow update: if isAdminOrSubAdmin() || isWarehouseOperator() || isSelf(userId) || canPartnerManageUser(userId);
+      allow delete: if isAdminOrSubAdmin() || canPartnerManageUser(userId);
     }
 
     match /users/{userId}/shipmentRequests/{requestId} {
-      allow read: if isSelf(userId) || isAdminOrSubAdmin() || isWarehouseOperator();
-      allow create: if isSelf(userId);
+      allow read: if isSelf(userId) || isAdminOrSubAdmin() || isWarehouseOperator() || canPartnerManageUser(userId);
+      allow create: if isSelf(userId) || canPartnerManageUser(userId);
       // Clients may cancel pending requests, edit pending lines/remarks before approve,
       // or upload shipping labels on their own open requests.
       // Broader writes still come from admin/warehouse (and overlapping self catch-all below).
@@ -252,14 +279,14 @@ service cloud.firestore {
           )
         )
       );
-      allow delete: if isAdminOrSubAdmin();
+      allow delete: if isAdminOrSubAdmin() || canPartnerManageUser(userId);
     }
 
     // Ops floor staff: read client product catalog for UPC/SKU scan lookup at receiving
     match /users/{userId}/inventory/{itemId} {
-      allow read: if isSelf(userId) || isAdminOrSubAdmin() || isWarehouseOperator();
-      allow create, update: if isSelf(userId) || isAdminOrSubAdmin() || isWarehouseOperator();
-      allow delete: if isSelf(userId) || isAdminOrSubAdmin();
+      allow read: if isSelf(userId) || isAdminOrSubAdmin() || isWarehouseOperator() || canPartnerManageUser(userId);
+      allow create, update: if isSelf(userId) || isAdminOrSubAdmin() || isWarehouseOperator() || canPartnerManageUser(userId);
+      allow delete: if isSelf(userId) || isAdminOrSubAdmin() || canPartnerManageUser(userId);
     }
 
     // ---- ALL USER SUBCOLLECTIONS (inventory, invoices, requests, logs, pricing, etc.) ----
@@ -339,8 +366,21 @@ service cloud.firestore {
     }
 
     // ---- EXTERNAL INVOICES (Admin Invoice Management) ----
+    // Warehouse camera sessions (Admin SDK primary; client/partner rules for isolation).
+    match /warehouseCameraSessions/{sessionId} {
+      allow read: if isAdminOrSubAdmin() ||
+        (signedIn() && resource.data.clientUserId == request.auth.uid) ||
+        (isPartnerOrgOperator() && resource.data.organizationId == partnerOrgId()) ||
+        isWarehouseOperator();
+      allow create, update: if isAdminOrSubAdmin() || isWarehouseOperator();
+      allow delete: if isAdminOrSubAdmin();
+    }
+
     match /external_invoices/{invoiceId} {
-      allow read, write: if isAdminOrSubAdmin();
+      allow read, write: if isAdminOrSubAdmin() ||
+        (isPartnerOrgOperator() && resource.data.organizationId == partnerOrgId());
+      allow create: if isAdminOrSubAdmin() ||
+        (isPartnerOrgOperator() && request.resource.data.organizationId == partnerOrgId());
     }
     match /external_invoice_delete_logs/{logId} {
       allow read, write: if isAdminOrSubAdmin();

@@ -39,6 +39,9 @@ export async function POST(request: NextRequest) {
     const col = adminDb().collection("users").doc(uid).collection("shipstationConnections");
     const existing = await col.where("apiKey", "==", apiKey).limit(1).get();
 
+    const { fetchOrganizationIdForUserAdmin } = await import("@/lib/organization-tenancy");
+    const organizationId = await fetchOrganizationIdForUserAdmin(uid);
+
     let connectionId: string;
     if (!existing.empty) {
       connectionId = existing.docs[0].id;
@@ -47,6 +50,7 @@ export async function POST(request: NextRequest) {
           apiKey,
           apiSecret,
           accountLabel,
+          organizationId,
           updatedAt: adminFieldValue().serverTimestamp(),
         },
         { merge: true }
@@ -56,6 +60,7 @@ export async function POST(request: NextRequest) {
         apiKey,
         apiSecret,
         accountLabel,
+        organizationId,
         connectedAt: adminFieldValue().serverTimestamp(),
         updatedAt: adminFieldValue().serverTimestamp(),
       });

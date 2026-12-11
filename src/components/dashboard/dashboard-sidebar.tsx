@@ -62,6 +62,7 @@ import {
   hasAnyIntegrationPlatformAccess,
 } from "@/lib/integration-permissions";
 import { brandLogoSrc } from "@/components/logo";
+import { useOrganization } from "@/hooks/use-organization";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { findDefaultWarehouseLocationIdInList } from "@/lib/default-warehouse";
@@ -109,6 +110,9 @@ export function DashboardSidebar() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { userProfile } = useAuth();
+  const { appName, logoUrl } = useOrganization();
+  const sidebarLogoSrc = logoUrl || brandLogoSrc;
+  const sidebarLogoAlt = appName || "PrepCorex";
   const { setOpenMobile, isMobile } = useSidebar();
   const { managedUsers } = useManagedUsers();
   const {
@@ -823,8 +827,8 @@ export function DashboardSidebar() {
         <div className="flex items-center justify-between gap-3 px-3 py-3">
           <div className="flex min-w-0 flex-1 flex-col gap-2 pr-1">
             <img
-              src={brandLogoSrc}
-              alt="PrepCorex"
+              src={sidebarLogoSrc}
+              alt={sidebarLogoAlt}
               className="h-auto w-full max-h-[5.5rem] object-contain object-left sm:max-h-28"
               width={418}
               height={100}

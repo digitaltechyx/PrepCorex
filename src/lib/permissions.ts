@@ -116,12 +116,58 @@ export function hasAllRoles(userProfile: UserProfile | null | undefined, ...role
 /**
  * White-label partner operators (not end clients of that org).
  * They are provisioned by PrepCorex admin and should not be forced through client MSA.
+ * Never platform admin/sub_admin — scoped by organizationId in rules + queries.
  */
 export function isPartnerOrganizationOperator(
   userProfile: UserProfile | null | undefined
 ): boolean {
   const role = userProfile?.organizationRole;
   return role === "org_owner" || role === "org_admin" || role === "org_staff";
+}
+
+/** Platform PrepCorex staff (global admin / sub_admin roles). */
+export function isPlatformStaff(userProfile: UserProfile | null | undefined): boolean {
+  return hasRole(userProfile, "admin") || hasRole(userProfile, "sub_admin");
+}
+
+/**
+ * Access to /admin/dashboard shell.
+ * Partner operators use feature grants + org role — never elevated to platform admin.
+ */
+export function canAccessAdminArea(userProfile: UserProfile | null | undefined): boolean {
+  if (!userProfile) return false;
+  if (isPlatformStaff(userProfile)) return true;
+  if (isPartnerOrganizationOperator(userProfile) && hasFeature(userProfile, "admin_dashboard")) {
+    return true;
+  }
+  return hasFeature(userProfile, "admin_dashboard");
+}
+
+/**
+ * Host tenancy check after login.
+ * Master hosts: platform staff + PrepCorex/legacy users only.
+ * Partner hosts: matching organizationId (platform staff may sign in for support).
+ */
+export function userMatchesHostOrganization(
+  userProfile: UserProfile | null | undefined,
+  hostOrganizationId: string | null | undefined,
+  opts?: { hostIsMaster?: boolean }
+): boolean {
+  if (!userProfile) return false;
+  const userOrg = String(userProfile.organizationId || "").trim();
+  if (opts?.hostIsMaster) {
+    if (isPlatformStaff(userProfile)) return true;
+    return !userOrg || userOrg === "prepcorex";
+  }
+  if (isPlatformStaff(userProfile)) return true;
+  const hostOrg = String(hostOrganizationId || "").trim();
+  if (!hostOrg) return false;
+  if (userOrg === hostOrg) return true;
+  // Agency co-manage: PrepCorex staff assigned to this partner org.
+  const agencyOrgs = Array.isArray(userProfile.agencyOrgIds)
+    ? userProfile.agencyOrgIds.map((id) => String(id || "").trim()).filter(Boolean)
+    : [];
+  return agencyOrgs.includes(hostOrg);
 }
 
 /**

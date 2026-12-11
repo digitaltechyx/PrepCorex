@@ -22,6 +22,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
+import { useOrganization } from "@/hooks/use-organization";
 import { auth, db } from "@/lib/firebase";
 import { findDefaultWarehouseLocationId } from "@/lib/default-warehouse";
 import { Logo } from "@/components/logo";
@@ -37,6 +38,8 @@ import { sendUserVerificationEmail } from "@/lib/email-verification";
 import type { PlatformDocumentSlug, PlatformDocumentSummary } from "@/lib/platform-documents-types";
 import { PLATFORM_DOCUMENT_LABELS } from "@/lib/platform-documents-types";
 import { DEFAULT_PRICING_PROFILE_ID } from "@/lib/pricing-profiles";
+import { MASTER_ORGANIZATION_ID } from "@/lib/organization-constants";
+import type { UserFeature } from "@/types";
 
 const REGISTRATION_DOCUMENT_SLUGS = ["terms", "privacy"] as const satisfies readonly PlatformDocumentSlug[];
 
@@ -72,6 +75,14 @@ function DocumentViewLink({ slug, label }: { slug: PlatformDocumentSlug; label: 
 export default function RegisterPage() {
   const router = useRouter();
   const { toast } = useToast();
+  const {
+    organization,
+    loading: orgLoading,
+    unresolved,
+    unresolvedReason,
+    appName,
+    isMaster,
+  } = useOrganization();
   const [isLoading, setIsLoading] = useState(false);
   const [documentVersions, setDocumentVersions] = useState<
     Partial<Record<PlatformDocumentSlug, number>>
@@ -114,6 +125,14 @@ export default function RegisterPage() {
   });
 
   async function onSubmit(values: z.infer<typeof formSchema>) {
+    if (unresolved || !organization) {
+      toast({
+        variant: "destructive",
+        title: "Registration unavailable",
+        description: "This domain is not linked to an organization.",
+      });
+      return;
+    }
     setIsLoading(true);
     try {
       let referredByAgentId: string | null = null;
@@ -196,6 +215,20 @@ export default function RegisterPage() {
           documents: acceptedDocuments,
         },
       };
+
+      // Bind self-serve signup to the host organization (partner clients → org_client).
+      if (!organization.isMaster && organization.id !== MASTER_ORGANIZATION_ID) {
+        userData.organizationId = organization.id;
+        userData.organizationRole = "org_client";
+        const allowed = Array.isArray(organization.allowedFeatures)
+          ? (organization.allowedFeatures as UserFeature[])
+          : [];
+        userData.organizationAllowedFeatures = allowed;
+        userData.organizationWarehouseOpsEnabled = Boolean(organization.warehouseOpsEnabled);
+      } else {
+        userData.organizationId = MASTER_ORGANIZATION_ID;
+        userData.organizationRole = "org_client";
+      }
 
       if (values.referralCode && values.referralCode.trim() !== "" && referredByAgentId) {
         userData.referredBy = values.referralCode.trim().toUpperCase();
@@ -304,6 +337,31 @@ export default function RegisterPage() {
     }
   }
 
+  if (orgLoading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center">
+        <Loader2 className="h-10 w-10 animate-spin text-primary" />
+      </div>
+    );
+  }
+
+  if (unresolved) {
+    const reasonLabel =
+      unresolvedReason === "suspended"
+        ? "This organization is suspended."
+        : unresolvedReason === "unavailable"
+          ? "This domain is not ready yet."
+          : "This domain is not linked to an organization.";
+    return (
+      <div className="flex min-h-screen items-center justify-center p-6">
+        <div className="mx-auto max-w-md space-y-3 text-center">
+          <h1 className="text-2xl font-bold font-headline">Registration unavailable</h1>
+          <p className="text-sm text-muted-foreground">{reasonLabel}</p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="w-full min-h-screen relative">
       <div className="absolute inset-0 bg-gradient-to-br from-indigo-50 via-purple-50 to-pink-50 dark:from-indigo-950 dark:via-purple-950 dark:to-pink-950 -z-10">
@@ -323,7 +381,9 @@ export default function RegisterPage() {
             <Logo variant="auth" />
             <h1 className="text-3xl font-bold font-headline mt-4">Create Your Account</h1>
             <p className="text-balance text-muted-foreground">
-              Register your company to access the PrepCorex client portal
+              {isMaster
+                ? "Register your company to access the PrepCorex client portal"
+                : `Register your company to access the ${appName} client portal`}
             </p>
           </div>
           <Form {...form}>

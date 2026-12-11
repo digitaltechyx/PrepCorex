@@ -9,13 +9,14 @@ import {
 import { appendOrganizationAuditEvent } from "@/lib/organization-audit-server";
 import {
   clampFeaturesToPack,
-  packCeilingFieldsFromOrganization,
+  getPartnerOperatorFeaturesForPack,
+  packCeilingFieldsForMember,
 } from "@/lib/organization-feature-pack";
 import { getDefaultFeaturesForRole } from "@/lib/permissions";
 import { DEFAULT_PRICING_PROFILE_ID } from "@/lib/pricing-profiles";
 import { buildUserUniqueFieldKeys } from "@/lib/user-unique-fields";
 import { claimUserFieldUniques } from "@/lib/user-uniqueness-server";
-import type { Organization, OrganizationMemberRole, UserFeature } from "@/types";
+import type { Organization, OrganizationFeaturePack, OrganizationMemberRole, UserFeature } from "@/types";
 
 export const dynamic = "force-dynamic";
 
@@ -155,9 +156,23 @@ export async function POST(
       throw e;
     }
 
-    const ceiling = packCeilingFieldsFromOrganization(org);
-    const defaultFeatures = getDefaultFeaturesForRole("user");
-    const features = clampFeaturesToPack(defaultFeatures, org.featurePack, {
+    const isOperator =
+      organizationRole === "org_owner" ||
+      organizationRole === "org_admin" ||
+      organizationRole === "org_staff";
+
+    const ceiling = packCeilingFieldsForMember(org, organizationRole);
+    const operatorFeatures = isOperator
+      ? getPartnerOperatorFeaturesForPack(org.featurePack)
+      : [];
+    const defaultFeatures = isOperator
+      ? operatorFeatures
+      : getDefaultFeaturesForRole("user");
+    const packForClamp: OrganizationFeaturePack = {
+      ...(org.featurePack || { allowedFeatures: [], warehouseOpsEnabled: false }),
+      allowedFeatures: ceiling.organizationAllowedFeatures || org.featurePack?.allowedFeatures || [],
+    };
+    const features = clampFeaturesToPack(defaultFeatures, packForClamp, {
       isMaster: Boolean(org.isMaster),
     }) as UserFeature[];
 
@@ -185,6 +200,7 @@ export async function POST(
       state: String(body.state || "").trim() || null,
       country: String(body.country || "").trim() || "USA",
       zipCode: String(body.zipCode || "").trim() || null,
+      // Never grant global admin/sub_admin to partner accounts.
       role: "user",
       roles: ["user"],
       features,
@@ -200,11 +216,7 @@ export async function POST(
       createdBy: decoded.uid,
     };
     // Partner operators are admin-provisioned — skip client MSA / services wizard.
-    if (
-      organizationRole === "org_owner" ||
-      organizationRole === "org_admin" ||
-      organizationRole === "org_staff"
-    ) {
+    if (isOperator) {
       profile.accountActivatedAt = FieldValue.serverTimestamp();
       profile.onboardingProfileCompletedAt = FieldValue.serverTimestamp();
     }

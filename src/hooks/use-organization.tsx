@@ -9,7 +9,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { OrganizationBranding } from "@/types";
+import type { OrganizationBranding, UserFeature } from "@/types";
 import { applyOrganizationTheme, resolveAppDisplayName } from "@/lib/organization-branding";
 
 export type ClientOrganization = {
@@ -22,12 +22,15 @@ export type ClientOrganization = {
   isMaster: boolean;
   branding: OrganizationBranding | null;
   warehouseOpsEnabled: boolean;
+  allowedFeatures: UserFeature[] | null;
   host: string;
 };
 
 type OrganizationContextValue = {
   organization: ClientOrganization | null;
   loading: boolean;
+  unresolved: boolean;
+  unresolvedReason: string | null;
   appName: string;
   logoUrl: string | null;
   loginTagline: string | null;
@@ -56,12 +59,15 @@ const MASTER_FALLBACK: ClientOrganization = {
     supportEmail: null,
   },
   warehouseOpsEnabled: true,
+  allowedFeatures: null,
   host: typeof window !== "undefined" ? window.location.hostname : "prepcorex.com",
 };
 
 export function OrganizationProvider({ children }: { children: ReactNode }) {
   const [organization, setOrganization] = useState<ClientOrganization | null>(null);
   const [loading, setLoading] = useState(true);
+  const [unresolved, setUnresolved] = useState(false);
+  const [unresolvedReason, setUnresolvedReason] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -70,11 +76,22 @@ export function OrganizationProvider({ children }: { children: ReactNode }) {
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.organization) {
         setOrganization(data.organization as ClientOrganization);
+        setUnresolved(false);
+        setUnresolvedReason(null);
+      } else if (res.status === 404) {
+        // Fail-closed: do not fall back to PrepCorex on unknown partner hosts.
+        setOrganization(null);
+        setUnresolved(true);
+        setUnresolvedReason(String(data.reason || "unknown_host"));
       } else {
         setOrganization(MASTER_FALLBACK);
+        setUnresolved(false);
+        setUnresolvedReason(null);
       }
     } catch {
       setOrganization(MASTER_FALLBACK);
+      setUnresolved(false);
+      setUnresolvedReason(null);
     } finally {
       setLoading(false);
     }
@@ -113,14 +130,16 @@ export function OrganizationProvider({ children }: { children: ReactNode }) {
     return {
       organization: org,
       loading,
+      unresolved,
+      unresolvedReason,
       appName: resolveAppDisplayName(org?.branding, org?.name),
       logoUrl: org?.branding?.logoUrl || null,
       loginTagline: org?.branding?.loginTagline || null,
       supportEmail: org?.branding?.supportEmail || null,
-      isMaster: org?.isMaster !== false,
+      isMaster: org?.isMaster !== false && !unresolved,
       refresh,
     };
-  }, [organization, loading, refresh]);
+  }, [organization, loading, unresolved, unresolvedReason, refresh]);
 
   return (
     <OrganizationContext.Provider value={value}>{children}</OrganizationContext.Provider>
@@ -133,6 +152,8 @@ export function useOrganization(): OrganizationContextValue {
     return {
       organization: MASTER_FALLBACK,
       loading: false,
+      unresolved: false,
+      unresolvedReason: null,
       appName: "PrepCorex",
       logoUrl: null,
       loginTagline: null,

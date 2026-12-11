@@ -1,0 +1,134 @@
+import { NextRequest, NextResponse } from "next/server";
+import { FieldValue } from "firebase-admin/firestore";
+import { verifyBearerToken } from "@/lib/api-admin-auth";
+import { adminDb } from "@/lib/firebase-admin";
+import { MASTER_ORGANIZATION_ID, ORGANIZATIONS_COLLECTION } from "@/lib/organization-constants";
+import { assertCanManageOrganization } from "@/lib/organization-access-server";
+import { appendOrganizationAuditEvent } from "@/lib/organization-audit-server";
+
+export const dynamic = "force-dynamic";
+
+/** Partner-safe org settings (branding). Pack / status / domain stay PrepCorex-only. */
+export async function GET(
+  _request: NextRequest,
+  context: { params: Promise<{ orgId: string }> }
+) {
+  try {
+    const decoded = await verifyBearerToken(_request);
+    const { orgId } = await context.params;
+    const organizationId = String(orgId || "").trim();
+    const access = await assertCanManageOrganization(decoded?.uid, organizationId);
+    if (!access.ok) {
+      return NextResponse.json({ error: access.error }, { status: access.status });
+    }
+
+    const snap = await adminDb().collection(ORGANIZATIONS_COLLECTION).doc(organizationId).get();
+    if (!snap.exists) {
+      return NextResponse.json({ error: "Organization not found." }, { status: 404 });
+    }
+    const data = snap.data() || {};
+    return NextResponse.json({
+      success: true,
+      organization: {
+        id: organizationId,
+        name: data.name || organizationId,
+        model: data.model || "subscription",
+        status: data.status || "draft",
+        primaryDomain: data.primaryDomain || null,
+        domainVerified: Boolean(data.domainVerified),
+        branding: data.branding || null,
+        stripeConnect: data.stripeConnect || null,
+        connectors: {
+          smtp: data.connectors?.smtp
+            ? {
+                enabled: Boolean(data.connectors.smtp.enabled),
+                host: data.connectors.smtp.host || "",
+                port: data.connectors.smtp.port || 587,
+                secure: Boolean(data.connectors.smtp.secure),
+                user: data.connectors.smtp.user || "",
+                fromEmail: data.connectors.smtp.fromEmail || "",
+                fromName: data.connectors.smtp.fromName || "",
+                hasPassword: Boolean(data.connectors.smtp.passwordEncrypted),
+              }
+            : null,
+          googleDrive: data.connectors?.googleDrive
+            ? {
+                connected: Boolean(data.connectors.googleDrive.refreshTokenEncrypted),
+                email: data.connectors.googleDrive.email || null,
+              }
+            : null,
+        },
+      },
+    });
+  } catch (e) {
+    return NextResponse.json(
+      { error: e instanceof Error ? e.message : "Failed to load settings" },
+      { status: 500 }
+    );
+  }
+}
+
+export async function PATCH(
+  request: NextRequest,
+  context: { params: Promise<{ orgId: string }> }
+) {
+  try {
+    const decoded = await verifyBearerToken(request);
+    const { orgId } = await context.params;
+    const organizationId = String(orgId || "").trim();
+    const access = await assertCanManageOrganization(decoded?.uid, organizationId);
+    if (!access.ok) {
+      return NextResponse.json({ error: access.error }, { status: access.status });
+    }
+    if (!organizationId || organizationId === MASTER_ORGANIZATION_ID) {
+      return NextResponse.json({ error: "Invalid organization." }, { status: 400 });
+    }
+
+    const body = await request.json().catch(() => ({}));
+    const brandingRaw = body.branding && typeof body.branding === "object" ? body.branding : null;
+    if (!brandingRaw) {
+      return NextResponse.json({ error: "branding is required." }, { status: 400 });
+    }
+
+    const branding = {
+      appName: brandingRaw.appName != null ? String(brandingRaw.appName).trim() || null : null,
+      logoUrl: brandingRaw.logoUrl != null ? String(brandingRaw.logoUrl).trim() || null : null,
+      faviconUrl:
+        brandingRaw.faviconUrl != null ? String(brandingRaw.faviconUrl).trim() || null : null,
+      primaryColor:
+        brandingRaw.primaryColor != null ? String(brandingRaw.primaryColor).trim() || null : null,
+      emailFromName:
+        brandingRaw.emailFromName != null ? String(brandingRaw.emailFromName).trim() || null : null,
+      loginTagline:
+        brandingRaw.loginTagline != null ? String(brandingRaw.loginTagline).trim() || null : null,
+      supportEmail:
+        brandingRaw.supportEmail != null ? String(brandingRaw.supportEmail).trim() || null : null,
+    };
+
+    await adminDb()
+      .collection(ORGANIZATIONS_COLLECTION)
+      .doc(organizationId)
+      .set(
+        {
+          branding,
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+    await appendOrganizationAuditEvent({
+      organizationId,
+      type: "org_branding_updated",
+      action: "update_branding",
+      description: "Updated organization branding",
+      actorUserId: access.uid,
+    });
+
+    return NextResponse.json({ success: true, branding });
+  } catch (e) {
+    return NextResponse.json(
+      { error: e instanceof Error ? e.message : "Failed to update settings" },
+      { status: 500 }
+    );
+  }
+}

@@ -111,7 +111,12 @@ function countPendingNotificationDocs(
   });
 }
 
-export function useAdminSidebarBadges(managedUsers: UserProfile[], enabled = true) {
+export function useAdminSidebarBadges(
+  managedUsers: UserProfile[],
+  enabled = true,
+  options?: { organizationId?: string | null }
+) {
+  const partnerOrgId = String(options?.organizationId || "").trim() || null;
   const [shipmentPendingCount, setShipmentPendingCount] = useState(0);
   const [inventoryPendingCount, setInventoryPendingCount] = useState(0);
   const [productReturnsPendingCount, setProductReturnsPendingCount] = useState(0);
@@ -215,64 +220,104 @@ export function useAdminSidebarBadges(managedUsers: UserProfile[], enabled = tru
     };
     recomputePendingRequestsCountRef.current = recomputePendingRequestsCount;
 
+    // Partner admins must constrain collectionGroups by organizationId or rules deny the query.
+    const orgEq = partnerOrgId
+      ? ([where("organizationId", "==", partnerOrgId)] as const)
+      : ([] as const);
+
     const shipmentQ = query(
       collectionGroup(db, "shipmentRequests"),
+      ...orgEq,
       where("status", "in", ["pending", "Pending"])
     );
     const inventoryQ = query(
       collectionGroup(db, "inventoryRequests"),
+      ...orgEq,
       where("status", "in", ["pending", "Pending"])
     );
     const returnsQ = query(
       collectionGroup(db, "productReturns"),
+      ...orgEq,
       where("status", "in", ["pending", "Pending"])
     );
     const deleteQ = query(
       collectionGroup(db, "deleteRequests"),
+      ...orgEq,
       where("status", "in", ["pending", "Pending"])
     );
-    const quarantineQ = query(
-      collection(db, "quarantineRequests"),
-      where("status", "in", ["pending", "Pending"])
-    );
+    const quarantineQ = partnerOrgId
+      ? query(
+          collection(db, "quarantineRequests"),
+          where("organizationId", "==", partnerOrgId),
+          where("status", "in", ["pending", "Pending"])
+        )
+      : query(
+          collection(db, "quarantineRequests"),
+          where("status", "in", ["pending", "Pending"])
+        );
     const labelRefundQ = query(
       collectionGroup(db, "labelRefundRequests"),
+      ...orgEq,
       where("status", "in", ["pending", "Pending"])
     );
     const actionableBatchStatuses = ["pending", "Pending", "partial", "Partial"];
     const inboundBatchesQ = query(
       collectionGroup(db, "inboundBatches"),
+      ...orgEq,
       where("status", "in", actionableBatchStatuses)
     );
     const disposeBatchesQ = query(
       collectionGroup(db, "disposeBatches"),
+      ...orgEq,
       where("status", "in", actionableBatchStatuses)
     );
     const walletTopupQ = query(
       collectionGroup(db, LABEL_WALLET_TOPUP_COLLECTION),
+      ...orgEq,
       where("status", "in", ["pending", "Pending"])
     );
     const apiFeeQ = query(
       collectionGroup(db, LABEL_API_FEE_PAYMENT_COLLECTION),
+      ...orgEq,
       where("status", "in", ["pending", "Pending"])
     );
     const documentsQ = query(
       collectionGroup(db, "documentRequests"),
+      ...orgEq,
       where("status", "in", ["pending", "Pending"])
     );
     const disposeQ = query(
       collectionGroup(db, "disposeRequests"),
+      ...orgEq,
       where("status", "in", ["pending", "Pending"])
     );
     const invoicesQ = query(
       collectionGroup(db, "invoices"),
+      ...orgEq,
       where("status", "in", ["pending", "Pending"])
     );
-    const labelsQ = collection(db, "uploadedPDFs");
-    const shopifyQ = query(collectionGroup(db, "shopifyOrders"));
-    const ebayQ = query(collectionGroup(db, "ebayOrders"));
-    const shopifyConnectionsQ = query(collectionGroup(db, "shopifyConnections"));
-    const ebayConnectionsQ = query(collectionGroup(db, "ebayConnections"));
+    // uploadedPDFs is platform-global; partners skip this listener (managed UID filter alone is unsafe).
+    const labelsQ = partnerOrgId
+      ? null
+      : collection(db, "uploadedPDFs");
+    const shopifyQ = partnerOrgId
+      ? query(collectionGroup(db, "shopifyOrders"), where("organizationId", "==", partnerOrgId))
+      : query(collectionGroup(db, "shopifyOrders"));
+    const ebayQ = partnerOrgId
+      ? query(collectionGroup(db, "ebayOrders"), where("organizationId", "==", partnerOrgId))
+      : query(collectionGroup(db, "ebayOrders"));
+    const shopifyConnectionsQ = partnerOrgId
+      ? query(
+          collectionGroup(db, "shopifyConnections"),
+          where("organizationId", "==", partnerOrgId)
+        )
+      : query(collectionGroup(db, "shopifyConnections"));
+    const ebayConnectionsQ = partnerOrgId
+      ? query(
+          collectionGroup(db, "ebayConnections"),
+          where("organizationId", "==", partnerOrgId)
+        )
+      : query(collectionGroup(db, "ebayConnections"));
 
     const recomputeMarketplaceCounts = () => {
       if (cancelled) return;
@@ -426,18 +471,22 @@ export function useAdminSidebarBadges(managedUsers: UserProfile[], enabled = tru
       },
       onListenerError("invoices")
     );
-    const unsub7 = onSnapshot(
-      labelsQ,
-      (snap) => {
-        if (cancelled) return;
-        const pending = snap.docs.filter((docSnap) => {
-          const status = docSnap.data().status;
-          return !status || status === "pending";
-        }).length;
-        setPendingLabelsCount(pending);
-      },
-      onListenerError("uploadedPDFs")
-    );
+    const unsub7 = labelsQ
+      ? onSnapshot(
+          labelsQ,
+          (snap) => {
+            if (cancelled) return;
+            const pending = snap.docs.filter((docSnap) => {
+              const status = docSnap.data().status;
+              return !status || status === "pending";
+            }).length;
+            setPendingLabelsCount(pending);
+          },
+          onListenerError("uploadedPDFs")
+        )
+      : () => {
+          setPendingLabelsCount(0);
+        };
     const unsubShopifyConnections = onSnapshot(
       shopifyConnectionsQ,
       (snap) => {
@@ -506,7 +555,7 @@ export function useAdminSidebarBadges(managedUsers: UserProfile[], enabled = tru
       unsub8();
       unsub9();
     };
-  }, [enabled, tabVisible]);
+  }, [enabled, tabVisible, partnerOrgId]);
 
   useEffect(() => {
     recomputeMarketplaceCountsRef.current();

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { adminDb } from "@/lib/firebase-admin";
 import { verifyBearerToken } from "@/lib/api-admin-auth";
 import { MASTER_ORGANIZATION_ID } from "@/lib/organization-constants";
+import { assertCanManageOrganization } from "@/lib/organization-access-server";
 import {
   disconnectOrganizationGoogleDrive,
   getOrganizationConnectors,
@@ -12,25 +12,18 @@ import { appendOrganizationAuditEvent } from "@/lib/organization-audit-server";
 
 export const dynamic = "force-dynamic";
 
-async function assertPlatformAdmin(uid: string): Promise<boolean> {
-  const snap = await adminDb().collection("users").doc(uid).get();
-  const data = snap.data() || {};
-  const role = String(data.role || "").toLowerCase();
-  const roles = Array.isArray(data.roles) ? data.roles.map((r: unknown) => String(r).toLowerCase()) : [];
-  return role === "admin" || roles.includes("admin");
-}
-
 export async function GET(
   _request: NextRequest,
   context: { params: Promise<{ orgId: string }> }
 ) {
   try {
     const decoded = await verifyBearerToken(_request);
-    if (!decoded?.uid || !(await assertPlatformAdmin(decoded.uid))) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-    }
     const { orgId } = await context.params;
     const organizationId = String(orgId || "").trim();
+    const access = await assertCanManageOrganization(decoded?.uid, organizationId);
+    if (!access.ok) {
+      return NextResponse.json({ error: access.error }, { status: access.status });
+    }
     if (!organizationId || organizationId === MASTER_ORGANIZATION_ID) {
       return NextResponse.json({ error: "Invalid organization." }, { status: 400 });
     }
@@ -50,11 +43,12 @@ export async function PUT(
 ) {
   try {
     const decoded = await verifyBearerToken(request);
-    if (!decoded?.uid || !(await assertPlatformAdmin(decoded.uid))) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-    }
     const { orgId } = await context.params;
     const organizationId = String(orgId || "").trim();
+    const access = await assertCanManageOrganization(decoded?.uid, organizationId);
+    if (!access.ok) {
+      return NextResponse.json({ error: access.error }, { status: access.status });
+    }
     if (!organizationId || organizationId === MASTER_ORGANIZATION_ID) {
       return NextResponse.json({ error: "Invalid organization." }, { status: 400 });
     }
@@ -73,14 +67,14 @@ export async function PUT(
         fromEmail: String(body.fromEmail || ""),
         fromName: String(body.fromName || ""),
         password: body.password != null ? String(body.password) : null,
-        actorUserId: decoded.uid,
+        actorUserId: access.uid,
       });
       await appendOrganizationAuditEvent({
         organizationId,
         type: "org_connectors_updated",
         action: "save_smtp",
         description: `SMTP connector ${smtp.enabled ? "enabled" : "disabled"}`,
-        actorUserId: decoded.uid,
+        actorUserId: access.uid,
       });
       return NextResponse.json({ success: true, smtp });
     }
@@ -101,7 +95,7 @@ export async function PUT(
         type: "org_connectors_updated",
         action: "disconnect_drive",
         description: "Google Drive disconnected",
-        actorUserId: decoded.uid,
+        actorUserId: access.uid,
       });
       return NextResponse.json({ success: true });
     }

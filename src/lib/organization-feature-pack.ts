@@ -22,7 +22,98 @@ import {
 import { OPS_FEATURES_CONFIG } from "@/lib/warehouse-ops-permissions";
 import { CSV_IMPORT_FEATURES_CONFIG } from "@/lib/csv-import-permissions";
 import { INTEGRATION_FEATURES_CONFIG } from "@/lib/integration-permissions";
-import type { Organization, OrganizationFeaturePack, UserFeature, UserProfile } from "@/types";
+import type {
+  Organization,
+  OrganizationFeaturePack,
+  OrganizationMemberRole,
+  UserFeature,
+  UserProfile,
+} from "@/types";
+
+/** Always granted to partner owners/admins/staff (still scoped by Firestore org rules). */
+export const PARTNER_OPERATOR_CORE_FEATURES: UserFeature[] = [
+  "admin_dashboard",
+  "manage_users",
+  "manage_notifications",
+];
+
+const ADMIN_FEATURE_SET = new Set<UserFeature>(
+  ADMIN_FEATURES_CONFIG.map((f) => f.value)
+);
+
+function uniqueFeatures(list: UserFeature[]): UserFeature[] {
+  return Array.from(new Set(list));
+}
+
+/**
+ * Partner-admin feature set derived from the sold pack.
+ * Never grants platform-only tooling; clamp stays within pack + core operator set.
+ */
+export function getPartnerOperatorFeaturesForPack(
+  pack: OrganizationFeaturePack | null | undefined
+): UserFeature[] {
+  const allowed = new Set<UserFeature>(pack?.allowedFeatures || []);
+  const out = new Set<UserFeature>(PARTNER_OPERATOR_CORE_FEATURES);
+
+  for (const f of ADMIN_FEATURE_SET) {
+    if (allowed.has(f)) out.add(f);
+  }
+
+  if (allowed.has("view_inventory") || allowed.has("create_shipment") || allowed.has("shipped_orders")) {
+    out.add("manage_inventory_admin");
+  }
+  if (allowed.has("view_invoices") || allowed.has("my_pricing")) {
+    out.add("manage_invoices");
+    out.add("manage_pricing");
+  }
+  if (allowed.has("client_documents")) {
+    out.add("manage_documents");
+  }
+  if (allowed.has("request_product_returns")) {
+    out.add("manage_product_returns");
+  }
+  if (allowed.has("disposed_inventory")) {
+    out.add("manage_dispose_requests");
+  }
+  if (allowed.has("manage_shopify_orders")) out.add("manage_shopify_orders");
+  if (allowed.has("manage_ebay_orders")) out.add("manage_ebay_orders");
+  if (allowed.has("manage_shipstation_orders")) out.add("manage_shipstation_orders");
+  if (allowed.has("manage_veeqo_orders")) out.add("manage_veeqo_orders");
+  if (allowed.has("manage_woocommerce_orders")) out.add("manage_woocommerce_orders");
+  if (allowed.has("manage_tiktok_orders")) out.add("manage_tiktok_orders");
+  if (allowed.has("manage_etsy_orders")) out.add("manage_etsy_orders");
+  if (allowed.has("manage_amazon_orders")) out.add("manage_amazon_orders");
+  if (allowed.has("manage_labels")) out.add("manage_labels");
+
+  return uniqueFeatures(Array.from(out));
+}
+
+export function isOrganizationOperatorRole(
+  role: OrganizationMemberRole | null | undefined
+): boolean {
+  return role === "org_owner" || role === "org_admin" || role === "org_staff";
+}
+
+/** Pack ceiling for a member — operators also get their admin feature allowlist. */
+export function packCeilingFieldsForMember(
+  org: Organization,
+  organizationRole: OrganizationMemberRole | null | undefined
+): {
+  organizationAllowedFeatures: UserFeature[] | null;
+  organizationWarehouseOpsEnabled: boolean | null;
+} {
+  const base = packCeilingFieldsFromOrganization(org);
+  if (!isOrganizationOperatorRole(organizationRole)) return base;
+  if (base.organizationAllowedFeatures == null) return base;
+  const operator = getPartnerOperatorFeaturesForPack(org.featurePack);
+  return {
+    ...base,
+    organizationAllowedFeatures: uniqueFeatures([
+      ...base.organizationAllowedFeatures,
+      ...operator,
+    ]),
+  };
+}
 
 export const PACK_FEATURE_OPTIONS: {
   value: UserFeature;
@@ -140,7 +231,6 @@ export async function syncOrganizationPackToMembers(
   const org = await getOrganization(id);
   if (!org) throw new Error("Organization not found.");
 
-  const ceiling = packCeilingFieldsFromOrganization(org);
   const snap = await getDocs(
     query(collection(db, "users"), where("organizationId", "==", id), limit(500))
   );
@@ -151,11 +241,16 @@ export async function syncOrganizationPackToMembers(
 
   for (const d of snap.docs) {
     const data = d.data() as UserProfile;
-    const nextFeatures = clampFeaturesToPack(data.features, org.featurePack, {
+    const memberCeiling = packCeilingFieldsForMember(org, data.organizationRole);
+    const packForClamp: OrganizationFeaturePack = {
+      ...(org.featurePack || defaultPartnerFeaturePack()),
+      allowedFeatures: memberCeiling.organizationAllowedFeatures || [],
+    };
+    const nextFeatures = clampFeaturesToPack(data.features, packForClamp, {
       isMaster: Boolean(org.isMaster),
     });
     batch.update(d.ref, {
-      ...ceiling,
+      ...memberCeiling,
       features: nextFeatures,
       updatedAt: serverTimestamp(),
     });

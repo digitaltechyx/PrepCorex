@@ -797,6 +797,7 @@ export function CreateOutboundInvoiceDialog({
         })),
       ];
       const subtotal = items.reduce((sum, item) => sum + item.amount, 0);
+      const { organizationIdFromProfile } = await import("@/lib/organization-tenancy");
       const invoiceDoc = applyClientInvoiceLifecycleFields({
         invoiceNumber,
         date: format(today, "MM/dd/yyyy"),
@@ -814,6 +815,7 @@ export function CreateOutboundInvoiceDialog({
         status: "pending" as const,
         createdAt: new Date(),
         userId: clientUser.uid,
+        organizationId: organizationIdFromProfile(clientUser),
         type: isMarketplace ? "marketplace" : "outbound",
         source: isMarketplace
           ? "admin_create_marketplace_invoice"

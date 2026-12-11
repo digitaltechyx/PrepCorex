@@ -59,9 +59,15 @@ import type { UserFeature } from "@/types";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { hasFeature, hasRole } from "@/lib/permissions";
+import {
+  hasFeature,
+  hasRole,
+  isPartnerOrganizationOperator,
+  isPlatformStaff,
+} from "@/lib/permissions";
 import { hasWarehouseOpsAccess } from "@/lib/warehouse-ops-permissions";
 import { brandLogoSrc } from "@/components/logo";
+import { useOrganization } from "@/hooks/use-organization";
 
 /** Sentinel url — Operations parent is a dropdown, not its own page. */
 const OPERATIONS_MENU_ROOT = "/__operations_menu__";
@@ -176,6 +182,10 @@ function isMoreChildPath(pathname: string | null): boolean {
 export function AdminSidebar() {
   const pathname = usePathname();
   const { userProfile } = useAuth();
+  const { appName, logoUrl } = useOrganization();
+  const sidebarLogoSrc = logoUrl || brandLogoSrc;
+  const sidebarLogoAlt = appName || "PrepCorex";
+  const isPartnerOp = isPartnerOrganizationOperator(userProfile);
   const { setOpenMobile, isMobile } = useSidebar();
   const [navSearch, setNavSearch] = useState("");
   const [operationsMenuOpen, setOperationsMenuOpen] = useState(() => isOperationsChildPath(pathname));
@@ -208,7 +218,7 @@ export function AdminSidebar() {
   }, [pathname]);
 
   // Use managed users so sub admin badge counts reflect only assigned users
-  const { managedUsers } = useManagedUsers();
+  const { managedUsers, isPartnerOperator } = useManagedUsers();
   const {
     pendingDocumentRequestsCount,
     pendingRequestsCount,
@@ -217,7 +227,9 @@ export function AdminSidebar() {
     pendingCommissionAgentsCount,
     unfulfilledShopifyOrdersCount,
     unfulfilledEbayOrdersCount,
-  } = useAdminSidebarBadges(managedUsers, Boolean(userProfile?.uid));
+  } = useAdminSidebarBadges(managedUsers, Boolean(userProfile?.uid), {
+    organizationId: isPartnerOperator ? userProfile?.organizationId : null,
+  });
   const {
     affiliateAttentionCount,
     pendingInvoicesCount: clientPendingInvoicesCount,
@@ -424,6 +436,14 @@ export function AdminSidebar() {
       adminOnly: true,
     },
     {
+      title: "Organization settings",
+      url: "/admin/dashboard/organization-settings",
+      icon: Building2,
+      color: "text-sky-700",
+      requiredFeature: "admin_dashboard" as const,
+      partnerOnly: true as const,
+    },
+    {
       title: "Integration",
       url: "/admin/dashboard/integrations",
       icon: Plug,
@@ -499,35 +519,34 @@ export function AdminSidebar() {
   // Filter menu items based on user's role and features
   const menuItems = allMenuItems.filter((item) => {
     if ((item as { warehouseOpsEntry?: boolean }).warehouseOpsEntry) {
-      return hasRole(userProfile, "admin") || hasWarehouseOpsAccess(userProfile);
+      return isPlatformStaff(userProfile) || hasWarehouseOpsAccess(userProfile);
     }
     const adminOnly = (item as { adminOnly?: boolean }).adminOnly;
+    // Platform-only surfaces stay on PrepCorex staff (not partner operators).
     if (adminOnly) return hasRole(userProfile, "admin");
 
-    const canAccessAdmin =
-      hasRole(userProfile, "admin") ||
-      hasRole(userProfile, "sub_admin") ||
-      (userProfile as any)?.features?.includes?.("admin_dashboard");
+    const partnerOnly = (item as { partnerOnly?: boolean }).partnerOnly;
+    if (partnerOnly) return isPartnerOp && hasFeature(userProfile, "admin_dashboard");
 
-    // Admin always sees all items
-    if (hasRole(userProfile, "admin") || ((userProfile as any)?.features?.includes?.("admin_dashboard") && !hasRole(userProfile, "sub_admin"))) {
-      return true;
-    }
     const anyOf = (item as { requiredFeaturesAnyOf?: readonly UserFeature[] }).requiredFeaturesAnyOf;
     const passesFeature = () => {
       if (anyOf?.length) return anyOf.some((f) => hasFeature(userProfile, f));
       return hasFeature(userProfile, (item as { requiredFeature: UserFeature }).requiredFeature);
     };
 
-    // Sub admin only sees items for which they have the required feature
-    if (hasRole(userProfile, "sub_admin")) {
+    // Full platform admin sees everything (non-adminOnly already passed).
+    if (hasRole(userProfile, "admin")) return true;
+
+    // Sub-admins, partner operators, and feature-gated staff: require explicit features.
+    if (hasRole(userProfile, "sub_admin") || isPartnerOp) {
       return passesFeature();
     }
-    return canAccessAdmin ? passesFeature() : false;
+
+    return passesFeature();
   });
 
-  // Check if user has other roles (client or commission agent) to show additional dashboard links
-  const hasUserRole = hasRole(userProfile, "user");
+  // Partner operators stay in admin shell — hide client/affiliate cross-links.
+  const hasUserRole = hasRole(userProfile, "user") && !isPartnerOp;
   const hasAgentRole = hasRole(userProfile, "commission_agent");
   const hasOtherRoles = hasUserRole || hasAgentRole;
 
@@ -799,8 +818,8 @@ export function AdminSidebar() {
         <div className="flex items-center justify-between gap-3 px-3 py-3">
           <div className="flex min-w-0 flex-1 pr-1">
             <img
-              src={brandLogoSrc}
-              alt="PrepCorex"
+              src={sidebarLogoSrc}
+              alt={sidebarLogoAlt}
               className="h-auto w-full max-h-[5.5rem] object-contain object-left sm:max-h-28"
               width={418}
               height={100}

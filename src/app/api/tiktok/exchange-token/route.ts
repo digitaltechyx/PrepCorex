@@ -107,6 +107,8 @@ export async function POST(request: NextRequest) {
     `TikTok Shop ${shopId.slice(-6)}`;
 
   const db = adminDb();
+  const { fetchOrganizationIdForUserAdmin } = await import("@/lib/organization-tenancy");
+  const organizationId = await fetchOrganizationIdForUserAdmin(uid);
   const col = db.collection("users").doc(uid).collection("tiktokConnections");
   const snapshot = await col.where("shopId", "==", shopId).limit(1).get();
   const connectedAt = new Date();
@@ -115,6 +117,7 @@ export async function POST(request: NextRequest) {
     shopName,
     shopCipher,
     region: primary?.region || tokenFields.sellerBaseRegion || null,
+    organizationId,
     ...tokenFields,
     connectedAt: { seconds: Math.floor(connectedAt.getTime() / 1000), nanoseconds: 0 },
   };
@@ -133,6 +136,7 @@ export async function POST(request: NextRequest) {
     userId: uid,
     connectionId,
     shopCipher,
+    organizationId,
     updatedAt: connectedAt.toISOString(),
   });
 

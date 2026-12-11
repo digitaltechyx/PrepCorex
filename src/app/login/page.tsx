@@ -54,7 +54,16 @@ function LoginPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { toast } = useToast();
-  const { appName, loginTagline, supportEmail, isMaster } = useOrganization();
+  const {
+    appName,
+    loginTagline,
+    supportEmail,
+    isMaster,
+    organization,
+    loading: orgLoading,
+    unresolved,
+    unresolvedReason,
+  } = useOrganization();
   const [isLoading, setIsLoading] = useState(false);
   const authBg = PlaceHolderImages.find(p => p.id === 'auth-background');
 
@@ -108,6 +117,24 @@ function LoginPageContent() {
             description: "Please confirm your email address before signing in.",
           });
           router.push(`/verify-email?email=${encodeURIComponent(values.email)}`);
+          return;
+        }
+
+        const { userMatchesHostOrganization } = await import("@/lib/permissions");
+        if (
+          unresolved ||
+          !userMatchesHostOrganization(userProfile, organization?.id, {
+            hostIsMaster: Boolean(organization?.isMaster || isMaster),
+          })
+        ) {
+          toast({
+            variant: "destructive",
+            title: "Wrong portal",
+            description: unresolved
+              ? "This domain is not available. Use your organization login URL."
+              : "This account does not belong to this organization. Sign in on your organization domain.",
+          });
+          await signOut(auth);
           return;
         }
         
@@ -170,6 +197,34 @@ function LoginPageContent() {
     } finally {
       setIsLoading(false);
     }
+  }
+
+  if (orgLoading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center">
+        <Loader2 className="h-10 w-10 animate-spin text-primary" />
+      </div>
+    );
+  }
+
+  if (unresolved) {
+    const reasonLabel =
+      unresolvedReason === "suspended"
+        ? "This organization is suspended."
+        : unresolvedReason === "unavailable"
+          ? "This domain is not ready yet."
+          : "This domain is not linked to an organization.";
+    return (
+      <div className="flex min-h-screen items-center justify-center p-6">
+        <div className="mx-auto max-w-md space-y-3 text-center">
+          <h1 className="text-2xl font-bold font-headline">Portal unavailable</h1>
+          <p className="text-sm text-muted-foreground">{reasonLabel}</p>
+          <p className="text-sm text-muted-foreground">
+            Contact your administrator for the correct login URL.
+          </p>
+        </div>
+      </div>
+    );
   }
 
   return (

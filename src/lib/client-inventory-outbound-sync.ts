@@ -623,6 +623,10 @@ export async function createOutboundRequestWithClientReserve(input: {
   const requestRef = doc(collection(db, `users/${input.clientUserId}/shipmentRequests`));
   let reservedProductIds: string[] = [];
   const reservedAt = Timestamp.now();
+  const { fetchOrganizationIdForUserClient } = await import("@/lib/organization-tenancy");
+  const organizationId =
+    String(input.requestData.organizationId || "").trim() ||
+    (await fetchOrganizationIdForUserClient(input.clientUserId));
 
   const shipmentsForHydrate = Array.isArray(input.requestData.shipments)
     ? (input.requestData.shipments as Array<Record<string, unknown>>)
@@ -681,6 +685,7 @@ export async function createOutboundRequestWithClientReserve(input: {
 
     const requestPayload: Record<string, unknown> = {
       ...input.requestData,
+      organizationId,
       status: input.requestData.status ?? "pending",
     };
 

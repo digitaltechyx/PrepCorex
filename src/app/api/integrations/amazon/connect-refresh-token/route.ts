@@ -87,6 +87,8 @@ export async function POST(request: NextRequest) {
     }
 
     const db = adminDb();
+    const { fetchOrganizationIdForUserAdmin } = await import("@/lib/organization-tenancy");
+    const organizationId = await fetchOrganizationIdForUserAdmin(uid);
     const col = db.collection("users").doc(uid).collection("amazonConnections");
     const snapshot = await col.limit(1).get();
 
@@ -96,6 +98,7 @@ export async function POST(request: NextRequest) {
       sellingPartnerId: sellingPartnerId || null,
       storeName: profile.storeName,
       businessName: profile.businessName,
+      organizationId,
       connectedAt: { seconds: Math.floor(now.getTime() / 1000), nanoseconds: 0 },
       expiresAt: {
         seconds: Math.floor(now.getTime() / 1000) + expiresIn,

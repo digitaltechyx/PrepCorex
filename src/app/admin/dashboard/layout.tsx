@@ -10,7 +10,7 @@ import {
   SidebarProvider,
   SidebarInset,
 } from "@/components/ui/sidebar";
-import { hasRole } from "@/lib/permissions";
+import { canAccessAdminArea, isPlatformStaff } from "@/lib/permissions";
 import { UserAuditActivityTracker } from "@/components/audit/user-audit-activity-tracker";
 import { LexiFloatingChat } from "@/components/admin/lexi/lexi-floating-chat";
 import { loginPathWithNext } from "@/lib/safe-redirect";
@@ -23,10 +23,7 @@ export default function AdminDashboardLayout({
   const { user, userProfile, loading } = useAuth();
   const router = useRouter();
   const [showProfile, setShowProfile] = useState(false);
-  const canAccessAdmin =
-    hasRole(userProfile, "admin") ||
-    hasRole(userProfile, "sub_admin") ||
-    (userProfile as any)?.features?.includes?.("admin_dashboard");
+  const canAccessAdmin = canAccessAdminArea(userProfile);
 
   const handleProfileClick = () => {
     setShowProfile(!showProfile);
@@ -75,7 +72,7 @@ export default function AdminDashboardLayout({
           </main>
         </SidebarInset>
       </div>
-      <LexiFloatingChat />
+      {isPlatformStaff(userProfile) ? <LexiFloatingChat /> : null}
     </SidebarProvider>
   );
 }

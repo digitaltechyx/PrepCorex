@@ -101,12 +101,15 @@ export async function POST(request: NextRequest) {
         : 47304000;
 
     const db = adminDb();
+    const { fetchOrganizationIdForUserAdmin } = await import("@/lib/organization-tenancy");
+    const organizationId = await fetchOrganizationIdForUserAdmin(uid);
     const col = db.collection("users").doc(uid).collection("ebayConnections");
     const snapshot = await col.limit(1).get();
 
     const docData = {
       accessToken,
       refreshToken: refreshToken || null,
+      organizationId,
       connectedAt: { seconds: Math.floor(now.getTime() / 1000), nanoseconds: 0 },
       expiresAt: { seconds: Math.floor(now.getTime() / 1000) + expiresIn, nanoseconds: 0 },
       refreshExpiresAt: {

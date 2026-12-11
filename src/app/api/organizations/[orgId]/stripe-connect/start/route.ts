@@ -1,18 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminDb } from "@/lib/firebase-admin";
 import { verifyBearerToken } from "@/lib/api-admin-auth";
+import { assertCanManageOrganization } from "@/lib/organization-access-server";
 import { startOrganizationStripeConnect } from "@/lib/stripe-connect-server";
 import { MASTER_ORGANIZATION_ID } from "@/lib/organization-constants";
 
 export const dynamic = "force-dynamic";
-
-async function assertPlatformAdmin(uid: string): Promise<boolean> {
-  const snap = await adminDb().collection("users").doc(uid).get();
-  const data = snap.data() || {};
-  const role = String(data.role || "").toLowerCase();
-  const roles = Array.isArray(data.roles) ? data.roles.map((r: unknown) => String(r).toLowerCase()) : [];
-  return role === "admin" || roles.includes("admin");
-}
 
 export async function POST(
   request: NextRequest,
@@ -20,15 +13,13 @@ export async function POST(
 ) {
   try {
     const decoded = await verifyBearerToken(request);
-    if (!decoded?.uid) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-    if (!(await assertPlatformAdmin(decoded.uid))) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-    }
-
     const { orgId } = await context.params;
     const organizationId = String(orgId || "").trim();
+    const access = await assertCanManageOrganization(decoded?.uid, organizationId);
+    if (!access.ok) {
+      return NextResponse.json({ error: access.error }, { status: access.status });
+    }
+
     if (!organizationId || organizationId === MASTER_ORGANIZATION_ID) {
       return NextResponse.json(
         { error: "Invalid organization for Stripe Connect." },
@@ -46,14 +37,22 @@ export async function POST(
       request.headers.get("origin") ||
       process.env.NEXT_PUBLIC_APP_URL ||
       "https://prepcorex.com";
-    const returnUrl = `${origin.replace(/\/$/, "")}/admin/dashboard/organizations?stripeConnect=return&orgId=${encodeURIComponent(organizationId)}`;
-    const refreshUrl = `${origin.replace(/\/$/, "")}/admin/dashboard/organizations?stripeConnect=refresh&orgId=${encodeURIComponent(organizationId)}`;
+    const settingsReturn =
+      access.role === "platform_admin"
+        ? `/admin/dashboard/organizations?stripeConnect=return&orgId=${encodeURIComponent(organizationId)}`
+        : `/admin/dashboard/organization-settings?stripeConnect=return`;
+    const settingsRefresh =
+      access.role === "platform_admin"
+        ? `/admin/dashboard/organizations?stripeConnect=refresh&orgId=${encodeURIComponent(organizationId)}`
+        : `/admin/dashboard/organization-settings?stripeConnect=refresh`;
+    const returnUrl = `${origin.replace(/\/$/, "")}${settingsReturn}`;
+    const refreshUrl = `${origin.replace(/\/$/, "")}${settingsRefresh}`;
 
     const result = await startOrganizationStripeConnect({
       organizationId,
       returnUrl,
       refreshUrl,
-      actorUserId: decoded.uid,
+      actorUserId: access.uid,
       businessName: typeof org.name === "string" ? org.name : null,
       email: typeof org.ownerEmail === "string" ? org.ownerEmail : null,
     });

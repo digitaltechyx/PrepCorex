@@ -284,6 +284,7 @@ export async function lexiCreateOutboundInvoiceOnClient(
   if (items.length === 0) throw new Error("Nothing to invoice for this outbound.");
 
   const subtotal = items.reduce((sum, item) => sum + item.amount, 0);
+  const { organizationIdFromProfile } = await import("@/lib/organization-tenancy");
   const invoiceDoc = applyClientInvoiceLifecycleFields({
     invoiceNumber,
     date: todayLabel,
@@ -301,6 +302,7 @@ export async function lexiCreateOutboundInvoiceOnClient(
     status: "pending" as const,
     createdAt: new Date(),
     userId: clientUser.uid,
+    organizationId: organizationIdFromProfile(clientUser),
     type: "outbound",
     source: "lexi_create_outbound_invoice",
     shipmentRequestId: payload.requestId,

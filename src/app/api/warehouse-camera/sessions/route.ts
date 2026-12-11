@@ -311,6 +311,8 @@ export async function POST(request: NextRequest) {
   const ref = adminDb().collection(WAREHOUSE_CAMERA_SESSIONS_COLLECTION).doc();
   const roomName = `prepcorex-${jobType}-${ref.id}`;
   const now = adminFieldValue().serverTimestamp();
+  const { fetchOrganizationIdForUserAdmin } = await import("@/lib/organization-tenancy");
+  const organizationId = await fetchOrganizationIdForUserAdmin(clientUserId);
   const importMimeType = fileImport
     ? String(body.mimeType || "video/webm").slice(0, 100)
     : null;
@@ -320,6 +322,7 @@ export async function POST(request: NextRequest) {
   const payload = {
     roomName,
     clientUserId,
+    organizationId,
     clientDisplayName: cleanCameraLabel(body.clientDisplayName, "Client"),
     inventoryRequestIds: jobType === "receive" ? inventoryRequestIds : [],
     shipmentRequestIds: jobType === "receive" || jobType === "return" ? [] : shipmentRequestIds,

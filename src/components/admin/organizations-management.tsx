@@ -337,6 +337,35 @@ export function OrganizationsManagement() {
     setCreateUserRole("org_owner");
   }
 
+  async function handleProvisionOperators(org: Organization) {
+    if (!user || saving || org.isMaster) return;
+    setSaving(true);
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch(
+        `/api/organizations/${encodeURIComponent(org.id)}/provision-operators`,
+        {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(String(data.error || "Failed to refresh operators"));
+      toast({
+        title: "Operators refreshed",
+        description: `Updated ${Number(data.updated) || 0} owner/admin/staff account(s) with partner-admin features.`,
+      });
+    } catch (e) {
+      toast({
+        variant: "destructive",
+        title: "Refresh failed",
+        description: e instanceof Error ? e.message : "Unknown error",
+      });
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function handleCreatePartnerUser() {
     if (!user || !createUserOrg || saving) return;
     if (!createUserName.trim() || !createUserEmail.trim() || createUserPassword.length < 6) {
@@ -921,6 +950,16 @@ export function OrganizationsManagement() {
                               >
                                 <UserPlus className="h-3.5 w-3.5 mr-1" />
                                 Create user
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="h-8"
+                                disabled={saving}
+                                onClick={() => void handleProvisionOperators(org)}
+                              >
+                                Refresh operators
                               </Button>
                               <Button
                                 type="button"

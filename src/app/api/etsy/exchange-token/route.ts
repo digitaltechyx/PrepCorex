@@ -144,6 +144,8 @@ export async function POST(request: NextRequest) {
   }
 
   const db = adminDb();
+  const { fetchOrganizationIdForUserAdmin } = await import("@/lib/organization-tenancy");
+  const organizationId = await fetchOrganizationIdForUserAdmin(uid);
   const col = db.collection("users").doc(uid).collection("etsyConnections");
   const snapshot = await col.where("shopId", "==", shopId).limit(1).get();
   const connectedAt = new Date();
@@ -151,6 +153,7 @@ export async function POST(request: NextRequest) {
     shopId,
     shopName,
     etsyUserId: userId || null,
+    organizationId,
     ...tokenFields,
     connectedAt: { seconds: Math.floor(connectedAt.getTime() / 1000), nanoseconds: 0 },
   };
@@ -168,6 +171,7 @@ export async function POST(request: NextRequest) {
     userId: uid,
     connectionId,
     shopName,
+    organizationId,
     updatedAt: connectedAt.toISOString(),
   });
 

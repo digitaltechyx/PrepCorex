@@ -285,8 +285,10 @@ function DocumentsPageContent() {
           : selectedDocumentType === "custom"
             ? CUSTOM_DOCUMENT_REQUEST_LABEL
             : "Fulfillment & Prep Services Agreement";
+      const { organizationIdFromProfile } = await import("@/lib/organization-tenancy");
       const requestData: any = {
         userId: userProfile.uid,
+        organizationId: organizationIdFromProfile(userProfile),
         documentType: documentTypeLabel,
         status: "pending",
         requestedAt: Timestamp.now(),

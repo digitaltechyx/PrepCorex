@@ -9,14 +9,26 @@ export const dynamic = "force-dynamic";
 /**
  * Public org branding for the current request host.
  * Cached server-side 5 min per host (see resolveOrganizationForHost).
+ * Fail-closed: unknown / suspended / unverified partner hosts do not fall back to PrepCorex.
  */
 export async function GET(request: NextRequest) {
   try {
     const host = readAppHostFromHeaders(request.headers);
-    const org = await resolveOrganizationForHost(host);
+    const result = await resolveOrganizationForHost(host);
+    if (!result.ok) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Organization unavailable for this domain.",
+          reason: result.reason,
+          host: result.host,
+        },
+        { status: 404 }
+      );
+    }
     return NextResponse.json({
       success: true,
-      organization: org,
+      organization: result.organization,
     });
   } catch (e) {
     return NextResponse.json(

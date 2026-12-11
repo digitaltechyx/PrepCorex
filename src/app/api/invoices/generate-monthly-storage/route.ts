@@ -24,13 +24,7 @@ function isAdminLikeUserDoc(data: any): boolean {
   const roles = Array.isArray(data.roles) ? data.roles.map((r: any) => String(r || "").trim().toLowerCase().replace(/[\s-]+/g, "_")) : [];
   if (roles.includes("admin") || roles.includes("sub_admin") || roles.includes("subadmin")) return true;
 
-  // features can be array or map
-  if (Array.isArray(data.features)) {
-    if (data.features.includes("admin_dashboard") || data.features.includes("manage_invoices") || data.features.includes("manage_users")) return true;
-  } else if (data.features && typeof data.features === "object") {
-    if (data.features.admin_dashboard === true || data.features.manage_invoices === true || data.features.manage_users === true) return true;
-  }
-
+  // Role-based only — do not elevate from UI feature flags (partner operators).
   return false;
 }
 

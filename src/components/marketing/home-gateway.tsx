@@ -10,21 +10,53 @@ import { MarketingLandingPage } from "@/components/marketing/marketing-landing-p
 
 export function HomeGateway() {
   const { user, loading, userProfile } = useAuth();
-  const { organization, loading: orgLoading, appName, isMaster } = useOrganization();
+  const {
+    organization,
+    loading: orgLoading,
+    appName,
+    isMaster,
+    unresolved,
+    unresolvedReason,
+  } = useOrganization();
   const router = useRouter();
 
   useEffect(() => {
-    if (loading || !user) return;
+    if (loading || orgLoading || unresolved || !user) return;
     router.replace(userProfile ? getPostLoginPath(userProfile) : "/login");
-  }, [loading, router, user, userProfile]);
+  }, [loading, orgLoading, unresolved, router, user, userProfile]);
 
   // Partner domains: no PrepCorex marketing site — login only.
   useEffect(() => {
-    if (loading || orgLoading || user) return;
+    if (loading || orgLoading || unresolved || user) return;
     if (organization && !isMaster) {
       router.replace("/login");
     }
-  }, [loading, orgLoading, user, organization, isMaster, router]);
+  }, [loading, orgLoading, unresolved, user, organization, isMaster, router]);
+
+  if (orgLoading) {
+    return (
+      <div className="flex min-h-screen w-full items-center justify-center bg-[#fffaf5]">
+        <Loader2 className="h-10 w-10 animate-spin text-primary" />
+      </div>
+    );
+  }
+
+  if (unresolved) {
+    const reasonLabel =
+      unresolvedReason === "suspended"
+        ? "This organization is suspended."
+        : unresolvedReason === "unavailable"
+          ? "This domain is not ready yet."
+          : "This domain is not linked to an organization.";
+    return (
+      <div className="flex min-h-screen w-full items-center justify-center bg-[#fffaf5] p-6">
+        <div className="mx-auto max-w-md space-y-3 text-center">
+          <h1 className="text-2xl font-semibold text-slate-900">Portal unavailable</h1>
+          <p className="text-sm text-slate-600">{reasonLabel}</p>
+        </div>
+      </div>
+    );
+  }
 
   if (user || (!isMaster && !orgLoading)) {
     return (
@@ -35,14 +67,6 @@ export function HomeGateway() {
             {user ? `Opening ${appName}…` : `Opening ${appName} login…`}
           </p>
         </div>
-      </div>
-    );
-  }
-
-  if (orgLoading) {
-    return (
-      <div className="flex min-h-screen w-full items-center justify-center bg-[#fffaf5]">
-        <Loader2 className="h-10 w-10 animate-spin text-primary" />
       </div>
     );
   }

@@ -804,6 +804,7 @@ export async function appendLinesToCrmOutboundDraft(input: {
     prepcorexClientUserId: clientUserId,
   });
 
+  const { organizationIdFromProfile } = await import("@/lib/organization-tenancy");
   const docRef = await addDoc(collection(db, "external_invoices"), {
     status: "draft",
     invoiceNumber,
@@ -831,6 +832,7 @@ export async function appendLinesToCrmOutboundDraft(input: {
     payments: [],
     billingSource: CRM_OUTBOUND_DRAFT_BILLING_SOURCE,
     consolidationKey,
+    organizationId: organizationIdFromProfile(input.clientUser),
     prepcorexClientUserId: clientUserId,
     prepcorexShippedIds: [...new Set((input.shippedIds || []).filter(Boolean))],
     prepcorexShipmentRequestIds: input.shipmentRequestId ? [input.shipmentRequestId] : [],

@@ -26,16 +26,8 @@ export function isAdminLikeUserDoc(data: FirebaseFirestore.DocumentData | undefi
   if (role === "admin" || role === "sub_admin" || role === "subadmin") return true;
   const roles = Array.isArray(data.roles) ? data.roles.map(normalizeRole) : [];
   if (roles.includes("admin") || roles.includes("sub_admin") || roles.includes("subadmin")) return true;
-  if (Array.isArray(data.features)) {
-    if (
-      data.features.includes("admin_dashboard") ||
-      data.features.includes("manage_invoices") ||
-      data.features.includes("manage_users") ||
-      data.features.includes("manage_quotes")
-    ) {
-      return true;
-    }
-  }
+  // Do NOT elevate from UI feature flags (admin_dashboard / manage_*).
+  // Partner org operators may hold those features without platform API access.
   return false;
 }
 

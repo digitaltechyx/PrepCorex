@@ -13,6 +13,7 @@ import {
   type WriteBatch,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import { fetchOrganizationIdForUserClient } from "@/lib/organization-tenancy";
 import type { InboundBatch, InboundBatchLine, InboundLoadContents, InboundShipmentType, InventoryRequest } from "@/types";
 import type { InboundBulkValidatedRow } from "@/lib/inbound-bulk-import";
 
@@ -146,10 +147,12 @@ export async function submitSingleInboundRequest(input: {
 }): Promise<{ batchId: null; requestIds: string[] }> {
   const line = input.line;
   const now = Timestamp.now();
+  const organizationId = await fetchOrganizationIdForUserClient(input.userId);
   // Tracking is attached after create via addInboundTracking API (Shippo status).
   const payload: Record<string, unknown> = {
     userId: input.userId,
     userName: input.userName || "Unknown User",
+    organizationId,
     inventoryType: line.inventoryType,
     productName: line.productName,
     quantity: line.quantity,
@@ -221,10 +224,12 @@ export async function submitInboundBatch(input: {
   const batchRef = doc(collection(db, inboundBatchesPath(input.userId)));
   const batchId = batchRef.id;
   const now = Timestamp.now();
+  const organizationId = await fetchOrganizationIdForUserClient(input.userId);
 
   await setDoc(batchRef, {
     userId: input.userId,
     userName: input.userName || "Unknown User",
+    organizationId,
     shipmentType: input.shipmentType ?? null,
     loadContents: input.loadContents ?? null,
     productNotes: input.productNotes?.trim() || null,
@@ -263,10 +268,11 @@ export async function submitInboundBatch(input: {
   }
 
   // Mirror each line to inventoryRequests so Warehouse Ops / receiving can see them.
-  const batchMeta: InboundBatch = {
+  const batchMeta: InboundBatch & { organizationId: string } = {
     id: batchId,
     userId: input.userId,
     userName: input.userName || "Unknown User",
+    organizationId,
     shipmentType: input.shipmentType,
     loadContents: input.loadContents,
     productNotes: input.productNotes?.trim(),
@@ -431,10 +437,14 @@ export async function ensureInventoryRequestForBatchLine(
       ? Timestamp.fromMillis(line.requestedAt.seconds * 1000)
       : Timestamp.now();
   const inboundTrackings = inboundTrackingsFromLine(line, userId, at);
+  const organizationId =
+    String((batch as { organizationId?: string }).organizationId || "").trim() ||
+    (await fetchOrganizationIdForUserClient(userId));
 
   const payload: Record<string, unknown> = {
     userId: batch.userId,
     userName: batch.userName,
+    organizationId,
     batchId: batch.id,
     batchLineId: line.id,
     inventoryType: line.inventoryType,

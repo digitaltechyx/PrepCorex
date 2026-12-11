@@ -135,12 +135,15 @@ export async function POST(request: NextRequest) {
     const accessToken = tokenFields.accessToken;
 
     const db = adminDb();
+    const { fetchOrganizationIdForUserAdmin } = await import("@/lib/organization-tenancy");
+    const organizationId = await fetchOrganizationIdForUserAdmin(uid);
     const col = db.collection("users").doc(uid).collection("shopifyConnections");
     const snapshot = await col.where("shop", "==", normalizedShop).limit(1).get();
     const connectedAt = new Date();
     const docData = {
       shop: normalizedShop,
       shopName: normalizedShop.replace(".myshopify.com", ""),
+      organizationId,
       ...tokenFields,
       connectedAt: { seconds: Math.floor(connectedAt.getTime() / 1000), nanoseconds: 0 },
     };
@@ -152,7 +155,7 @@ export async function POST(request: NextRequest) {
 
     // Map shop → userId for order webhooks
     const shopToUserRef = db.collection("shopifyShopToUser").doc(normalizedShop.replace(/\./g, "_"));
-    await shopToUserRef.set({ userId: uid });
+    await shopToUserRef.set({ userId: uid, organizationId });
 
     // Register inventory_levels/update webhook so Shopify → PrepCorex updates work without re-selecting
     const baseUrl =
