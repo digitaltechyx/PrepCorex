@@ -1,26 +1,67 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import "./globals.css";
 import { AuthProvider } from "@/hooks/use-auth";
 import { OrganizationProvider } from "@/hooks/use-organization";
 import { Toaster } from "@/components/ui/toaster";
 import { WhatsAppFloatingButton } from "@/components/whatsapp-floating-button";
 import { ViewAsClientProviders } from "@/components/admin/view-as-client-providers";
+import {
+  resolveAppDisplayName,
+  resolveFaviconUrl,
+} from "@/lib/organization-branding";
+import {
+  readAppHostFromHeaders,
+  resolveOrganizationForHost,
+} from "@/lib/organization-resolve-server";
 
-export const metadata: Metadata = {
-  title: "PrepCorex",
-  description: "Inventory Management System - Modern inventory management with real-time updates",
-  icons: {
-    icon: [
-      // Provide multiple size hints so browsers scale the SVG appropriately for tabs/shortcuts.
-      { url: "/PCX%20Testing-11.svg", type: "image/svg+xml", sizes: "16x16" },
-      { url: "/PCX%20Testing-11.svg", type: "image/svg+xml", sizes: "32x32" },
-      { url: "/PCX%20Testing-11.svg", type: "image/svg+xml", sizes: "64x64" },
-    ],
-    apple: "/PCX%20Testing-11.svg",
-    shortcut: "/PCX%20Testing-11.svg",
-  },
-  manifest: "/site.webmanifest",
+const PREPCOREX_ICONS: NonNullable<Metadata["icons"]> = {
+  icon: [
+    // Provide multiple size hints so browsers scale the SVG appropriately for tabs/shortcuts.
+    { url: "/PCX%20Testing-11.svg", type: "image/svg+xml", sizes: "16x16" },
+    { url: "/PCX%20Testing-11.svg", type: "image/svg+xml", sizes: "32x32" },
+    { url: "/PCX%20Testing-11.svg", type: "image/svg+xml", sizes: "64x64" },
+  ],
+  apple: "/PCX%20Testing-11.svg",
+  shortcut: "/PCX%20Testing-11.svg",
 };
+
+export async function generateMetadata(): Promise<Metadata> {
+  try {
+    const headerList = await headers();
+    const host = readAppHostFromHeaders(headerList);
+    const resolved = await resolveOrganizationForHost(host);
+    if (resolved.ok && !resolved.organization.isMaster) {
+      const org = resolved.organization;
+      const title = resolveAppDisplayName(org.branding, org.name);
+      const favicon = resolveFaviconUrl(org.branding);
+      return {
+        title,
+        description:
+          String(org.branding?.loginTagline || "").trim() ||
+          `${title} inventory management`,
+        icons: {
+          // Same-origin entry so Chrome picks partner branding; handler redirects to logo/favicon.
+          icon: [{ url: favicon || "/favicon.ico" }],
+          apple: favicon || "/favicon.ico",
+          shortcut: favicon || "/favicon.ico",
+        },
+        // Avoid serving the PrepCorex webmanifest name/icons on partner hosts.
+        manifest: undefined,
+      };
+    }
+  } catch (e) {
+    console.error("[layout] generateMetadata org resolve failed", e);
+  }
+
+  return {
+    title: "PrepCorex",
+    description:
+      "Inventory Management System - Modern inventory management with real-time updates",
+    icons: PREPCOREX_ICONS,
+    manifest: "/site.webmanifest",
+  };
+}
 
 export default function RootLayout({
   children,

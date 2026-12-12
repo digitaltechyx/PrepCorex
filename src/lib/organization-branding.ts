@@ -43,6 +43,43 @@ export function resolveAppDisplayName(branding: OrganizationBranding | null | un
   );
 }
 
+/** Prefer explicit favicon; fall back to logo so partner tabs are not PrepCorex. */
+export function resolveFaviconUrl(
+  branding: OrganizationBranding | null | undefined
+): string | null {
+  return (
+    String(branding?.faviconUrl || "").trim() ||
+    String(branding?.logoUrl || "").trim() ||
+    null
+  );
+}
+
+/** Update every browser icon link so Next.js metadata icons do not keep PrepCorex. */
+export function applyDocumentFavicon(url: string | null | undefined): void {
+  if (typeof document === "undefined") return;
+  const href = String(url || "").trim();
+  if (!href) return;
+
+  const selectors = [
+    "link[rel='icon']",
+    "link[rel='shortcut icon']",
+    "link[rel=\"shortcut icon\"]",
+    "link[rel='apple-touch-icon']",
+  ];
+  const existing = document.querySelectorAll(selectors.join(","));
+  if (existing.length > 0) {
+    existing.forEach((node) => {
+      (node as HTMLLinkElement).href = href;
+    });
+    return;
+  }
+
+  const link = document.createElement("link");
+  link.rel = "icon";
+  link.href = href;
+  document.head.appendChild(link);
+}
+
 export function resolveEmailFromName(branding: OrganizationBranding | null | undefined, fallbackName?: string | null): string {
   return (
     String(branding?.emailFromName || "").trim() ||

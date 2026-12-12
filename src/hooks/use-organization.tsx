@@ -10,7 +10,12 @@ import {
   type ReactNode,
 } from "react";
 import type { OrganizationBranding, UserFeature } from "@/types";
-import { applyOrganizationTheme, resolveAppDisplayName } from "@/lib/organization-branding";
+import {
+  applyDocumentFavicon,
+  applyOrganizationTheme,
+  resolveAppDisplayName,
+  resolveFaviconUrl,
+} from "@/lib/organization-branding";
 
 export type ClientOrganization = {
   id: string;
@@ -104,24 +109,16 @@ export function OrganizationProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!organization) return;
     const title = resolveAppDisplayName(organization.branding, organization.name);
-    if (typeof document !== "undefined") {
-      document.title = organization.isMaster ? document.title || title : title;
-      if (!organization.isMaster) {
-        document.title = title;
-      }
+    if (typeof document !== "undefined" && !organization.isMaster) {
+      document.title = title;
+    } else if (typeof document !== "undefined" && organization.isMaster && title) {
+      document.title = title;
     }
     applyOrganizationTheme(
       organization.isMaster ? null : organization.branding
     );
-    const favicon = organization.branding?.faviconUrl;
-    if (favicon && typeof document !== "undefined") {
-      let link = document.querySelector("link[rel='icon']") as HTMLLinkElement | null;
-      if (!link) {
-        link = document.createElement("link");
-        link.rel = "icon";
-        document.head.appendChild(link);
-      }
-      link.href = favicon;
+    if (!organization.isMaster) {
+      applyDocumentFavicon(resolveFaviconUrl(organization.branding));
     }
   }, [organization]);
 

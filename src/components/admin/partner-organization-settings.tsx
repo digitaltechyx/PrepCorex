@@ -281,7 +281,14 @@ export function PartnerOrganizationSettings() {
           </div>
           <div className="space-y-1.5">
             <Label>Favicon URL</Label>
-            <Input value={faviconUrl} onChange={(e) => setFaviconUrl(e.target.value)} />
+            <Input
+              value={faviconUrl}
+              onChange={(e) => setFaviconUrl(e.target.value)}
+              placeholder="Optional — uses logo if empty"
+            />
+            <p className="text-xs text-muted-foreground">
+              Browser tab icon. Leave blank to use the logo URL.
+            </p>
           </div>
           <div className="space-y-1.5">
             <Label>Primary color</Label>

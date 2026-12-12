@@ -408,6 +408,17 @@ export function OrganizationSetupWizard({
                 />
               </div>
               <div className="space-y-1.5">
+                <Label>Favicon URL (optional)</Label>
+                <Input
+                  value={draft.branding.faviconUrl || ""}
+                  onChange={(e) => patchBranding({ faviconUrl: e.target.value })}
+                  placeholder="https://…/favicon.ico — defaults to logo"
+                />
+                <p className="text-xs text-muted-foreground">
+                  Browser tab icon. If empty, the logo URL is used.
+                </p>
+              </div>
+              <div className="space-y-1.5">
                 <Label>Primary color (hex)</Label>
                 <div className="flex gap-2">
                   <Input
