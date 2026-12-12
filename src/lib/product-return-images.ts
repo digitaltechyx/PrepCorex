@@ -51,7 +51,7 @@ export async function uploadProductReturnImage(
     const raw = uploadErr instanceof Error ? uploadErr.message : String(uploadErr || "");
     if (/storage\/unauthorized|permission/i.test(raw)) {
       throw new Error(
-        "Could not upload this photo. Please use a smaller image (under 1 MB) and try again."
+        "Could not upload this photo (storage permission). Try another image or skip the photo."
       );
     }
     throw new Error("Could not upload the product photo. Please try another image.");
