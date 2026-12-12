@@ -7,7 +7,6 @@ import { useToast } from "@/hooks/use-toast";
 import { hasRole } from "@/lib/permissions";
 import {
   assignUserToOrganization,
-  createOrganization,
   defaultPartnerFeaturePack,
   ensureMasterOrganization,
   listOrganizations,
@@ -48,6 +47,14 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
   Building2,
   Loader2,
   Plus,
@@ -58,8 +65,14 @@ import {
   Cable,
   Users,
   ScrollText,
+  MoreHorizontal,
+  Wand2,
+  Ban,
+  CirclePause,
+  CircleCheck,
 } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
+import { OrganizationSetupWizard } from "@/components/admin/organization-setup-wizard";
 
 function statusBadge(status: OrganizationStatus) {
   if (status === "active") return "bg-emerald-100 text-emerald-900 border-emerald-200";
@@ -78,13 +91,9 @@ export function OrganizationsManagement() {
   const [stripeBusyOrgId, setStripeBusyOrgId] = useState<string | null>(null);
   const [orgs, setOrgs] = useState<Organization[]>([]);
 
-  const [createOpen, setCreateOpen] = useState(false);
-  const [name, setName] = useState("");
-  const [model, setModel] = useState<OrganizationModel>("subscription");
-  const [ownerEmail, setOwnerEmail] = useState("");
-  const [primaryDomain, setPrimaryDomain] = useState("");
-  const [warehouseOps, setWarehouseOps] = useState(false);
-  const [notes, setNotes] = useState("");
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [wizardMode, setWizardMode] = useState<"create" | "continue">("create");
+  const [wizardOrg, setWizardOrg] = useState<Organization | null>(null);
 
   const [assignOpen, setAssignOpen] = useState(false);
   const [assignOrgId, setAssignOrgId] = useState<string | null>(null);
@@ -252,35 +261,37 @@ export function OrganizationsManagement() {
     );
   }
 
-  async function handleCreate() {
-    if (!user || saving) return;
+  function openCreateWizard() {
+    setWizardMode("create");
+    setWizardOrg(null);
+    setWizardOpen(true);
+  }
+
+  function openContinueSetup(org: Organization) {
+    setWizardMode("continue");
+    setWizardOrg(org);
+    setWizardOpen(true);
+  }
+
+  async function handleStatusChange(org: Organization, status: OrganizationStatus) {
+    if (!user || saving || org.isMaster) return;
     setSaving(true);
     try {
-      const org = await createOrganization({
-        name,
-        model,
-        ownerEmail,
-        primaryDomain,
-        warehouseOpsEnabled: warehouseOps,
-        notes,
-        createdBy: user.uid,
-      });
+      await updateOrganization(org.id, { status });
       toast({
-        title: "Organization created",
-        description: `${org.name} is in Draft. Add domain DNS, then mark Active when ready.`,
+        title:
+          status === "active"
+            ? "Organization activated"
+            : status === "suspended"
+              ? "Organization blocked"
+              : "Organization set inactive (Draft)",
+        description: `${org.name} is now ${status}.`,
       });
-      setCreateOpen(false);
-      setName("");
-      setOwnerEmail("");
-      setPrimaryDomain("");
-      setWarehouseOps(false);
-      setNotes("");
-      setModel("subscription");
       await reload();
     } catch (e) {
       toast({
         variant: "destructive",
-        title: "Create failed",
+        title: "Status update failed",
         description: e instanceof Error ? e.message : "Please try again.",
       });
     } finally {
@@ -765,9 +776,8 @@ export function OrganizationsManagement() {
             White-label organizations
           </h1>
           <p className="text-sm text-muted-foreground mt-1 max-w-2xl">
-            Phase 1: create partner orgs, set model (Subscription / Agency), domain, and link users.
-            Branding, feature packs, and Stripe Connect onboarding. Partners always use their own
-            domain — PrepCorex.com stays the master product.
+            Use the setup wizard for partner go-live (domain, branding, owner). Admin actions
+            (activate / inactive / block) stay separate after setup. PrepCorex.com remains master.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -775,7 +785,7 @@ export function OrganizationsManagement() {
             {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
             <span className="ml-1.5">Refresh</span>
           </Button>
-          <Button type="button" size="sm" onClick={() => setCreateOpen(true)}>
+          <Button type="button" size="sm" onClick={openCreateWizard}>
             <Plus className="h-4 w-4 mr-1" />
             New organization
           </Button>
@@ -861,120 +871,116 @@ export function OrganizationsManagement() {
                       </td>
                       <td className="py-3 pr-0">
                         <div className="flex flex-wrap justify-end gap-1.5">
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            className="h-8"
-                            onClick={() => setEditOrg({ ...org })}
-                          >
-                            Edit
-                          </Button>
                           {!org.isMaster ? (
-                            <>
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                className="h-8"
-                                onClick={() => openPackEditor(org)}
-                              >
-                                <Package className="h-3.5 w-3.5 mr-1" />
-                                Pack
-                              </Button>
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                className="h-8"
-                                onClick={() => openConnectors(org)}
-                              >
-                                <Cable className="h-3.5 w-3.5 mr-1" />
-                                Connectors
-                              </Button>
-                              {org.model === "agency" ? (
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="outline"
-                                  className="h-8"
-                                  onClick={() => void openAgencyStaff(org)}
-                                >
-                                  <Users className="h-3.5 w-3.5 mr-1" />
-                                  Agency staff
-                                </Button>
-                              ) : null}
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="ghost"
-                                className="h-8"
-                                onClick={() => void openAuditLog(org)}
-                              >
-                                <ScrollText className="h-3.5 w-3.5 mr-1" />
-                                Audit
-                              </Button>
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                className="h-8"
-                                disabled={stripeBusyOrgId === org.id}
-                                onClick={() => void handleStripeConnect(org.id)}
-                              >
-                                {stripeBusyOrgId === org.id ? (
-                                  <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
-                                ) : (
-                                  <CreditCard className="h-3.5 w-3.5 mr-1" />
-                                )}
-                                {org.stripeConnect?.accountId ? "Continue Stripe" : "Connect Stripe"}
-                              </Button>
-                              {org.stripeConnect?.accountId ? (
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="ghost"
-                                  className="h-8"
-                                  disabled={stripeBusyOrgId === org.id}
-                                  onClick={() => void handleStripeRefresh(org.id)}
-                                >
-                                  Refresh Stripe
-                                </Button>
-                              ) : null}
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="default"
-                                className="h-8"
-                                onClick={() => openCreatePartnerUser(org)}
-                              >
-                                <UserPlus className="h-3.5 w-3.5 mr-1" />
-                                Create user
-                              </Button>
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                className="h-8"
-                                disabled={saving}
-                                onClick={() => void handleProvisionOperators(org)}
-                              >
-                                Refresh operators
-                              </Button>
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="secondary"
-                                className="h-8"
-                                onClick={() => {
-                                  setAssignOrgId(org.id);
-                                  setAssignOpen(true);
-                                }}
-                              >
-                                Link UID
-                              </Button>
-                            </>
+                            <Button
+                              type="button"
+                              size="sm"
+                              className="h-8"
+                              onClick={() => openContinueSetup(org)}
+                            >
+                              <Wand2 className="h-3.5 w-3.5 mr-1" />
+                              {org.status === "draft" ? "Continue setup" : "Setup"}
+                            </Button>
                           ) : null}
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button type="button" size="sm" variant="outline" className="h-8">
+                                <MoreHorizontal className="h-4 w-4 mr-1" />
+                                Admin
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" className="w-56">
+                              <DropdownMenuLabel>Admin only</DropdownMenuLabel>
+                              {!org.isMaster ? (
+                                <>
+                                  <DropdownMenuItem
+                                    disabled={saving || org.status === "active"}
+                                    onClick={() => void handleStatusChange(org, "active")}
+                                  >
+                                    <CircleCheck className="h-4 w-4 mr-2" />
+                                    Activate (go live)
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem
+                                    disabled={saving || org.status === "draft"}
+                                    onClick={() => void handleStatusChange(org, "draft")}
+                                  >
+                                    <CirclePause className="h-4 w-4 mr-2" />
+                                    Set inactive (Draft)
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem
+                                    disabled={saving || org.status === "suspended"}
+                                    onClick={() => void handleStatusChange(org, "suspended")}
+                                    className="text-destructive focus:text-destructive"
+                                  >
+                                    <Ban className="h-4 w-4 mr-2" />
+                                    Block (Suspended)
+                                  </DropdownMenuItem>
+                                  <DropdownMenuSeparator />
+                                </>
+                              ) : null}
+                              <DropdownMenuItem onClick={() => setEditOrg({ ...org })}>
+                                Edit details
+                              </DropdownMenuItem>
+                              {!org.isMaster ? (
+                                <>
+                                  <DropdownMenuItem onClick={() => openPackEditor(org)}>
+                                    <Package className="h-4 w-4 mr-2" />
+                                    Feature pack
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem onClick={() => openConnectors(org)}>
+                                    <Cable className="h-4 w-4 mr-2" />
+                                    Connectors
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem
+                                    disabled={stripeBusyOrgId === org.id}
+                                    onClick={() => void handleStripeConnect(org.id)}
+                                  >
+                                    <CreditCard className="h-4 w-4 mr-2" />
+                                    {org.stripeConnect?.accountId
+                                      ? "Continue Stripe"
+                                      : "Connect Stripe"}
+                                  </DropdownMenuItem>
+                                  {org.stripeConnect?.accountId ? (
+                                    <DropdownMenuItem
+                                      disabled={stripeBusyOrgId === org.id}
+                                      onClick={() => void handleStripeRefresh(org.id)}
+                                    >
+                                      Refresh Stripe
+                                    </DropdownMenuItem>
+                                  ) : null}
+                                  {org.model === "agency" ? (
+                                    <DropdownMenuItem onClick={() => void openAgencyStaff(org)}>
+                                      <Users className="h-4 w-4 mr-2" />
+                                      Agency staff
+                                    </DropdownMenuItem>
+                                  ) : null}
+                                  <DropdownMenuSeparator />
+                                  <DropdownMenuItem onClick={() => openCreatePartnerUser(org)}>
+                                    <UserPlus className="h-4 w-4 mr-2" />
+                                    Create user
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem
+                                    disabled={saving}
+                                    onClick={() => void handleProvisionOperators(org)}
+                                  >
+                                    Refresh operators
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem
+                                    onClick={() => {
+                                      setAssignOrgId(org.id);
+                                      setAssignOpen(true);
+                                    }}
+                                  >
+                                    Link UID
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem onClick={() => void openAuditLog(org)}>
+                                    <ScrollText className="h-4 w-4 mr-2" />
+                                    Audit log
+                                  </DropdownMenuItem>
+                                </>
+                              ) : null}
+                            </DropdownMenuContent>
+                          </DropdownMenu>
                         </div>
                       </td>
                     </tr>
@@ -986,84 +992,23 @@ export function OrganizationsManagement() {
         </CardContent>
       </Card>
 
-      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>New organization</DialogTitle>
-            <DialogDescription>
-              Creates a Draft partner. Domain + branding go-live checks come next.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3 py-1">
-            <div className="space-y-1.5">
-              <Label htmlFor="org-name">Company name</Label>
-              <Input
-                id="org-name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Partner Company LLC"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label>Model</Label>
-              <Select value={model} onValueChange={(v) => setModel(v as OrganizationModel)}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="subscription">Subscription (partner runs ops)</SelectItem>
-                  <SelectItem value="agency">Agency (PrepCorex can co-manage)</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="org-domain">Partner domain</Label>
-              <Input
-                id="org-domain"
-                value={primaryDomain}
-                onChange={(e) => setPrimaryDomain(e.target.value)}
-                placeholder="app.partnercompany.com"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="org-owner">Owner email</Label>
-              <Input
-                id="org-owner"
-                type="email"
-                value={ownerEmail}
-                onChange={(e) => setOwnerEmail(e.target.value)}
-                placeholder="owner@partnercompany.com"
-              />
-            </div>
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={warehouseOps}
-                onChange={(e) => setWarehouseOps(e.target.checked)}
-              />
-              Include Warehouse Ops in feature pack
-            </label>
-            <div className="space-y-1.5">
-              <Label htmlFor="org-notes">Notes</Label>
-              <Input
-                id="org-notes"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Internal notes"
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>
-              Cancel
-            </Button>
-            <Button type="button" disabled={saving || !name.trim()} onClick={() => void handleCreate()}>
-              {saving ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null}
-              Create
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <OrganizationSetupWizard
+        open={wizardOpen}
+        onOpenChange={setWizardOpen}
+        mode={wizardMode}
+        organization={wizardOrg}
+        user={user}
+        onComplete={async (org) => {
+          toast({
+            title: wizardMode === "create" ? "Organization created" : "Setup saved",
+            description:
+              org.status === "active"
+                ? `${org.name} is Active.`
+                : `${org.name} is Draft — activate from Admin when ready.`,
+          });
+          await reload();
+        }}
+      />
 
       <Dialog
         open={assignOpen}
