@@ -129,10 +129,8 @@ function LoginPageContent() {
         ) {
           toast({
             variant: "destructive",
-            title: "Wrong portal",
-            description: unresolved
-              ? "This domain is not available. Use your organization login URL."
-              : "This account does not belong to this organization. Sign in on your organization domain.",
+            title: "Login Failed",
+            description: "Incorrect email or password.",
           });
           await signOut(auth);
           return;

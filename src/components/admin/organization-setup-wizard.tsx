@@ -409,11 +409,25 @@ export function OrganizationSetupWizard({
               </div>
               <div className="space-y-1.5">
                 <Label>Primary color (hex)</Label>
-                <Input
-                  value={draft.branding.primaryColor || ""}
-                  onChange={(e) => patchBranding({ primaryColor: e.target.value })}
-                  placeholder="#0f2744"
-                />
+                <div className="flex gap-2">
+                  <Input
+                    value={draft.branding.primaryColor || ""}
+                    onChange={(e) => patchBranding({ primaryColor: e.target.value })}
+                    placeholder="#0f2744"
+                    className="font-mono"
+                  />
+                  <input
+                    type="color"
+                    aria-label="Pick primary color"
+                    className="h-10 w-12 cursor-pointer rounded border bg-transparent p-1"
+                    value={
+                      /^#[0-9A-Fa-f]{6}$/.test(draft.branding.primaryColor || "")
+                        ? (draft.branding.primaryColor as string)
+                        : "#0f2744"
+                    }
+                    onChange={(e) => patchBranding({ primaryColor: e.target.value })}
+                  />
+                </div>
               </div>
               <div className="space-y-1.5">
                 <Label>Login tagline</Label>
