@@ -5,7 +5,6 @@ import Image from "next/image";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import * as z from "zod";
-import { sendPasswordResetEmail } from "firebase/auth";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
@@ -21,7 +20,6 @@ import {
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
-import { auth } from "@/lib/firebase";
 import { Logo } from "@/components/logo";
 import { PlaceHolderImages } from "@/lib/placeholder-images";
 
@@ -73,78 +71,24 @@ function ForgotPasswordContent() {
       });
     };
 
-    const authErrorCode = (error: unknown) =>
-      error && typeof error === "object" && "code" in error
-        ? String((error as { code?: string }).code || "")
-        : "";
-
     try {
-      // Prefer the live app URL (must be in Firebase Authorized domains).
-      // Avoid preview/localhost origins — those often cause unauthorized-continue-uri.
-      const appUrl = (
-        process.env.NEXT_PUBLIC_APP_URL || "https://prepcorex.com"
-      ).replace(/\/$/, "");
-      const continueUrl = `${appUrl}/login`;
-
-      try {
-        await sendPasswordResetEmail(auth, email, {
-          url: continueUrl,
-          handleCodeInApp: false,
-        });
-      } catch (firstError: unknown) {
-        const firstCode = authErrorCode(firstError);
-        // Retry without continue URL if Firebase rejects the action link domain.
-        if (
-          firstCode === "auth/unauthorized-continue-uri" ||
-          firstCode === "auth/invalid-continue-uri" ||
-          firstCode === "auth/missing-continue-uri" ||
-          firstCode === "auth/unauthorized-domain"
-        ) {
-          console.warn(
-            "[forgot-password] continue URL rejected, retrying without actionCodeSettings",
-            firstCode,
-            continueUrl
-          );
-          await sendPasswordResetEmail(auth, email);
-        } else {
-          throw firstError;
-        }
+      const res = await fetch("/api/auth/forgot-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(String(data.error || "Unable to send reset email. Please try again."));
       }
-
       showSent();
     } catch (error: unknown) {
-      const code = authErrorCode(error);
-      console.error("[forgot-password] sendPasswordResetEmail failed", code, error);
-
-      // Same generic success for user-not-found (avoid email enumeration)
-      if (code === "auth/user-not-found" || code === "auth/invalid-email") {
-        showSent();
-        return;
-      }
-
-      let friendly = "Unable to send reset email. Please try again.";
-      if (code === "auth/too-many-requests") {
-        friendly = "Too many attempts. Please try again later.";
-      } else if (code === "auth/network-request-failed") {
-        friendly = "Network error. Check your connection and try again.";
-      } else if (
-        code === "auth/unauthorized-continue-uri" ||
-        code === "auth/invalid-continue-uri" ||
-        code === "auth/unauthorized-domain"
-      ) {
-        friendly =
-          "This site domain is not allowed for password reset. Add prepcorex.com under Firebase Authentication → Settings → Authorized domains.";
-      } else if (code === "auth/operation-not-allowed") {
-        friendly =
-          "Email/password sign-in is disabled in Firebase. Enable it under Authentication → Sign-in method.";
-      } else if (code) {
-        friendly = `Unable to send reset email (${code}). Please try again or contact support.`;
-      }
-
+      console.error("[forgot-password] API failed", error);
       toast({
         variant: "destructive",
         title: "Reset failed",
-        description: friendly,
+        description:
+          error instanceof Error ? error.message : "Unable to send reset email. Please try again.",
       });
     } finally {
       setIsLoading(false);

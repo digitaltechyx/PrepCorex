@@ -497,6 +497,7 @@ export type OrganizationAuditEventType =
   | "org_connectors_updated"
   | "org_stripe_updated"
   | "org_user_linked"
+  | "org_operators_provisioned"
   | "org_note";
 
 export interface OrganizationAuditEvent {

@@ -194,8 +194,11 @@ export function clampFeaturesToPack(
   if (pack.warehouseOpsEnabled === false) {
     for (const f of OPS_FEATURE_SET) allowed.delete(f);
   }
-  if (allowed.size === 0) return [];
-  return list.filter((f) => allowed.has(f));
+  // Keep partner owner/admin shell features even when the sold pack is client-focused.
+  const core = new Set<UserFeature>(PARTNER_OPERATOR_CORE_FEATURES);
+  const preservedCore = list.filter((f) => core.has(f));
+  if (allowed.size === 0) return uniqueFeatures(preservedCore);
+  return uniqueFeatures([...list.filter((f) => allowed.has(f)), ...preservedCore]);
 }
 
 export function packCeilingFieldsFromOrganization(org: Organization): {

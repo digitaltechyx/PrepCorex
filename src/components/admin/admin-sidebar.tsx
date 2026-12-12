@@ -88,6 +88,7 @@ const USERS_ACCESS_CHILD_PATHS = [
   "/admin/dashboard/affiliate-management",
   "/admin/dashboard/roles-permissions",
   "/admin/dashboard/organizations",
+  "/admin/dashboard/organization-settings",
   "/admin/dashboard/tracker-settings",
 ];
 
@@ -526,7 +527,8 @@ export function AdminSidebar() {
     if (adminOnly) return hasRole(userProfile, "admin");
 
     const partnerOnly = (item as { partnerOnly?: boolean }).partnerOnly;
-    if (partnerOnly) return isPartnerOp && hasFeature(userProfile, "admin_dashboard");
+    // Partner owners/admins/staff always see Organization settings (SMTP, branding, Stripe).
+    if (partnerOnly) return isPartnerOp;
 
     const anyOf = (item as { requiredFeaturesAnyOf?: readonly UserFeature[] }).requiredFeaturesAnyOf;
     const passesFeature = () => {
