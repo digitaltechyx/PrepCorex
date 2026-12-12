@@ -4,8 +4,15 @@ import {
   buildAccountApprovedEmail,
   buildWelcomeAccountEmail,
 } from "@/lib/account-email-templates";
-import { requireAdmin, verifyBearerToken } from "@/lib/api-admin-auth";
+import { requireAdminOrSameOrgOperator, verifyBearerToken } from "@/lib/api-admin-auth";
+import { requestOriginFromHost } from "@/lib/auth-action-link";
 import { adminDb } from "@/lib/firebase-admin";
+import { resolveAppDisplayName } from "@/lib/organization-branding";
+import { MASTER_ORGANIZATION_ID } from "@/lib/organization-constants";
+import {
+  readAppHostFromHeaders,
+  resolveOrganizationForHost,
+} from "@/lib/organization-resolve-server";
 import { getAppLoginUrl, sendTransactionalEmail } from "@/lib/smtp-send";
 
 export const dynamic = "force-dynamic";
@@ -14,6 +21,19 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
     const type = String(body.type || "").trim();
+
+    const host = readAppHostFromHeaders(request.headers);
+    const resolved = await resolveOrganizationForHost(host);
+    const origin = requestOriginFromHost(request, host || "prepcorex.com");
+    const brandName = resolved.ok
+      ? resolveAppDisplayName(resolved.organization.branding, resolved.organization.name)
+      : "PrepCorex";
+    const hostOrgId =
+      resolved.ok &&
+      !resolved.organization.isMaster &&
+      resolved.organization.id !== MASTER_ORGANIZATION_ID
+        ? resolved.organization.id
+        : null;
 
     if (type === "welcome") {
       const decoded = await verifyBearerToken(request);
@@ -48,22 +68,44 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: "Missing recipient email" }, { status: 400 });
       }
 
+      const userOrg = String(user.organizationId || "").trim();
+      const organizationId =
+        hostOrgId ||
+        (userOrg && userOrg !== MASTER_ORGANIZATION_ID ? userOrg : null);
+
       const mail = buildWelcomeAccountEmail({
         contactName,
         companyName,
-        loginUrl: getAppLoginUrl(),
+        loginUrl: `${origin}/login`,
+        brandName,
       });
-      await sendTransactionalEmail({ to, ...mail });
+      await sendTransactionalEmail({
+        to,
+        fromName: brandName,
+        organizationId,
+        appHost: host,
+        userId: decoded.uid,
+        ...mail,
+      });
       return NextResponse.json({ success: true });
     }
 
     if (type === "approved") {
-      const auth = await requireAdmin(request);
-      if (!auth.ok) {
-        return NextResponse.json({ error: auth.error }, { status: auth.status });
+      const userId = String(body.userId || "").trim();
+      if (userId) {
+        const auth = await requireAdminOrSameOrgOperator(request, userId);
+        if (!auth.ok) {
+          return NextResponse.json({ error: auth.error }, { status: auth.status });
+        }
+      } else {
+        // Legacy body without userId — platform admin only.
+        const { requireAdmin } = await import("@/lib/api-admin-auth");
+        const auth = await requireAdmin(request);
+        if (!auth.ok) {
+          return NextResponse.json({ error: auth.error }, { status: auth.status });
+        }
       }
 
-      const userId = String(body.userId || "").trim();
       const to = String(body.email || "").trim();
       const contactName = String(body.contactName || "there").trim();
       const companyName = String(body.companyName || "your company").trim();
@@ -72,12 +114,27 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: "Missing recipient email" }, { status: 400 });
       }
 
+      let organizationId = hostOrgId;
+      if (userId) {
+        const snap = await adminDb().collection("users").doc(userId).get();
+        const userOrg = String(snap.data()?.organizationId || "").trim();
+        if (userOrg && userOrg !== MASTER_ORGANIZATION_ID) organizationId = userOrg;
+      }
+
       const mail = buildAccountApprovedEmail({
         contactName,
         companyName,
-        loginUrl: getAppLoginUrl(),
+        loginUrl: hostOrgId ? `${origin}/login` : getAppLoginUrl(),
+        brandName,
       });
-      await sendTransactionalEmail({ to, ...mail });
+      await sendTransactionalEmail({
+        to,
+        fromName: brandName,
+        organizationId,
+        appHost: host,
+        userId: userId || null,
+        ...mail,
+      });
 
       if (userId) {
         await adminDb().collection("users").doc(userId).set(

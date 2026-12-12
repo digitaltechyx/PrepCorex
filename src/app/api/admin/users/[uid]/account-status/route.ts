@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireAdmin } from "@/lib/api-admin-auth";
+import { requireAdminOrSameOrgOperator } from "@/lib/api-admin-auth";
 import {
   applyClientAccountStatusAction,
   type ClientAccountStatusAction,
@@ -20,14 +20,14 @@ const ACTIONS: ClientAccountStatusAction[] = [
 ];
 
 export async function POST(request: NextRequest, context: RouteContext) {
-  const auth = await requireAdmin(request);
-  if (!auth.ok) {
-    return NextResponse.json({ error: auth.error }, { status: auth.status });
-  }
-
   const { uid } = await context.params;
   if (!uid?.trim()) {
     return NextResponse.json({ error: "User id is required." }, { status: 400 });
+  }
+
+  const auth = await requireAdminOrSameOrgOperator(request, uid.trim());
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
 
   let body: { action?: string };

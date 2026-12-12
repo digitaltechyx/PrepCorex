@@ -158,6 +158,83 @@ export async function requireAdmin(request: NextRequest) {
   }
 }
 
+function isPartnerManagerDoc(data: FirebaseFirestore.DocumentData | null | undefined): boolean {
+  if (!data || !isPartnerOrgOperatorDoc(data)) return false;
+  const orgRole = String(data.organizationRole || "").trim();
+  // Owners/admins may approve/lock clients; staff stays read/ops unless product expands later.
+  return orgRole === "org_owner" || orgRole === "org_admin";
+}
+
+/**
+ * Platform admin/sub_admin, or partner owner/admin managing a user in the same organization.
+ */
+export async function requireAdminOrSameOrgOperator(
+  request: NextRequest,
+  targetUid: string
+) {
+  const header = request.headers.get("authorization") || "";
+  if (!header.startsWith("Bearer ")) {
+    return { ok: false as const, status: 401, error: "Unauthorized" };
+  }
+
+  const token = header.slice("Bearer ".length).trim();
+  if (!token) {
+    return { ok: false as const, status: 401, error: "Unauthorized" };
+  }
+
+  const targetId = String(targetUid || "").trim();
+  if (!targetId) {
+    return { ok: false as const, status: 400, error: "User id is required." };
+  }
+
+  try {
+    const decoded = await adminAuth().verifyIdToken(token);
+    const uid = decoded?.uid;
+    if (!uid) {
+      return { ok: false as const, status: 401, error: "Unauthorized" };
+    }
+
+    const actorSnap = await adminDb().collection("users").doc(uid).get();
+    const actor = actorSnap.exists ? actorSnap.data() || null : null;
+    const actorName = String(actor?.name || actor?.email || decoded.name || decoded.email || "");
+
+    if (
+      isAdminLikeToken(decoded as Record<string, unknown>) ||
+      isAdminLikeUserDoc(actor)
+    ) {
+      return { ok: true as const, uid, name: actorName, scope: "platform" as const };
+    }
+
+    if (!isPartnerManagerDoc(actor)) {
+      return { ok: false as const, status: 403, error: "Forbidden" };
+    }
+
+    const actorOrg = String(actor?.organizationId || "").trim();
+    if (!actorOrg || actorOrg === "prepcorex") {
+      return { ok: false as const, status: 403, error: "Forbidden" };
+    }
+
+    const targetSnap = await adminDb().collection("users").doc(targetId).get();
+    if (!targetSnap.exists) {
+      return { ok: false as const, status: 404, error: "User not found." };
+    }
+    const target = targetSnap.data() || {};
+    const targetOrg = String(target.organizationId || "").trim();
+    if (!targetOrg || targetOrg !== actorOrg) {
+      return { ok: false as const, status: 403, error: "Forbidden" };
+    }
+
+    // Partners must not manage platform staff accounts even if org ids matched somehow.
+    if (isAdminLikeUserDoc(target)) {
+      return { ok: false as const, status: 403, error: "Forbidden" };
+    }
+
+    return { ok: true as const, uid, name: actorName, scope: "partner" as const };
+  } catch {
+    return { ok: false as const, status: 401, error: "Unauthorized" };
+  }
+}
+
 export async function verifyBearerToken(request: NextRequest) {
   const header = request.headers.get("authorization") || "";
   if (!header.startsWith("Bearer ")) return null;

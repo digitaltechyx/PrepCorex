@@ -1,4 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
+import {
+  requestOriginFromHost,
+  rewriteFirebaseAuthLinkToAppOrigin,
+} from "@/lib/auth-action-link";
 import { adminAuth, adminDb } from "@/lib/firebase-admin";
 import { MASTER_ORGANIZATION_ID } from "@/lib/organization-constants";
 import {
@@ -8,13 +12,6 @@ import {
 import { sendTransactionalEmail, friendlySmtpErrorMessage } from "@/lib/smtp-send";
 
 export const dynamic = "force-dynamic";
-
-function requestOrigin(request: NextRequest, host: string): string {
-  const proto =
-    request.headers.get("x-forwarded-proto") ||
-    (host.includes("localhost") ? "http" : "https");
-  return `${proto}://${host}`.replace(/\/$/, "");
-}
 
 /**
  * Partner-aware password reset.
@@ -68,15 +65,16 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const origin = requestOrigin(request, host || "prepcorex.com");
+    const origin = requestOriginFromHost(request, host || "prepcorex.com");
     const continueUrl = `${origin}/login`;
 
     let resetLink: string;
     try {
-      resetLink = await adminAuth().generatePasswordResetLink(email, {
+      const firebaseLink = await adminAuth().generatePasswordResetLink(email, {
         url: continueUrl,
         handleCodeInApp: false,
       });
+      resetLink = rewriteFirebaseAuthLinkToAppOrigin(firebaseLink, origin);
     } catch (e) {
       console.error("[forgot-password] generatePasswordResetLink failed", e);
       return NextResponse.json(

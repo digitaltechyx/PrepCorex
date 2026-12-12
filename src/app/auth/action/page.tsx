@@ -76,6 +76,9 @@ function safeContinuePath(continueUrl: string | null): string {
       return continueUrl;
     }
     const parsed = new URL(continueUrl);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return "/login";
+    }
     const appOrigin = (
       process.env.NEXT_PUBLIC_APP_URL || "https://prepcorex.com"
     ).replace(/\/$/, "");
@@ -87,9 +90,15 @@ function safeContinuePath(continueUrl: string | null): string {
     if (typeof window !== "undefined") {
       allowed.add(window.location.origin);
     }
+    const path = `${parsed.pathname}${parsed.search}${parsed.hash}` || "/login";
     if (allowed.has(parsed.origin)) {
-      return `${parsed.pathname}${parsed.search}${parsed.hash}` || "/login";
+      return path;
     }
+    // White-label: after oobCode succeeds, allow continue back to the partner host.
+    if (typeof window !== "undefined" && parsed.origin !== window.location.origin) {
+      return parsed.toString();
+    }
+    return path;
   } catch {
     // ignore
   }
@@ -200,7 +209,13 @@ function AuthActionContent() {
         title: "Password updated",
         description: "You can sign in with your new password.",
       });
-      setTimeout(() => router.replace(continuePath), 1200);
+      setTimeout(() => {
+        if (/^https?:\/\//i.test(continuePath)) {
+          window.location.assign(continuePath);
+        } else {
+          router.replace(continuePath);
+        }
+      }, 1200);
     } catch (error: unknown) {
       const code = authErrorCode(error);
       toast({
@@ -262,7 +277,11 @@ function AuthActionContent() {
                 Your password was updated. Redirecting you to sign in…
               </p>
               <Button asChild className="w-full">
-                <Link href={continuePath}>Continue to login</Link>
+                {/^https?:\/\//i.test(continuePath) ? (
+                  <a href={continuePath}>Continue to login</a>
+                ) : (
+                  <Link href={continuePath}>Continue to login</Link>
+                )}
               </Button>
             </div>
           ) : verifyDone ? (
@@ -273,7 +292,11 @@ function AuthActionContent() {
                   : "Your email was verified successfully."}
               </p>
               <Button asChild className="w-full">
-                <Link href={continuePath}>Continue to login</Link>
+                {/^https?:\/\//i.test(continuePath) ? (
+                  <a href={continuePath}>Continue to login</a>
+                ) : (
+                  <Link href={continuePath}>Continue to login</Link>
+                )}
               </Button>
             </div>
           ) : mode === "resetPassword" ? (

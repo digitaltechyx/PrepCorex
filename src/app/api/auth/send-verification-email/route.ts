@@ -1,17 +1,22 @@
 import { NextRequest, NextResponse } from "next/server";
 import { buildEmailVerificationEmail } from "@/lib/account-email-templates";
 import { verifyBearerToken } from "@/lib/api-admin-auth";
+import {
+  requestOriginFromHost,
+  rewriteFirebaseAuthLinkToAppOrigin,
+} from "@/lib/auth-action-link";
 import { adminAuth, adminDb } from "@/lib/firebase-admin";
+import { MASTER_ORGANIZATION_ID } from "@/lib/organization-constants";
+import {
+  readAppHostFromHeaders,
+  resolveOrganizationForHost,
+} from "@/lib/organization-resolve-server";
+import { resolveAppDisplayName } from "@/lib/organization-branding";
 import { friendlySmtpErrorMessage, sendTransactionalEmail } from "@/lib/smtp-send";
 
 export const dynamic = "force-dynamic";
 
 const RESEND_COOLDOWN_MS = 60 * 1000;
-
-function getEmailVerificationContinueUrl(): string {
-  const base = process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, "") || "";
-  return `${base}/login?verified=1`;
-}
 
 export async function POST(request: NextRequest) {
   try {
@@ -46,18 +51,39 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    const verificationUrl = await adminAuth().generateEmailVerificationLink(decoded.email, {
-      url: getEmailVerificationContinueUrl(),
+    const host = readAppHostFromHeaders(request.headers);
+    const resolved = await resolveOrganizationForHost(host);
+    const origin = requestOriginFromHost(request, host || "prepcorex.com");
+    const continueUrl = `${origin}/login?verified=1`;
+    const brandName = resolved.ok
+      ? resolveAppDisplayName(resolved.organization.branding, resolved.organization.name)
+      : "PrepCorex";
+    const organizationId =
+      resolved.ok &&
+      !resolved.organization.isMaster &&
+      resolved.organization.id !== MASTER_ORGANIZATION_ID
+        ? resolved.organization.id
+        : String(userData?.organizationId || "").trim() || null;
+    const partnerOrgId =
+      organizationId && organizationId !== MASTER_ORGANIZATION_ID ? organizationId : null;
+
+    const firebaseLink = await adminAuth().generateEmailVerificationLink(decoded.email, {
+      url: continueUrl,
+      handleCodeInApp: false,
     });
+    const verificationUrl = rewriteFirebaseAuthLinkToAppOrigin(firebaseLink, origin);
 
     const mail = buildEmailVerificationEmail({
       contactName: String(userData?.name || decoded.name || ""),
       verificationUrl,
+      brandName,
     });
 
     await sendTransactionalEmail({
       to: decoded.email,
-      fromName: "PrepCorex",
+      fromName: brandName,
+      organizationId: partnerOrgId,
+      appHost: host,
       ...mail,
     });
 

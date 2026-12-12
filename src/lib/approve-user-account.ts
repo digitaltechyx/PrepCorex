@@ -1,6 +1,8 @@
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { buildAccountApprovedEmail } from "@/lib/account-email-templates";
 import { adminDb } from "@/lib/firebase-admin";
+import { MASTER_ORGANIZATION_ID, ORGANIZATIONS_COLLECTION } from "@/lib/organization-constants";
+import { resolveAppDisplayName } from "@/lib/organization-branding";
 import { getDefaultFeaturesForRole } from "@/lib/permissions";
 import { friendlySmtpErrorMessage, getAppLoginUrl, sendTransactionalEmail } from "@/lib/smtp-send";
 import type { AuditRequestMeta } from "@/lib/user-audit-request-meta";
@@ -40,6 +42,9 @@ export type ApproveUserResult = {
 export type ApproveUserAuditContext = {
   meta?: AuditRequestMeta;
   performedByUid?: string;
+  /** Partner-aware login URL (defaults to platform NEXT_PUBLIC_APP_URL). */
+  loginUrl?: string | null;
+  appHost?: string | null;
 };
 
 export async function approveUserAccount(
@@ -101,13 +106,41 @@ export async function approveUserAccount(
     return { emailSent: false, emailError: "User has no email address on file." };
   }
 
+  const organizationId = String(user.organizationId || "").trim() || null;
+  const partnerOrgId =
+    organizationId && organizationId !== MASTER_ORGANIZATION_ID ? organizationId : null;
+
+  let brandName = "PrepCorex";
+  if (partnerOrgId) {
+    try {
+      const orgSnap = await adminDb().collection(ORGANIZATIONS_COLLECTION).doc(partnerOrgId).get();
+      if (orgSnap.exists) {
+        const org = orgSnap.data() || {};
+        brandName = resolveAppDisplayName(
+          (org.branding as { appName?: string } | null) || null,
+          String(org.name || partnerOrgId)
+        );
+      }
+    } catch (err) {
+      console.error("[approveUserAccount] org branding lookup failed:", err);
+    }
+  }
+
   try {
     const mail = buildAccountApprovedEmail({
       contactName: String(user.name || "there"),
       companyName: String(user.companyName || "your company"),
-      loginUrl: getAppLoginUrl(),
+      loginUrl: String(auditContext?.loginUrl || "").trim() || getAppLoginUrl(),
+      brandName,
     });
-    await sendTransactionalEmail({ to, ...mail });
+    await sendTransactionalEmail({
+      to,
+      fromName: brandName,
+      organizationId: partnerOrgId,
+      appHost: auditContext?.appHost || null,
+      userId: uid,
+      ...mail,
+    });
     await ref.set({ approvalEmailSentAt: Timestamp.now() }, { merge: true });
     return { emailSent: true };
   } catch (err) {
