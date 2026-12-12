@@ -4,7 +4,11 @@ import {
   MASTER_ORGANIZATION_ID,
   ORGANIZATIONS_COLLECTION,
 } from "@/lib/organization-constants";
-import { decryptOrgSecret, encryptOrgSecret } from "@/lib/org-secret-crypto";
+import {
+  decryptOrgSecret,
+  encryptOrgSecret,
+  isEncryptedOrgSecret,
+} from "@/lib/org-secret-crypto";
 import type {
   OrganizationConnectors,
   OrganizationGoogleDriveConnector,
@@ -33,7 +37,11 @@ export function parseOrganizationConnectors(raw: unknown): OrganizationConnector
         user: asString(smtpRaw.user) || null,
         fromEmail: asString(smtpRaw.fromEmail) || null,
         fromName: asString(smtpRaw.fromName) || null,
-        hasPassword: Boolean(asString(smtpRaw.passwordEnc)),
+        hasPassword: Boolean(
+          asString(smtpRaw.passwordEnc) ||
+            asString(smtpRaw.passwordEncrypted) ||
+            asString(smtpRaw.password)
+        ),
         updatedAt: (smtpRaw.updatedAt as OrganizationSmtpConnector["updatedAt"]) ?? null,
         updatedBy: asString(smtpRaw.updatedBy) || null,
       }
@@ -86,15 +94,21 @@ export async function saveOrganizationSmtpConnector(input: {
 
   const prev = (snap.data()?.connectors?.smtp || {}) as Record<string, unknown>;
   const password = asString(input.password);
-  let passwordEnc = asString(prev.passwordEnc);
+  // Prefer passwordEnc; accept legacy field names / plaintext and normalize to enc.v1.
+  let passwordEnc =
+    asString(prev.passwordEnc) ||
+    asString(prev.passwordEncrypted) ||
+    asString(prev.password);
   if (password) {
     passwordEnc = encryptOrgSecret(password);
+  } else if (passwordEnc && !isEncryptedOrgSecret(passwordEnc)) {
+    passwordEnc = encryptOrgSecret(passwordEnc);
   }
   if (input.enabled && !passwordEnc) {
     throw new Error("SMTP password is required when enabling partner email.");
   }
 
-  const smtpDoc = {
+  const smtpDoc: Record<string, unknown> = {
     enabled: Boolean(input.enabled),
     host: asString(input.host),
     port: Number(input.port) || 587,
@@ -103,6 +117,9 @@ export async function saveOrganizationSmtpConnector(input: {
     fromEmail: asString(input.fromEmail) || asString(input.user),
     fromName: asString(input.fromName),
     passwordEnc: passwordEnc || null,
+    // Clear legacy plaintext / misnamed fields after normalizing to passwordEnc.
+    passwordEncrypted: adminFieldValue().delete(),
+    password: adminFieldValue().delete(),
     updatedAt: adminFieldValue().serverTimestamp(),
     updatedBy: input.actorUserId || null,
   };
@@ -140,9 +157,25 @@ export async function resolveSmtpConfigForOrganization(
   if (!snap.exists) return null;
   const smtp = snap.data()?.connectors?.smtp;
   if (!smtp || !smtp.enabled) return null;
-  const passwordEnc = asString(smtp.passwordEnc);
-  if (!passwordEnc) return null;
-  const password = decryptOrgSecret(passwordEnc);
+  const stored =
+    asString(smtp.passwordEnc) ||
+    asString(smtp.passwordEncrypted) ||
+    asString(smtp.password);
+  if (!stored) return null;
+
+  let password: string;
+  try {
+    password = isEncryptedOrgSecret(stored) ? decryptOrgSecret(stored) : stored;
+  } catch (e) {
+    console.error(
+      "[resolveSmtpConfigForOrganization] decrypt failed; falling back to platform SMTP",
+      id,
+      e
+    );
+    return null;
+  }
+  if (!password) return null;
+
   return {
     smtpHost: asString(smtp.host),
     smtpPort: Number(smtp.port) || 587,

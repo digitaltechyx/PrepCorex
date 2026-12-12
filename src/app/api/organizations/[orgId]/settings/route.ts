@@ -48,12 +48,20 @@ export async function GET(
                 user: data.connectors.smtp.user || "",
                 fromEmail: data.connectors.smtp.fromEmail || "",
                 fromName: data.connectors.smtp.fromName || "",
-                hasPassword: Boolean(data.connectors.smtp.passwordEncrypted),
+                hasPassword: Boolean(
+                  data.connectors.smtp.passwordEnc ||
+                    data.connectors.smtp.passwordEncrypted ||
+                    data.connectors.smtp.password
+                ),
               }
             : null,
           googleDrive: data.connectors?.googleDrive
             ? {
-                connected: Boolean(data.connectors.googleDrive.refreshTokenEncrypted),
+                connected: Boolean(
+                  data.connectors.googleDrive.refreshTokenEnc ||
+                    data.connectors.googleDrive.refreshTokenEncrypted ||
+                    data.connectors.googleDrive.refreshToken
+                ),
                 email: data.connectors.googleDrive.email || null,
               }
             : null,

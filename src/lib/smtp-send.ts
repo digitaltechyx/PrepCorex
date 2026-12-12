@@ -42,9 +42,15 @@ export async function sendTransactionalEmail(input: SendMailInput): Promise<void
     organizationId = await resolveOrganizationIdForUser(input.userId);
   }
 
-  const orgCfg = organizationId
-    ? await resolveSmtpConfigForOrganization(organizationId)
-    : null;
+  let orgCfg = null;
+  if (organizationId) {
+    try {
+      orgCfg = await resolveSmtpConfigForOrganization(organizationId);
+    } catch (e) {
+      console.error("[sendTransactionalEmail] partner SMTP resolve failed; using platform", e);
+      orgCfg = null;
+    }
+  }
   const cfg = orgCfg || getPlatformSmtpConfig();
 
   let fromName = input.fromName || cfg.smtpFromName;
@@ -86,6 +92,9 @@ export async function sendTransactionalEmail(input: SendMailInput): Promise<void
 
 export function friendlySmtpErrorMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error || "");
+  if (/invalid encrypted secret payload|ORG_CONNECTORS_SECRET/i.test(message)) {
+    return "Partner email connector needs to be saved again (SMTP password). Then retry.";
+  }
   if (/535|authentication failed|invalid login/i.test(message)) {
     return "Email could not be sent because the sender mailbox authentication failed. Please check SMTP username/password or app password.";
   }
