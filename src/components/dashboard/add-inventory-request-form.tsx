@@ -1259,12 +1259,19 @@ export function AddInventoryRequestForm({
       resetInboundTrackingState();
       if (mode === "dialog") setOpen(false);
     } catch (error: any) {
-      const raw = String(error?.message || "");
-      const description = /storage\/unauthorized|permission|too large|Could not upload/i.test(raw)
-        ? raw.includes("Could not upload") || raw.includes("too large")
-          ? raw
-          : "Could not upload this photo. Please use a smaller image (under 1 MB) and try again."
-        : raw || "Failed to submit inventory request.";
+      const raw = String(error?.message || error?.code || "");
+      let description = raw || "Failed to submit inventory request.";
+      // Only blame photos when an image upload actually failed — never remap
+      // generic Firestore permission errors to the 1 MB photo message.
+      if (/This photo is too large|Please select an image|Could not upload this photo|Could not upload the product photo/i.test(raw)) {
+        description = raw;
+      } else if (/storage\/unauthorized/i.test(raw)) {
+        description =
+          "Could not upload this photo (storage permission). Try another image or skip the photo.";
+      } else if (/permission-denied|Missing or insufficient permissions/i.test(raw)) {
+        description =
+          "You do not have permission to create this inventory request for this account. If you are a partner admin, confirm the client belongs to your organization.";
+      }
       toast({
         variant: "destructive",
         title: "Error",

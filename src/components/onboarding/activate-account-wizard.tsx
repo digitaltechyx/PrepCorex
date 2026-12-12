@@ -15,6 +15,7 @@ import {
   User,
 } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
+import { useOrganization } from "@/hooks/use-organization";
 import { useToast } from "@/hooks/use-toast";
 import { db } from "@/lib/firebase";
 import { MSA_SERVICE_PROVIDER } from "@/lib/msa-content";
@@ -65,6 +66,8 @@ function SectionBody({ body }: { body: string }) {
 
 export function ActivateAccountWizard() {
   const { userProfile, loading } = useAuth();
+  const { appName, isMaster } = useOrganization();
+  const brandName = appName || "PrepCorex";
   const router = useRouter();
   const { toast } = useToast();
 
@@ -324,7 +327,7 @@ export function ActivateAccountWizard() {
       });
       toast({
         title: "Account activated",
-        description: "Welcome to PrepCorex! Your dashboard is now ready.",
+        description: `Welcome to ${brandName}! Your dashboard is now ready.`,
       });
       router.replace("/dashboard");
     } catch (err) {
@@ -384,10 +387,11 @@ export function ActivateAccountWizard() {
               <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/10 text-primary">
                 <Sparkles className="h-7 w-7" />
               </div>
-              <CardTitle className="text-3xl">Welcome to PrepCorex</CardTitle>
+              <CardTitle className="text-3xl">Welcome to {brandName}</CardTitle>
               <CardDescription className="text-base max-w-lg mx-auto">
                 Your account has been approved. Before accessing your dashboard, please complete your
-                profile and accept the Master Service Agreement.
+                profile and accept the{" "}
+                {isMaster ? "Master Service Agreement" : "service agreement"}.
               </CardDescription>
             </CardHeader>
             <CardContent className="flex justify-center pb-8">

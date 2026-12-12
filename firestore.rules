@@ -201,6 +201,14 @@ service cloud.firestore {
 
     match /users/{userId}/inboundBatches/{batchId} {
       allow read: if isSelf(userId) || isAdminOrSubAdmin() || isWarehouseOperator();
+      allow read: if canPartnerManageUser(userId);
+      // Parent batch docs must be creatable (lines alone are not enough).
+      allow create: if isSelf(userId) || isAdminOrSubAdmin() || isWarehouseOperator();
+      allow create: if canPartnerManageUser(userId);
+      allow update: if isAdminOrSubAdmin() || isWarehouseOperator();
+      allow update: if canPartnerManageUser(userId);
+      allow delete: if isAdminOrSubAdmin();
+      allow delete: if canPartnerManageUser(userId);
     }
 
     match /users/{userId}/inboundBatches/{batchId}/lines/{lineId} {
