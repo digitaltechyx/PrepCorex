@@ -41,10 +41,11 @@ export async function generateMetadata(): Promise<Metadata> {
           String(org.branding?.loginTagline || "").trim() ||
           `${title} inventory management`,
         icons: {
-          // Same-origin entry so Chrome picks partner branding; handler redirects to logo/favicon.
-          icon: [{ url: favicon || "/favicon.ico" }],
-          apple: favicon || "/favicon.ico",
-          shortcut: favicon || "/favicon.ico",
+          // Prefer logo/favicon URL; fall back to host-aware API (not app/favicon.ico route —
+          // a route folder there breaks Next.js metadata builds on Vercel).
+          icon: [{ url: favicon || "/api/branding/favicon" }],
+          apple: favicon || "/api/branding/favicon",
+          shortcut: favicon || "/api/branding/favicon",
         },
         // Avoid serving the PrepCorex webmanifest name/icons on partner hosts.
         manifest: undefined,

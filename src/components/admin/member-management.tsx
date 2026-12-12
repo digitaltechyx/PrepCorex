@@ -86,7 +86,7 @@ export function MemberManagement({
   const usersLoading = usersOverride !== undefined ? false : loading;
   const showOrgBadges = Boolean(adminUser && isPlatformStaff(adminUser));
   const { data: organizations } = useCollection<Organization>(
-    showOrgBadges ? ORGANIZATIONS_COLLECTION : null
+    showOrgBadges ? ORGANIZATIONS_COLLECTION : ""
   );
   const orgLabelById = useMemo(() => {
     const map = new Map<string, string>();

@@ -10,8 +10,8 @@ export const dynamic = "force-dynamic";
 const PREPCOREX_ICON = "/PCX%20Testing-11.svg";
 
 /**
- * Host-aware favicon so partner domains do not keep the PrepCorex tab icon.
- * Browsers often request /favicon.ico even when <link rel="icon"> points elsewhere.
+ * Host-aware favicon redirect. Used by partner metadata so we do not replace
+ * Next.js `app/favicon.ico` file convention (that breaks production builds).
  */
 export async function GET(request: NextRequest) {
   try {
@@ -24,7 +24,7 @@ export async function GET(request: NextRequest) {
       }
     }
   } catch (e) {
-    console.error("[favicon.ico] resolve failed", e);
+    console.error("[api/branding/favicon] resolve failed", e);
   }
 
   return NextResponse.redirect(new URL(PREPCOREX_ICON, request.url), 307);
