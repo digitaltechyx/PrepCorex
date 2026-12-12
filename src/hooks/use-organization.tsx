@@ -109,9 +109,7 @@ export function OrganizationProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!organization) return;
     const title = resolveAppDisplayName(organization.branding, organization.name);
-    if (typeof document !== "undefined" && !organization.isMaster) {
-      document.title = title;
-    } else if (typeof document !== "undefined" && organization.isMaster && title) {
+    if (typeof document !== "undefined") {
       document.title = title;
     }
     applyOrganizationTheme(
