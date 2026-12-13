@@ -27,6 +27,7 @@ import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { auth } from "@/lib/firebase";
 import { Logo } from "@/components/logo";
+import { useOrganization } from "@/hooks/use-organization";
 import { PlaceHolderImages } from "@/lib/placeholder-images";
 
 const resetSchema = z
@@ -123,6 +124,8 @@ function AuthActionContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const { toast } = useToast();
+  const { appName, loading: orgLoading } = useOrganization();
+  const brandName = appName || "Support";
   const authBg = PlaceHolderImages.find((p) => p.id === "auth-background");
 
   const mode = (searchParams.get("mode") || "").trim();
@@ -251,15 +254,15 @@ function AuthActionContent() {
               </p>
             ) : (
               <p className="text-sm text-muted-foreground">
-                PrepCorex account security
+                {orgLoading ? "Account security" : `${brandName} account security`}
               </p>
             )}
           </div>
 
-          {checking ? (
+          {checking || orgLoading ? (
             <div className="flex flex-col items-center gap-3 py-8 text-sm text-muted-foreground">
               <Loader2 className="h-8 w-8 animate-spin text-primary" />
-              Validating link…
+              {orgLoading ? "Loading…" : "Validating link…"}
             </div>
           ) : linkError ? (
             <div className="grid gap-4 text-center text-sm">
