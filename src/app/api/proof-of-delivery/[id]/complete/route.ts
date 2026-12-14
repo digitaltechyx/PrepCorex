@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   adminFieldValue,
+  assertProofOfDeliveryClientAccess,
   proofOfDeliveryRef,
   requireProofOfDeliveryAuth,
   serializeProofOfDeliveryFile,
@@ -10,7 +11,7 @@ export const dynamic = "force-dynamic";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
-/** Admin: mark Drive upload complete after browser PUT. */
+/** Admin / partner: mark Drive upload complete after browser PUT. */
 export async function PUT(request: NextRequest, context: RouteContext) {
   const access = await requireProofOfDeliveryAuth(request);
   if (!access.ok) {
@@ -37,6 +38,16 @@ export async function PUT(request: NextRequest, context: RouteContext) {
   const snap = await ref.get();
   if (!snap.exists) {
     return NextResponse.json({ error: "File not found" }, { status: 404 });
+  }
+  const existingClientId = String(snap.data()?.clientUserId || "").trim();
+  if (existingClientId) {
+    const clientAccess = await assertProofOfDeliveryClientAccess(
+      access.auth,
+      existingClientId
+    );
+    if (!clientAccess.ok) {
+      return NextResponse.json({ error: clientAccess.error }, { status: clientAccess.status });
+    }
   }
 
   const FieldValue = adminFieldValue();

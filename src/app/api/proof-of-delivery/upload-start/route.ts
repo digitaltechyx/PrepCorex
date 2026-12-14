@@ -18,6 +18,7 @@ import {
 } from "@/lib/proof-of-delivery";
 import {
   adminFieldValue,
+  assertProofOfDeliveryClientAccess,
   proofOfDeliveryCalendarParts,
   requireProofOfDeliveryAuth,
   serializeProofOfDeliveryFile,
@@ -26,7 +27,7 @@ import {
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-/** Admin: start Drive (master) or Firebase Storage (partner) upload. */
+/** Admin / partner: start Drive (master) or Firebase Storage (partner) upload. */
 export async function POST(request: NextRequest) {
   const access = await requireProofOfDeliveryAuth(request);
   if (!access.ok) {
@@ -52,6 +53,10 @@ export async function POST(request: NextRequest) {
 
   if (!clientUserId) {
     return NextResponse.json({ error: "clientUserId is required" }, { status: 400 });
+  }
+  const clientAccess = await assertProofOfDeliveryClientAccess(access.auth, clientUserId);
+  if (!clientAccess.ok) {
+    return NextResponse.json({ error: clientAccess.error }, { status: clientAccess.status });
   }
   if (!shipmentRequestId && !shippedId && !inventoryRequestId && !inventoryItemId) {
     return NextResponse.json(

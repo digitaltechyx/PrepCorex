@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
+  assertProofOfDeliveryClientAccess,
   listProofOfDeliveryFiles,
   requireProofOfDeliveryAuth,
 } from "@/lib/proof-of-delivery-server";
 
 export const dynamic = "force-dynamic";
 
-/** List proof-of-delivery files for a shipped order (admin or owning client). */
+/** List proof-of-delivery files for a shipped order (admin, partner, or owning client). */
 export async function GET(request: NextRequest) {
   const access = await requireProofOfDeliveryAuth(request);
   if (!access.ok) {
@@ -30,8 +31,9 @@ export async function GET(request: NextRequest) {
   if (!clientUserId) {
     return NextResponse.json({ error: "clientUserId is required" }, { status: 400 });
   }
-  if (!access.auth.isAdmin && access.auth.uid !== clientUserId) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  const clientAccess = await assertProofOfDeliveryClientAccess(access.auth, clientUserId);
+  if (!clientAccess.ok) {
+    return NextResponse.json({ error: clientAccess.error }, { status: clientAccess.status });
   }
   if (!shipmentRequestId && !shippedId && !inventoryRequestId && !inventoryItemId) {
     return NextResponse.json(
@@ -51,6 +53,7 @@ export async function GET(request: NextRequest) {
       inventoryRequestId: inventoryRequestId || null,
       inventoryItemId: inventoryItemId || null,
     });
+    // Platform/partner admins see uploading/failed rows; clients only ready files.
     const visible = access.auth.isAdmin
       ? files
       : files.filter((f) => f.status === "ready");

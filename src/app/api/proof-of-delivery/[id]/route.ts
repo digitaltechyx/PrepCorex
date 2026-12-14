@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { sanitizeProofOfDeliveryDisplayName } from "@/lib/proof-of-delivery";
 import {
   adminFieldValue,
+  assertProofOfDeliveryClientAccess,
   proofOfDeliveryRef,
   requireProofOfDeliveryAuth,
   serializeProofOfDeliveryFile,
@@ -11,7 +12,7 @@ export const dynamic = "force-dynamic";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
-/** Admin: rename display name in PrepCorex only (Drive file name unchanged). */
+/** Admin / partner: rename display name in PrepCorex only (Drive file name unchanged). */
 export async function PATCH(request: NextRequest, context: RouteContext) {
   const access = await requireProofOfDeliveryAuth(request);
   if (!access.ok) {
@@ -26,6 +27,16 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
   const snap = await ref.get();
   if (!snap.exists) {
     return NextResponse.json({ error: "File not found" }, { status: 404 });
+  }
+  const existingClientId = String(snap.data()?.clientUserId || "").trim();
+  if (existingClientId) {
+    const clientAccess = await assertProofOfDeliveryClientAccess(
+      access.auth,
+      existingClientId
+    );
+    if (!clientAccess.ok) {
+      return NextResponse.json({ error: clientAccess.error }, { status: clientAccess.status });
+    }
   }
 
   const body = await request.json().catch(() => ({}));
@@ -60,7 +71,7 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
   });
 }
 
-/** Admin: remove a POD metadata row (Drive file left in place). */
+/** Admin / partner: remove a POD metadata row (Drive file left in place). */
 export async function DELETE(request: NextRequest, context: RouteContext) {
   const access = await requireProofOfDeliveryAuth(request);
   if (!access.ok) {
@@ -80,6 +91,13 @@ export async function DELETE(request: NextRequest, context: RouteContext) {
     snap.id,
     (snap.data() || {}) as Record<string, unknown>
   );
+  const clientAccess = await assertProofOfDeliveryClientAccess(
+    access.auth,
+    file.clientUserId
+  );
+  if (!clientAccess.ok) {
+    return NextResponse.json({ error: clientAccess.error }, { status: clientAccess.status });
+  }
   await ref.delete();
   return NextResponse.json({ success: true, id: file.id });
 }

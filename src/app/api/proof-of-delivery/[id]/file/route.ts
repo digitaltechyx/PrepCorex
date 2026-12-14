@@ -5,6 +5,7 @@ import {
   isPartnerFirebaseStoragePath,
 } from "@/lib/org-media-storage";
 import {
+  assertProofOfDeliveryClientAccess,
   canAccessProofOfDeliveryFile,
   proofOfDeliveryRef,
   requireProofOfDeliveryAuth,
@@ -34,6 +35,13 @@ export async function GET(request: NextRequest, context: RouteContext) {
   );
   if (!canAccessProofOfDeliveryFile(access.auth, file)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+  const clientAccess = await assertProofOfDeliveryClientAccess(
+    access.auth,
+    file.clientUserId
+  );
+  if (!clientAccess.ok) {
+    return NextResponse.json({ error: clientAccess.error }, { status: clientAccess.status });
   }
   if (file.status !== "ready") {
     return NextResponse.json({ error: "File is not ready yet" }, { status: 409 });

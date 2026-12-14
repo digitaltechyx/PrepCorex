@@ -1,5 +1,12 @@
+import { FieldValue } from "firebase-admin/firestore";
 import { adminAuth, adminDb, adminFieldValue } from "@/lib/firebase-admin";
-import { verifyBearerToken, isAdminLikeUserDoc, isAdminLikeToken } from "@/lib/api-admin-auth";
+import {
+  verifyBearerToken,
+  isAdminLikeUserDoc,
+  isAdminLikeToken,
+  isPartnerOrgOperatorDoc,
+} from "@/lib/api-admin-auth";
+import { MASTER_ORGANIZATION_ID } from "@/lib/organization-constants";
 import { hasRole } from "@/lib/permissions";
 import type { UserProfile } from "@/types";
 import {
@@ -14,7 +21,15 @@ import type { NextRequest } from "next/server";
 export type ProofOfDeliveryAuth = {
   uid: string;
   name: string;
+  /** Platform admin/sub_admin — full access. */
+  isPlatformAdmin: boolean;
+  /**
+   * Can list/upload/manage POD for clients they manage.
+   * True for platform staff and white-label partner operators.
+   */
   isAdmin: boolean;
+  isPartnerOperator: boolean;
+  organizationId: string | null;
 };
 
 function iso(value: unknown): string | null {
@@ -120,27 +135,78 @@ export async function requireProofOfDeliveryAuth(
   }
   const data = snap.data() ?? {};
   const profile = { uid: decoded.uid, ...data } as UserProfile;
-  const isAdmin =
+  const isPlatformAdmin =
     isAdminLikeToken(decoded as Record<string, unknown>) ||
     isAdminLikeUserDoc(data) ||
     hasRole(profile, "admin") ||
     hasRole(profile, "sub_admin");
+  const isPartnerOperator = isPartnerOrgOperatorDoc(data);
+  const organizationId = String(data.organizationId || "").trim() || null;
+  const partnerOrgOk =
+    isPartnerOperator &&
+    Boolean(organizationId) &&
+    organizationId !== MASTER_ORGANIZATION_ID;
   return {
     ok: true,
     auth: {
       uid: decoded.uid,
       name: String(data.name || decoded.name || data.email || decoded.email || decoded.uid),
-      isAdmin,
+      isPlatformAdmin,
+      isAdmin: isPlatformAdmin || partnerOrgOk,
+      isPartnerOperator: partnerOrgOk,
+      organizationId: partnerOrgOk ? organizationId : isPlatformAdmin ? organizationId : null,
     },
   };
+}
+
+/**
+ * Partner operators may only touch same-org clients. Platform admins: any client.
+ * Owning client: self only (read ready files).
+ */
+export async function assertProofOfDeliveryClientAccess(
+  auth: ProofOfDeliveryAuth,
+  clientUserId: string
+): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  const targetId = String(clientUserId || "").trim();
+  if (!targetId) {
+    return { ok: false, status: 400, error: "clientUserId is required" };
+  }
+  if (auth.isPlatformAdmin) return { ok: true };
+  if (auth.uid === targetId) return { ok: true };
+  if (!auth.isPartnerOperator || !auth.organizationId) {
+    return { ok: false, status: 403, error: "Forbidden" };
+  }
+  const targetRef = adminDb().collection("users").doc(targetId);
+  const targetSnap = await targetRef.get();
+  if (!targetSnap.exists) {
+    return { ok: false, status: 404, error: "Client not found" };
+  }
+  let targetOrg = String(targetSnap.data()?.organizationId || "").trim();
+  if (!targetOrg) {
+    // Same auto-heal as other partner client ops — missing orgId should not brick evidence/POD.
+    await targetRef.set(
+      {
+        organizationId: auth.organizationId,
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+    targetOrg = auth.organizationId;
+  }
+  if (targetOrg !== auth.organizationId) {
+    return { ok: false, status: 403, error: "Forbidden" };
+  }
+  return { ok: true };
 }
 
 export function canAccessProofOfDeliveryFile(
   auth: ProofOfDeliveryAuth,
   file: Pick<ProofOfDeliveryFile, "clientUserId">
 ): boolean {
-  if (auth.isAdmin) return true;
-  return auth.uid === file.clientUserId;
+  if (auth.isPlatformAdmin) return true;
+  if (auth.uid === file.clientUserId) return true;
+  // Partner operator: org match checked async by callers via assertProofOfDeliveryClientAccess.
+  return auth.isPartnerOperator;
 }
 
 export async function listProofOfDeliveryFiles(input: {
