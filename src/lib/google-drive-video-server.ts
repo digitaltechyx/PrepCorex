@@ -14,9 +14,14 @@ export async function getGoogleDriveRefreshToken(options?: {
   if (!organizationId && options?.clientUserId) {
     organizationId = await resolveOrganizationIdForUser(options.clientUserId);
   }
+  // Partner orgs no longer use Drive for Ops media (Firebase Storage). Do not
+  // fall back to PrepCorex system Drive when an organizationId is present.
   if (organizationId) {
     const orgToken = await resolveOrganizationGoogleDriveRefreshToken(organizationId);
     if (orgToken) return orgToken;
+    throw new Error(
+      "Partner organizations use Firebase Storage for media uploads. Google Drive is only for PrepCorex."
+    );
   }
 
   const snap = await adminDb().collection("system").doc("googleDrive").get();

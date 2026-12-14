@@ -585,78 +585,6 @@ export function OrganizationsManagement() {
     }
   }
 
-  async function handleOrgDriveConnect() {
-    if (!connectorsOrg || !user) return;
-    try {
-      const token = await user.getIdToken();
-      const res = await fetch(
-        `/api/drive/auth?organizationId=${encodeURIComponent(connectorsOrg.id)}`,
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.authUrl) {
-        throw new Error(data.error || "Could not start Google Drive connect");
-      }
-      window.open(data.authUrl, "google-drive-connect", "width=620,height=760");
-    } catch (e) {
-      toast({
-        variant: "destructive",
-        title: "Drive connect failed",
-        description: e instanceof Error ? e.message : "Please try again.",
-      });
-    }
-  }
-
-  async function handleOrgDriveDisconnect() {
-    if (!connectorsOrg || !user || saving) return;
-    setSaving(true);
-    try {
-      const token = await user.getIdToken();
-      const res = await fetch(
-        `/api/organizations/${encodeURIComponent(connectorsOrg.id)}/connectors`,
-        {
-          method: "PUT",
-          headers: {
-            Authorization: `Bearer ${token}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ action: "disconnect_drive" }),
-        }
-      );
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "Could not disconnect Drive");
-      toast({ title: "Google Drive disconnected" });
-      await reload();
-      const refreshed = (await listOrganizations()).find((o) => o.id === connectorsOrg.id);
-      if (refreshed) setConnectorsOrg(refreshed);
-    } catch (e) {
-      toast({
-        variant: "destructive",
-        title: "Disconnect failed",
-        description: e instanceof Error ? e.message : "Please try again.",
-      });
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  useEffect(() => {
-    function onMessage(event: MessageEvent) {
-      if (event.origin !== window.location.origin) return;
-      if (event.data?.type !== "google-drive-connected") return;
-      void reload().then(() => {
-        if (!connectorsOrg) return;
-        void listOrganizations().then((rows) => {
-          const refreshed = rows.find((o) => o.id === connectorsOrg.id);
-          if (refreshed) setConnectorsOrg(refreshed);
-        });
-        toast({ title: "Google Drive connected for organization" });
-      });
-    }
-    window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
-  }, [connectorsOrg, reload, toast]);
-
   async function openAgencyStaff(org: Organization) {
     if (!user) return;
     setAgencyOrg(org);
@@ -1648,39 +1576,12 @@ export function OrganizationsManagement() {
               </section>
 
               <section className="space-y-3 border-t pt-4">
-                <h4 className="text-sm font-semibold">Google Drive</h4>
+                <h4 className="text-sm font-semibold">Media storage</h4>
                 <p className="text-sm text-muted-foreground">
-                  {connectorsOrg.connectors?.googleDrive?.connected
-                    ? `Connected${
-                        connectorsOrg.connectors.googleDrive.email
-                          ? ` as ${connectorsOrg.connectors.googleDrive.email}`
-                          : ""
-                      }. Warehouse camera clips upload here.`
-                    : "Not connected — uploads fall back to platform Drive."}
+                  White-label orgs store warehouse camera clips and proof-of-delivery files in
+                  Firebase Storage (isolated per partner). PrepCorex continues to use Google Drive
+                  from Integrations.
                 </p>
-                <div className="flex flex-wrap gap-2">
-                  {connectorsOrg.connectors?.googleDrive?.connected ? (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={saving}
-                      onClick={() => void handleOrgDriveDisconnect()}
-                    >
-                      Disconnect Drive
-                    </Button>
-                  ) : null}
-                  <Button
-                    type="button"
-                    size="sm"
-                    disabled={saving}
-                    onClick={() => void handleOrgDriveConnect()}
-                  >
-                    {connectorsOrg.connectors?.googleDrive?.connected
-                      ? "Reconnect Drive"
-                      : "Connect Google Drive"}
-                  </Button>
-                </div>
               </section>
             </div>
           ) : null}

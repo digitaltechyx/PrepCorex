@@ -77,6 +77,16 @@ export function serializeProofOfDeliveryFile(
       status === "ready" || status === "failed" || status === "uploading" ? status : "uploading",
     driveFileId: data.driveFileId != null ? String(data.driveFileId) : null,
     driveStoragePath: data.driveStoragePath != null ? String(data.driveStoragePath) : null,
+    storageBackend:
+      String(data.storageBackend || "") === "firebase_storage"
+        ? "firebase_storage"
+        : String(data.storageBackend || "") === "google_drive"
+          ? "google_drive"
+          : String(data.driveStoragePath || "").startsWith("proof-of-delivery/") ||
+              String(data.driveStoragePath || "").startsWith("inbound-evidence/") ||
+              String(data.driveFileId || "").startsWith("firebase:")
+            ? "firebase_storage"
+            : "google_drive",
     uploadError: data.uploadError != null ? String(data.uploadError) : null,
     uploadedBy: String(data.uploadedBy || ""),
     uploadedByName: data.uploadedByName != null ? String(data.uploadedByName) : null,

@@ -7,6 +7,10 @@ import {
   startGoogleDriveResumableVideoUpload,
 } from "@/lib/google-drive-video-server";
 import {
+  buildPartnerProofOfDeliveryStoragePath,
+  resolveOrgMediaStorage,
+} from "@/lib/org-media-storage";
+import {
   PROOF_OF_DELIVERY_COLLECTION,
   PROOF_OF_DELIVERY_MAX_BYTES,
   proofOfDeliveryKindFromMime,
@@ -22,7 +26,7 @@ import {
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-/** Admin: create Drive folder + resumable upload URL, then browser PUTs the file. */
+/** Admin: start Drive (master) or Firebase Storage (partner) upload. */
 export async function POST(request: NextRequest) {
   const access = await requireProofOfDeliveryAuth(request);
   if (!access.ok) {
@@ -87,6 +91,57 @@ export async function POST(request: NextRequest) {
     ).slice(0, 80);
     const calendar = proofOfDeliveryCalendarParts();
     const kind = proofOfDeliveryKindFromMime(mimeType, fileName);
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const safeBase = fileName.replace(/[^\w.\-()+ ]+/g, "_").slice(0, 100);
+    const storedFileName = `${stamp}_${safeBase}`;
+    const media = await resolveOrgMediaStorage({ clientUserId });
+    const FieldValue = adminFieldValue();
+    const ref = adminDb().collection(PROOF_OF_DELIVERY_COLLECTION).doc();
+
+    if (media.backend === "firebase_storage" && media.organizationId) {
+      const storagePath = buildPartnerProofOfDeliveryStoragePath({
+        organizationId: media.organizationId,
+        purpose,
+        clientLabel,
+        year: calendar.year,
+        month: calendar.month,
+        day: calendar.day,
+        orderLabel,
+        fileName: storedFileName,
+      });
+      const payload = {
+        clientUserId,
+        purpose,
+        shipmentRequestId: shipmentRequestId || null,
+        shippedId: shippedId || null,
+        inventoryRequestId: inventoryRequestId || null,
+        inventoryItemId: inventoryItemId || null,
+        orderLabel,
+        fileName: safeBase,
+        mimeType,
+        sizeBytes,
+        kind,
+        status: "uploading" as const,
+        driveFileId: null,
+        driveStoragePath: storagePath,
+        storageBackend: "firebase_storage",
+        uploadError: null,
+        uploadedBy: access.auth.uid,
+        uploadedByName: access.auth.name || null,
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      };
+      await ref.set(payload);
+      return NextResponse.json({
+        backend: "firebase_storage",
+        storagePath,
+        file: serializeProofOfDeliveryFile(ref.id, {
+          ...payload,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        }),
+      });
+    }
 
     const { drive, accessToken } = await getGoogleDriveClient();
     const folder = await ensureProofOfDeliveryFolder({
@@ -99,14 +154,10 @@ export async function POST(request: NextRequest) {
       rootFolderName: purpose === "inbound" ? INBOUND_EVIDENCE_ROOT : undefined,
     });
 
-    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-    const safeBase = fileName.replace(/[^\w.\-()+ ]+/g, "_").slice(0, 100);
-    const driveFileName = `${stamp}_${safeBase}`;
-
     const uploadUrl = await startGoogleDriveResumableVideoUpload({
       accessToken,
       folderId: folder.folderId,
-      fileName: driveFileName,
+      fileName: storedFileName,
       mimeType,
       sizeBytes,
       origin: request.headers.get("origin") || request.nextUrl.origin,
@@ -116,8 +167,6 @@ export async function POST(request: NextRequest) {
           : `PrepCorex proof of fulfilment · ${orderLabel}`,
     });
 
-    const ref = adminDb().collection(PROOF_OF_DELIVERY_COLLECTION).doc();
-    const FieldValue = adminFieldValue();
     const payload = {
       clientUserId,
       purpose,
@@ -132,7 +181,8 @@ export async function POST(request: NextRequest) {
       kind,
       status: "uploading" as const,
       driveFileId: null,
-      driveStoragePath: `${folder.storagePath}/${driveFileName}`,
+      driveStoragePath: `${folder.storagePath}/${storedFileName}`,
+      storageBackend: "google_drive",
       uploadError: null,
       uploadedBy: access.auth.uid,
       uploadedByName: access.auth.name || null,
@@ -142,13 +192,14 @@ export async function POST(request: NextRequest) {
     await ref.set(payload);
 
     return NextResponse.json({
+      backend: "google_drive",
       uploadUrl,
       file: serializeProofOfDeliveryFile(ref.id, {
         ...payload,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       }),
-      storagePath: `${folder.storagePath}/${driveFileName}`,
+      storagePath: `${folder.storagePath}/${storedFileName}`,
     });
   } catch (error) {
     return NextResponse.json(

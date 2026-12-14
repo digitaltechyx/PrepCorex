@@ -22,6 +22,8 @@ export type WarehouseCameraDriveFile = {
   fileName: string;
   webViewLink: string | null;
   storagePath: string;
+  /** google_drive = PrepCorex; firebase_storage = white-label partners. */
+  storageBackend?: "google_drive" | "firebase_storage" | null;
   size: number | null;
   uploadedAt: string;
 };

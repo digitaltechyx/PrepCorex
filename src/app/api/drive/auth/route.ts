@@ -1,12 +1,10 @@
 /**
  * API Route: Get Google Drive OAuth Authorization URL
- * Platform admin (master Drive) or partner org operator (org Drive).
+ * PrepCorex / master Drive only. White-label partners use Firebase Storage.
  */
 
 import { NextRequest, NextResponse } from "next/server";
-import { requireFullAdmin, verifyBearerToken } from "@/lib/api-admin-auth";
-import { assertCanManageOrganization } from "@/lib/organization-access-server";
-import { MASTER_ORGANIZATION_ID } from "@/lib/organization-constants";
+import { requireFullAdmin } from "@/lib/api-admin-auth";
 import { createGoogleDriveOAuthState } from "@/lib/google-drive-oauth-state";
 
 export async function GET(request: NextRequest) {
@@ -14,21 +12,19 @@ export async function GET(request: NextRequest) {
     const organizationId =
       String(request.nextUrl.searchParams.get("organizationId") || "").trim() || null;
 
-    let actorUid: string | null = null;
+    if (organizationId) {
+      return NextResponse.json(
+        {
+          error:
+            "Partner organizations use Firebase Storage for warehouse camera and proof uploads. Google Drive connect is only for PrepCorex.",
+        },
+        { status: 400 }
+      );
+    }
 
-    if (organizationId && organizationId !== MASTER_ORGANIZATION_ID) {
-      const decoded = await verifyBearerToken(request);
-      const access = await assertCanManageOrganization(decoded?.uid, organizationId);
-      if (!access.ok) {
-        return NextResponse.json({ error: access.error }, { status: access.status });
-      }
-      actorUid = access.uid;
-    } else {
-      const admin = await requireFullAdmin(request);
-      if (!admin.ok) {
-        return NextResponse.json({ error: admin.error }, { status: admin.status });
-      }
-      actorUid = admin.uid;
+    const admin = await requireFullAdmin(request);
+    if (!admin.ok) {
+      return NextResponse.json({ error: admin.error }, { status: admin.status });
     }
 
     const clientId = process.env.GOOGLE_CLIENT_ID;
@@ -55,10 +51,7 @@ export async function GET(request: NextRequest) {
     authUrl.searchParams.set("access_type", "offline");
     authUrl.searchParams.set("prompt", "consent");
     authUrl.searchParams.set("include_granted_scopes", "true");
-    authUrl.searchParams.set(
-      "state",
-      createGoogleDriveOAuthState(actorUid!, organizationId)
-    );
+    authUrl.searchParams.set("state", createGoogleDriveOAuthState(admin.uid, null));
 
     return NextResponse.json({
       authUrl: authUrl.toString(),

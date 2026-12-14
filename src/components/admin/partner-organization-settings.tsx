@@ -444,95 +444,12 @@ export function PartnerOrganizationSettings() {
       </section>
 
       <section className="space-y-3 rounded-lg border p-5">
-        <h2 className="text-lg font-medium">Google Drive</h2>
+        <h2 className="text-lg font-medium">Media storage</h2>
         <p className="text-sm text-muted-foreground">
-          {org?.connectors?.googleDrive?.connected
-            ? `Connected${org.connectors.googleDrive.email ? ` as ${org.connectors.googleDrive.email}` : ""}.`
-            : "Connect a Google Drive account for warehouse camera clip uploads."}
+          Warehouse camera clips and proof-of-delivery files for this organization upload to
+          Firebase Storage automatically. No Google Drive connection is required for white-label
+          partners (PrepCorex keeps using platform Drive).
         </p>
-        <div className="flex flex-wrap gap-2">
-          <Button
-            variant="secondary"
-            disabled={saving || !organizationId}
-            onClick={() => {
-              void (async () => {
-                if (!organizationId) return;
-                setSaving(true);
-                try {
-                  const headers = await authHeaders();
-                  const res = await fetch(
-                    `/api/drive/auth?organizationId=${encodeURIComponent(organizationId)}`,
-                    { headers }
-                  );
-                  const data = await res.json().catch(() => ({}));
-                  if (!res.ok) throw new Error(data.error || "Could not start Drive connect");
-                  if (!data.authUrl) throw new Error("Missing auth URL");
-                  const popup = window.open(
-                    data.authUrl,
-                    "google-drive-oauth",
-                    "width=560,height=720"
-                  );
-                  if (!popup) {
-                    window.location.href = data.authUrl;
-                    return;
-                  }
-                  const onMsg = (event: MessageEvent) => {
-                    if (event.origin !== window.location.origin) return;
-                    if (event.data?.type !== "google-drive-connected") return;
-                    window.removeEventListener("message", onMsg);
-                    toast({ title: "Google Drive connected" });
-                    void load();
-                  };
-                  window.addEventListener("message", onMsg);
-                } catch (e) {
-                  toast({
-                    variant: "destructive",
-                    title: "Drive connect failed",
-                    description: e instanceof Error ? e.message : "Unknown error",
-                  });
-                } finally {
-                  setSaving(false);
-                }
-              })();
-            }}
-          >
-            {org?.connectors?.googleDrive?.connected ? "Reconnect Drive" : "Connect Google Drive"}
-          </Button>
-          {org?.connectors?.googleDrive?.connected ? (
-            <Button
-              variant="outline"
-              disabled={saving}
-              onClick={() => {
-                void (async () => {
-                  if (!organizationId) return;
-                  setSaving(true);
-                  try {
-                    const headers = await authHeaders();
-                    const res = await fetch(`/api/organizations/${organizationId}/connectors`, {
-                      method: "PUT",
-                      headers,
-                      body: JSON.stringify({ action: "disconnect_drive" }),
-                    });
-                    const data = await res.json().catch(() => ({}));
-                    if (!res.ok) throw new Error(data.error || "Disconnect failed");
-                    toast({ title: "Google Drive disconnected" });
-                    await load();
-                  } catch (e) {
-                    toast({
-                      variant: "destructive",
-                      title: "Disconnect failed",
-                      description: e instanceof Error ? e.message : "Unknown error",
-                    });
-                  } finally {
-                    setSaving(false);
-                  }
-                })();
-              }}
-            >
-              Disconnect
-            </Button>
-          ) : null}
-        </div>
       </section>
 
       <section className="space-y-3 rounded-lg border p-5">

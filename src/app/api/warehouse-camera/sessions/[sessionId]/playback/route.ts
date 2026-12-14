@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getGoogleDriveClient } from "@/lib/google-drive-video-server";
 import {
+  createFirebaseStorageReadStream,
+  isPartnerFirebaseStoragePath,
+} from "@/lib/org-media-storage";
+import {
   cameraSessionRef,
   canAccessCameraSession,
   requireWarehouseCameraAuth,
@@ -26,12 +30,52 @@ export async function GET(request: NextRequest, context: RouteContext) {
   if (!canAccessCameraSession(result.auth, session)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
-  const fileId = session.driveFile?.fileId?.trim();
-  if (session.status !== "uploaded" || !fileId) {
+  if (session.status !== "uploaded" || !session.driveFile) {
     return NextResponse.json({ error: "Receiving video is not uploaded yet" }, { status: 409 });
   }
 
+  const storagePath = String(session.driveFile.storagePath || "").trim();
+  const storageBackend = String(
+    (session.driveFile as { storageBackend?: string }).storageBackend || ""
+  ).trim();
+  const useFirebase =
+    storageBackend === "firebase_storage" ||
+    isPartnerFirebaseStoragePath(storagePath) ||
+    String(session.driveFile.fileId || "").startsWith("firebase:");
+
   try {
+    if (useFirebase) {
+      const path =
+        storagePath ||
+        String(session.driveFile.fileId || "").replace(/^firebase:/, "").trim();
+      if (!path) {
+        return NextResponse.json({ error: "Storage path missing" }, { status: 409 });
+      }
+      const ranged = await createFirebaseStorageReadStream(
+        path,
+        request.headers.get("range")
+      );
+      const headers = new Headers();
+      headers.set(
+        "Content-Type",
+        ranged.contentType || session.mimeType || "video/webm"
+      );
+      headers.set("Accept-Ranges", "bytes");
+      headers.set("Cache-Control", "private, max-age=60");
+      headers.set("Content-Disposition", "inline");
+      if (ranged.contentLength) headers.set("Content-Length", ranged.contentLength);
+      if (ranged.contentRange) headers.set("Content-Range", ranged.contentRange);
+      return new NextResponse(ranged.stream, {
+        status: ranged.status,
+        headers,
+      });
+    }
+
+    const fileId = session.driveFile.fileId?.trim();
+    if (!fileId) {
+      return NextResponse.json({ error: "Receiving video is not uploaded yet" }, { status: 409 });
+    }
+    // Drive-backed clips (PrepCorex / legacy) use platform Drive, not partner connectors.
     const { accessToken } = await getGoogleDriveClient();
     const range = request.headers.get("range");
     const driveResponse = await fetch(
@@ -46,7 +90,11 @@ export async function GET(request: NextRequest, context: RouteContext) {
     if (!driveResponse.ok || !driveResponse.body) {
       const detail = await driveResponse.text().catch(() => "");
       return NextResponse.json(
-        { error: `Could not load receiving video (${driveResponse.status})${detail ? `: ${detail.slice(0, 200)}` : ""}` },
+        {
+          error: `Could not load receiving video (${driveResponse.status})${
+            detail ? `: ${detail.slice(0, 200)}` : ""
+          }`,
+        },
         { status: driveResponse.status === 404 ? 404 : 502 }
       );
     }

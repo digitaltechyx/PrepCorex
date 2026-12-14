@@ -178,7 +178,8 @@ export async function uploadWarehouseCameraClipToDrive(
   onProgress?: (percent: number) => void
 ): Promise<WarehouseCameraSession> {
   const start = await cameraFetch<{
-    uploadUrl: string;
+    backend?: "google_drive" | "firebase_storage";
+    uploadUrl?: string;
     fileName: string;
     storagePath: string;
   }>(
@@ -194,9 +195,46 @@ export async function uploadWarehouseCameraClipToDrive(
   );
 
   try {
+    if (start.backend === "firebase_storage") {
+      const { ref, uploadBytesResumable } = await import("firebase/storage");
+      const { storage } = await import("@/lib/firebase");
+      const storageRef = ref(storage, start.storagePath);
+      await new Promise<void>((resolve, reject) => {
+        const task = uploadBytesResumable(storageRef, blob, {
+          contentType: blob.type || "video/webm",
+        });
+        task.on(
+          "state_changed",
+          (snap) => {
+            if (snap.totalBytes > 0) {
+              onProgress?.(Math.round((snap.bytesTransferred / snap.totalBytes) * 100));
+            }
+          },
+          (err) => reject(err),
+          () => resolve()
+        );
+      });
+      onProgress?.(100);
+      const completed = await cameraFetch<{ session: WarehouseCameraSession }>(
+        user,
+        `/api/warehouse-camera/sessions/${encodeURIComponent(sessionId)}/upload`,
+        {
+          method: "PUT",
+          body: JSON.stringify({
+            backend: "firebase_storage",
+            storagePath: start.storagePath,
+          }),
+        }
+      );
+      return completed.session;
+    }
+
+    if (!start.uploadUrl) {
+      throw new Error("Upload URL missing");
+    }
     const uploaded = await new Promise<{ id: string }>((resolve, reject) => {
       const xhr = new XMLHttpRequest();
-      xhr.open("PUT", start.uploadUrl);
+      xhr.open("PUT", start.uploadUrl!);
       xhr.setRequestHeader("Content-Type", blob.type || "video/webm");
       xhr.setRequestHeader(
         "Content-Range",
@@ -240,7 +278,7 @@ export async function uploadWarehouseCameraClipToDrive(
       `/api/warehouse-camera/sessions/${encodeURIComponent(sessionId)}/upload`,
       {
         method: "PUT",
-        body: JSON.stringify({ fileId: uploaded.id }),
+        body: JSON.stringify({ fileId: uploaded.id, backend: "google_drive" }),
       }
     );
     return completed.session;

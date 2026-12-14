@@ -69,7 +69,9 @@ export async function uploadProofOfDeliveryFile(
   input.onProgress?.(8);
 
   const start = await podFetch<{
-    uploadUrl: string;
+    backend?: "google_drive" | "firebase_storage";
+    uploadUrl?: string;
+    storagePath?: string;
     file: ProofOfDeliveryFile;
   }>(user, "/api/proof-of-delivery/upload-start", {
     method: "POST",
@@ -87,9 +89,46 @@ export async function uploadProofOfDeliveryFile(
   });
 
   try {
+    if (start.backend === "firebase_storage") {
+      if (!start.storagePath) throw new Error("Storage path missing");
+      const { ref, uploadBytesResumable } = await import("firebase/storage");
+      const { storage } = await import("@/lib/firebase");
+      const storageRef = ref(storage, start.storagePath);
+      await new Promise<void>((resolve, reject) => {
+        const task = uploadBytesResumable(storageRef, file, {
+          contentType: file.type || "application/octet-stream",
+        });
+        task.on(
+          "state_changed",
+          (snap) => {
+            if (snap.totalBytes > 0) {
+              const uploadPct = Math.round((snap.bytesTransferred / snap.totalBytes) * 92);
+              input.onProgress?.(Math.min(100, 8 + uploadPct));
+            }
+          },
+          (err) => reject(err),
+          () => resolve()
+        );
+      });
+      input.onProgress?.(100);
+      const completed = await podFetch<{ file: ProofOfDeliveryFile }>(
+        user,
+        `/api/proof-of-delivery/${encodeURIComponent(start.file.id)}/complete`,
+        {
+          method: "PUT",
+          body: JSON.stringify({
+            backend: "firebase_storage",
+            storagePath: start.storagePath,
+          }),
+        }
+      );
+      return completed.file;
+    }
+
+    if (!start.uploadUrl) throw new Error("Upload URL missing");
     const uploaded = await new Promise<{ id: string }>((resolve, reject) => {
       const xhr = new XMLHttpRequest();
-      xhr.open("PUT", start.uploadUrl);
+      xhr.open("PUT", start.uploadUrl!);
       xhr.setRequestHeader(
         "Content-Type",
         file.type || "application/octet-stream"
@@ -135,7 +174,7 @@ export async function uploadProofOfDeliveryFile(
       `/api/proof-of-delivery/${encodeURIComponent(start.file.id)}/complete`,
       {
         method: "PUT",
-        body: JSON.stringify({ driveFileId: uploaded.id }),
+        body: JSON.stringify({ driveFileId: uploaded.id, backend: "google_drive" }),
       }
     );
     return completed.file;

@@ -145,6 +145,19 @@ export function serializeCameraSession(
           fileName: String(drive.fileName || ""),
           webViewLink: drive.webViewLink ? String(drive.webViewLink) : null,
           storagePath: String(drive.storagePath || ""),
+          storageBackend: (() => {
+            const explicit = String(drive.storageBackend || "").trim();
+            if (explicit === "firebase_storage" || explicit === "google_drive") {
+              return explicit;
+            }
+            if (
+              String(drive.fileId || "").startsWith("firebase:") ||
+              String(drive.storagePath || "").startsWith("warehouse-camera/")
+            ) {
+              return "firebase_storage";
+            }
+            return "google_drive";
+          })(),
           size: Number.isFinite(Number(drive.size)) ? Number(drive.size) : null,
           uploadedAt: iso(drive.uploadedAt) || now,
         }

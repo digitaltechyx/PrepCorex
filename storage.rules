@@ -75,6 +75,29 @@ service firebase.storage {
       allow delete: if request.auth != null;
     }
 
+    // White-label partner warehouse camera clips (PrepCorex master still uses Google Drive)
+    match /warehouse-camera/{orgId}/{allPaths=**} {
+      allow read: if request.auth != null;
+      allow write: if request.auth != null
+        && request.resource.contentType.matches('video/.*')
+        && request.resource.size < 250 * 1024 * 1024;
+      allow delete: if request.auth != null;
+    }
+
+    // White-label partner proof of fulfilment / inbound evidence
+    match /proof-of-delivery/{orgId}/{allPaths=**} {
+      allow read: if request.auth != null;
+      allow write: if request.auth != null
+        && request.resource.size < 250 * 1024 * 1024;
+      allow delete: if request.auth != null;
+    }
+    match /inbound-evidence/{orgId}/{allPaths=**} {
+      allow read: if request.auth != null;
+      allow write: if request.auth != null
+        && request.resource.size < 250 * 1024 * 1024;
+      allow delete: if request.auth != null;
+    }
+
     // Restock images: Admins upload photos of the received stock during a restock action.
     // Both the client (owner) and admins can read; admins (authenticated users) can write.
     match /restock-images/{userId}/{fileName} {

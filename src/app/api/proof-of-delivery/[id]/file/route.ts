@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getGoogleDriveClient } from "@/lib/google-drive-video-server";
 import {
+  createFirebaseStorageReadStream,
+  isPartnerFirebaseStoragePath,
+} from "@/lib/org-media-storage";
+import {
   canAccessProofOfDeliveryFile,
   proofOfDeliveryRef,
   requireProofOfDeliveryAuth,
@@ -12,7 +16,7 @@ export const runtime = "nodejs";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
-/** Stream/proxy a POD file from Drive (no raw Drive link). */
+/** Stream/proxy a POD file from Drive (master) or Firebase Storage (partner). */
 export async function GET(request: NextRequest, context: RouteContext) {
   const access = await requireProofOfDeliveryAuth(request);
   if (!access.ok) {
@@ -31,11 +35,51 @@ export async function GET(request: NextRequest, context: RouteContext) {
   if (!canAccessProofOfDeliveryFile(access.auth, file)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
-  if (file.status !== "ready" || !file.driveFileId) {
+  if (file.status !== "ready") {
     return NextResponse.json({ error: "File is not ready yet" }, { status: 409 });
   }
 
+  const storagePath = String(file.driveStoragePath || "").trim();
+  const useFirebase =
+    file.storageBackend === "firebase_storage" ||
+    isPartnerFirebaseStoragePath(storagePath) ||
+    String(file.driveFileId || "").startsWith("firebase:");
+
   try {
+    if (useFirebase) {
+      const path =
+        storagePath ||
+        String(file.driveFileId || "").replace(/^firebase:/, "").trim();
+      if (!path) {
+        return NextResponse.json({ error: "Storage path missing" }, { status: 409 });
+      }
+      const ranged = await createFirebaseStorageReadStream(
+        path,
+        request.headers.get("range")
+      );
+      const headers = new Headers();
+      headers.set(
+        "Content-Type",
+        ranged.contentType || file.mimeType || "application/octet-stream"
+      );
+      headers.set("Accept-Ranges", "bytes");
+      headers.set("Cache-Control", "private, max-age=60");
+      headers.set(
+        "Content-Disposition",
+        `inline; filename="${encodeURIComponent(file.fileName || "file")}"`
+      );
+      if (ranged.contentLength) headers.set("Content-Length", ranged.contentLength);
+      if (ranged.contentRange) headers.set("Content-Range", ranged.contentRange);
+      return new NextResponse(ranged.stream, {
+        status: ranged.status,
+        headers,
+      });
+    }
+
+    if (!file.driveFileId) {
+      return NextResponse.json({ error: "File is not ready yet" }, { status: 409 });
+    }
+
     const { accessToken } = await getGoogleDriveClient();
     const range = request.headers.get("range");
     const driveResponse = await fetch(

@@ -92,7 +92,27 @@ export function getAdminAuth() {
   return adminAuthInstance;
 }
 
+export function getAdminStorageBucket() {
+  initializeAdmin();
+  const adminModule = getAdmin();
+  const bucketName =
+    process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET ||
+    process.env.FIREBASE_STORAGE_BUCKET ||
+    "";
+  if (!bucketName) {
+    throw new Error(
+      "NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET is not set (required for partner Firebase Storage uploads)."
+    );
+  }
+  return adminModule.storage().bucket(bucketName);
+}
+
 // Export getters for lazy initialization (only called when API routes run)
 // Use getAdminDb() and getAdminFieldValue() in API routes instead of direct exports
-export { getAdminDb as adminDb, getAdminFieldValue as adminFieldValue, getAdminAuth as adminAuth };
+export {
+  getAdminDb as adminDb,
+  getAdminFieldValue as adminFieldValue,
+  getAdminAuth as adminAuth,
+  getAdminStorageBucket as adminStorageBucket,
+};
 

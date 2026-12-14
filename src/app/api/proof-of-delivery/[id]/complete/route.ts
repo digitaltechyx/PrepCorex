@@ -28,6 +28,8 @@ export async function PUT(request: NextRequest, context: RouteContext) {
 
   const body = await request.json().catch(() => ({}));
   const driveFileId = String(body.driveFileId || body.fileId || "").trim();
+  const storagePath = String(body.storagePath || "").trim();
+  const backend = String(body.backend || "").trim();
   const failed = Boolean(body.failed);
   const uploadError = String(body.uploadError || body.error || "").trim();
 
@@ -38,7 +40,39 @@ export async function PUT(request: NextRequest, context: RouteContext) {
   }
 
   const FieldValue = adminFieldValue();
-  if (failed || !driveFileId) {
+  const existing = (snap.data() || {}) as Record<string, unknown>;
+  const resolvedBackend =
+    backend ||
+    String(existing.storageBackend || "") ||
+    (storagePath ? "firebase_storage" : "google_drive");
+
+  if (failed) {
+    await ref.update({
+      status: "failed",
+      uploadError: uploadError || "Upload failed",
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+  } else if (resolvedBackend === "firebase_storage") {
+    const path =
+      storagePath ||
+      String(existing.driveStoragePath || "").trim();
+    if (!path) {
+      await ref.update({
+        status: "failed",
+        uploadError: uploadError || "Firebase Storage path missing",
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+    } else {
+      await ref.update({
+        status: "ready",
+        driveFileId: `firebase:${path}`,
+        driveStoragePath: path,
+        storageBackend: "firebase_storage",
+        uploadError: null,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+    }
+  } else if (!driveFileId) {
     await ref.update({
       status: "failed",
       uploadError: uploadError || "Upload failed",
@@ -48,6 +82,7 @@ export async function PUT(request: NextRequest, context: RouteContext) {
     await ref.update({
       status: "ready",
       driveFileId,
+      storageBackend: "google_drive",
       uploadError: null,
       updatedAt: FieldValue.serverTimestamp(),
     });

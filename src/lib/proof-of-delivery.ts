@@ -22,6 +22,8 @@ export type ProofOfDeliveryFile = {
   status: ProofOfDeliveryStatus;
   driveFileId?: string | null;
   driveStoragePath?: string | null;
+  /** google_drive = PrepCorex; firebase_storage = white-label partners. */
+  storageBackend?: "google_drive" | "firebase_storage" | null;
   uploadError?: string | null;
   uploadedBy: string;
   uploadedByName?: string | null;
