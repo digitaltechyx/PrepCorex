@@ -225,13 +225,13 @@ export function PartnerOrganizationSettings() {
 
   async function testSmtp() {
     if (!organizationId) return;
-    const typedPassword = smtpPassword.trim();
-    if (!typedPassword && !smtpHasPassword) {
+    const typedPassword = smtpPassword;
+    if (!typedPassword) {
       toast({
         variant: "destructive",
-        title: "SMTP password required",
+        title: "Type the mailbox password",
         description:
-          "No password is saved yet. Type the mailbox password, click Save, then Send test.",
+          "Type the real mailbox password, then click Send test while it is still filled in. Do not click Save first — Save clears the box.",
       });
       return;
     }
@@ -246,7 +246,7 @@ export function PartnerOrganizationSettings() {
         body: JSON.stringify({
           action: "test_smtp",
           to,
-          ...(typedPassword ? { password: typedPassword } : {}),
+          password: typedPassword,
           enabled: smtpEnabled,
           host: smtpHost,
           port: Number(smtpPort) || 587,
@@ -409,17 +409,13 @@ export function PartnerOrganizationSettings() {
             <Input
               type="password"
               autoComplete="new-password"
-              placeholder={
-                smtpHasPassword
-                  ? "Saved — type only to replace"
-                  : "Enter mailbox password"
-              }
+              placeholder="Type mailbox password, then Send test"
               value={smtpPassword}
               onChange={(e) => setSmtpPassword(e.target.value)}
             />
             <p className="text-xs text-muted-foreground">
-              After Save, this box clears on purpose (password is stored encrypted). Send test uses
-              the saved password; type again only to replace it.
+              For Send test: type the password, then click Send test immediately. Do not click Save
+              first — Save clears this box on purpose.
             </p>
           </div>
           <div className="space-y-1.5">

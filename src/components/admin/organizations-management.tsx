@@ -530,14 +530,15 @@ export function OrganizationsManagement() {
 
   async function handleTestSmtp() {
     if (!connectorsOrg || !user || saving) return;
-    const typedPassword = smtpPassword.trim();
-    const hasSavedPassword = Boolean(connectorsOrg.connectors?.smtp?.hasPassword);
-    if (!typedPassword && !hasSavedPassword) {
+    // Stored ciphertext may be unlockable only after a typed Send test re-encrypts it.
+    // Always require a typed password here so the test never depends on decrypt alone.
+    const typedPassword = smtpPassword;
+    if (!typedPassword) {
       toast({
         variant: "destructive",
-        title: "SMTP password required",
+        title: "Type the mailbox password",
         description:
-          "No password is saved yet. Type the mailbox password, click Save SMTP, then Send test.",
+          "Click Password, type the real mailbox password, then click Send test while it is still filled in. Do not click Save first — Save clears the box.",
       });
       return;
     }
@@ -555,8 +556,7 @@ export function OrganizationsManagement() {
           body: JSON.stringify({
             action: "test_smtp",
             to: smtpTestTo,
-            // Optional: typed password is re-saved then used. Empty = use stored secret.
-            ...(typedPassword ? { password: typedPassword } : {}),
+            password: typedPassword,
             enabled: smtpEnabled,
             host: smtpHost,
             port: Number(smtpPort) || 587,
@@ -1575,7 +1575,7 @@ export function OrganizationsManagement() {
                     <Label htmlFor="smtp-password">
                       Password
                       {connectorsOrg.connectors?.smtp?.hasPassword
-                        ? " (saved — leave blank to keep; type to replace)"
+                        ? " (type again for Send test)"
                         : " (required)"}
                     </Label>
                     <Input
@@ -1586,16 +1586,11 @@ export function OrganizationsManagement() {
                       value={smtpPassword}
                       onChange={(e) => setSmtpPassword(e.target.value)}
                       disabled={!smtpEnabled}
-                      placeholder={
-                        connectorsOrg.connectors?.smtp?.hasPassword
-                          ? "Saved — type only to replace"
-                          : "Mailbox password"
-                      }
+                      placeholder="Type mailbox password, then Send test"
                     />
                     <p className="text-xs text-muted-foreground">
-                      After Save, this box clears on purpose (password is stored encrypted). Send
-                      test works with the saved password; type again only if you need to replace it
-                      or if unlock fails.
+                      For Send test: type the password, then click Send test immediately. Do not
+                      click Save first — Save clears this box on purpose.
                     </p>
                   </div>
                   <div className="space-y-1.5">

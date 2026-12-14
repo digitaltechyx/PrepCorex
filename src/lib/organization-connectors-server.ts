@@ -6,8 +6,10 @@ import {
 } from "@/lib/organization-constants";
 import {
   decryptOrgSecret,
-  encryptOrgSecret,
+  encryptOrgSecretVerified,
   isEncryptedOrgSecret,
+  orgConnectorSecretCandidateCount,
+  tryDecryptOrgSecret,
 } from "@/lib/org-secret-crypto";
 import type {
   OrganizationConnectors,
@@ -72,6 +74,24 @@ export async function getOrganizationConnectors(
   return parseOrganizationConnectors(snap.data()?.connectors);
 }
 
+/** True when stored SMTP passwordEnc decrypts with current server secrets. */
+export async function canUnlockOrganizationSmtpPassword(
+  organizationId: string
+): Promise<boolean> {
+  const id = asString(organizationId);
+  if (!id) return false;
+  const snap = await adminDb().collection(ORGANIZATIONS_COLLECTION).doc(id).get();
+  if (!snap.exists) return false;
+  const smtp = snap.data()?.connectors?.smtp;
+  const stored =
+    asString(smtp?.passwordEnc) ||
+    asString(smtp?.passwordEncrypted) ||
+    asString(smtp?.password);
+  if (!stored) return false;
+  if (!isEncryptedOrgSecret(stored)) return Boolean(stored);
+  return tryDecryptOrgSecret(stored) != null;
+}
+
 export async function saveOrganizationSmtpConnector(input: {
   organizationId: string;
   enabled: boolean;
@@ -93,19 +113,29 @@ export async function saveOrganizationSmtpConnector(input: {
   if (!snap.exists) throw new Error("Organization not found.");
 
   const prev = (snap.data()?.connectors?.smtp || {}) as Record<string, unknown>;
-  const password = asString(input.password);
+  // Do not trim the mailbox password — only coerce type.
+  const password =
+    input.password != null && String(input.password).length > 0
+      ? String(input.password)
+      : "";
   // Prefer passwordEnc; accept legacy field names / plaintext and normalize to enc.v1.
   let passwordEnc =
     asString(prev.passwordEnc) ||
     asString(prev.passwordEncrypted) ||
     asString(prev.password);
   if (password) {
-    passwordEnc = encryptOrgSecret(password);
+    // Round-trip verify so a bad/missing ORG_CONNECTORS_SECRET fails at save time.
+    passwordEnc = encryptOrgSecretVerified(password);
   } else if (passwordEnc && !isEncryptedOrgSecret(passwordEnc)) {
-    passwordEnc = encryptOrgSecret(passwordEnc);
+    passwordEnc = encryptOrgSecretVerified(passwordEnc);
   }
   if (input.enabled && !passwordEnc) {
     throw new Error("SMTP password is required when enabling partner email.");
+  }
+  if (orgConnectorSecretCandidateCount() === 0) {
+    throw new Error(
+      "ORG_CONNECTORS_SECRET is not set on the server. Add it in Vercel → Settings → Environment Variables (Production), then redeploy."
+    );
   }
 
   const smtpDoc: Record<string, unknown> = {
@@ -173,7 +203,7 @@ export async function resolveSmtpConfigForOrganization(
   } catch (e) {
     console.error("[resolveSmtpConfigForOrganization] decrypt failed", id, e);
     throw new Error(
-      "Partner SMTP password could not be unlocked. Re-enter the SMTP password and save again. Also confirm ORG_CONNECTORS_SECRET is set on Vercel (same value used when the password was saved)."
+      "Partner SMTP password could not be unlocked. Type the mailbox password in the Password field, then click Send test while it is still filled in (do not click Save first). Also confirm ORG_CONNECTORS_SECRET is set on Vercel Production."
     );
   }
   if (!password) {
@@ -199,36 +229,49 @@ export async function testOrganizationSmtp(
   /** When set (form password), use this instead of decrypting the stored secret. */
   passwordOverride?: string | null
 ): Promise<void> {
-  const cfg = await resolveSmtpConfigForOrganization(organizationId).catch((e) => {
-    // Allow testing with a freshly typed password even if stored secret cannot unlock.
-    if (!asString(passwordOverride)) throw e;
-    return null;
-  });
+  // Prefer the typed password path: never depend on decrypt for the test send.
+  const override =
+    passwordOverride != null && String(passwordOverride).length > 0
+      ? String(passwordOverride)
+      : "";
 
-  let smtpHost = cfg?.smtpHost || "";
-  let smtpPort = cfg?.smtpPort || 587;
-  let smtpUser = cfg?.smtpUser || "";
-  let smtpPassword = cfg?.smtpPassword || "";
-  let smtpSecure = cfg?.smtpSecure ?? false;
-  let smtpFrom = cfg?.smtpFrom || "";
-  let smtpFromName = cfg?.smtpFromName || "Notifications";
+  let smtpHost = "";
+  let smtpPort = 587;
+  let smtpUser = "";
+  let smtpPassword = "";
+  let smtpSecure = false;
+  let smtpFrom = "";
+  let smtpFromName = "Notifications";
 
-  const override = asString(passwordOverride);
   if (override) {
     const snap = await adminDb().collection(ORGANIZATIONS_COLLECTION).doc(organizationId).get();
     const smtp = snap.data()?.connectors?.smtp || {};
-    smtpHost = asString(smtp.host) || smtpHost;
-    smtpPort = Number(smtp.port) || smtpPort || 587;
-    smtpUser = asString(smtp.user) || smtpUser;
-    smtpFrom = asString(smtp.fromEmail) || asString(smtp.user) || smtpFrom;
-    smtpFromName = asString(smtp.fromName) || smtpFromName;
+    smtpHost = asString(smtp.host);
+    smtpPort = Number(smtp.port) || 587;
+    smtpUser = asString(smtp.user);
+    smtpFrom = asString(smtp.fromEmail) || asString(smtp.user);
+    smtpFromName = asString(smtp.fromName) || "Notifications";
     smtpSecure = Boolean(smtp.secure);
     smtpPassword = override;
+  } else {
+    const cfg = await resolveSmtpConfigForOrganization(organizationId);
+    if (!cfg) {
+      throw new Error(
+        "Partner SMTP is not enabled or not configured. Save SMTP settings first."
+      );
+    }
+    smtpHost = cfg.smtpHost;
+    smtpPort = cfg.smtpPort;
+    smtpUser = cfg.smtpUser;
+    smtpPassword = cfg.smtpPassword;
+    smtpSecure = cfg.smtpSecure;
+    smtpFrom = cfg.smtpFrom;
+    smtpFromName = cfg.smtpFromName;
   }
 
   if (!smtpHost || !smtpUser || !smtpPassword) {
     throw new Error(
-      "Partner SMTP is not ready. Enter host, username, and password, click Save SMTP, then Send test."
+      "Partner SMTP is not ready. Type the mailbox password in the Password field, then click Send test (do not Save first — Save clears the box)."
     );
   }
 
@@ -262,7 +305,7 @@ export async function saveOrganizationGoogleDriveTokens(input: {
   if (!organizationId || organizationId === MASTER_ORGANIZATION_ID) {
     throw new Error("Invalid organization for Google Drive connector.");
   }
-  const refreshTokenEnc = encryptOrgSecret(input.refreshToken);
+  const refreshTokenEnc = encryptOrgSecretVerified(input.refreshToken);
   await adminDb()
     .collection(ORGANIZATIONS_COLLECTION)
     .doc(organizationId)

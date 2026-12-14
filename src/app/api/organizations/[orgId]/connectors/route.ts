@@ -3,11 +3,13 @@ import { verifyBearerToken } from "@/lib/api-admin-auth";
 import { MASTER_ORGANIZATION_ID } from "@/lib/organization-constants";
 import { assertCanManageOrganization } from "@/lib/organization-access-server";
 import {
+  canUnlockOrganizationSmtpPassword,
   disconnectOrganizationGoogleDrive,
   getOrganizationConnectors,
   saveOrganizationSmtpConnector,
   testOrganizationSmtp,
 } from "@/lib/organization-connectors-server";
+import { orgConnectorSecretCandidateCount } from "@/lib/org-secret-crypto";
 import { appendOrganizationAuditEvent } from "@/lib/organization-audit-server";
 
 export const dynamic = "force-dynamic";
@@ -28,7 +30,13 @@ export async function GET(
       return NextResponse.json({ error: "Invalid organization." }, { status: 400 });
     }
     const connectors = await getOrganizationConnectors(organizationId);
-    return NextResponse.json({ success: true, connectors });
+    const smtpUnlockable = await canUnlockOrganizationSmtpPassword(organizationId);
+    return NextResponse.json({
+      success: true,
+      connectors,
+      smtpUnlockable,
+      connectorSecretsConfigured: orgConnectorSecretCandidateCount() > 0,
+    });
   } catch (e) {
     return NextResponse.json(
       { error: e instanceof Error ? e.message : "Failed to load connectors" },

@@ -3,6 +3,15 @@ import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from "node:
 const SCRYPT_SALT = "prepcorex-org-connectors-v1";
 const keyCache = new Map<string, Buffer>();
 
+/** Normalize env secrets (quotes / BOM / newlines from dashboard paste). */
+function normalizeSecret(raw: unknown): string {
+  return String(raw || "")
+    .replace(/^\uFEFF/, "")
+    .trim()
+    .replace(/^["']|["']$/g, "")
+    .trim();
+}
+
 /**
  * Candidate secrets for partner connector encryption.
  * Prefer ORG_CONNECTORS_SECRET; keep older fallbacks so passwords encrypted
@@ -14,7 +23,7 @@ function candidateSecrets(): string[] {
     process.env.GOOGLE_CLIENT_SECRET,
     process.env.STRIPE_SECRET_KEY,
   ]
-    .map((s) => String(s || "").trim())
+    .map(normalizeSecret)
     .filter(Boolean);
   // Unique, preserve order (preferred first).
   return Array.from(new Set(list));
@@ -36,6 +45,11 @@ function primaryEncryptionKey(): Buffer {
     );
   }
   return keyFromSecret(secrets[0]!);
+}
+
+/** How many encryption secrets are configured (never the values). */
+export function orgConnectorSecretCandidateCount(): number {
+  return candidateSecrets().length;
 }
 
 /** Returns `enc.v1.<iv>.<tag>.<ciphertext>` base64url parts. */
@@ -82,8 +96,34 @@ export function decryptOrgSecret(payload: string): string {
     }
   }
 
-  console.error("[org-secret-crypto] decrypt failed with all candidate secrets", lastError);
+  console.error("[org-secret-crypto] decrypt failed with all candidate secrets", {
+    candidateCount: secrets.length,
+    lastError,
+  });
   throw new Error("Invalid encrypted secret payload.");
+}
+
+/**
+ * Encrypt and immediately decrypt to prove the runtime secret works.
+ * Throws if ORG_CONNECTORS_SECRET / fallbacks are missing or mismatched.
+ */
+export function encryptOrgSecretVerified(plain: string): string {
+  const enc = encryptOrgSecret(plain);
+  const unlocked = decryptOrgSecret(enc);
+  if (unlocked !== plain) {
+    throw new Error(
+      "ORG_CONNECTORS_SECRET round-trip failed. Check the Production env value on Vercel."
+    );
+  }
+  return enc;
+}
+
+export function tryDecryptOrgSecret(payload: string): string | null {
+  try {
+    return decryptOrgSecret(payload);
+  } catch {
+    return null;
+  }
 }
 
 export function isEncryptedOrgSecret(value: unknown): boolean {
