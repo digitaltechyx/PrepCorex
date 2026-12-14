@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminDb, adminFieldValue } from "@/lib/firebase-admin";
 import { assertCanSubmitInboundForUser } from "@/lib/inbound-submit-auth";
+import { isAdminLikeUserDoc, isPartnerOrgOperatorDoc } from "@/lib/api-admin-auth";
 import { MASTER_ORGANIZATION_ID } from "@/lib/organization-constants";
 
 export const dynamic = "force-dynamic";
@@ -34,7 +35,8 @@ type LineBody = {
 
 /**
  * Admin / partner-admin inbound create via Admin SDK.
- * Avoids client Firestore rule edge cases when managing self or same-org clients.
+ * Platform admins and partner operators auto-approve (agency full control).
+ * Regular clients creating for themselves stay pending.
  */
 export async function POST(request: NextRequest) {
   try {
@@ -44,6 +46,11 @@ export async function POST(request: NextRequest) {
     const line = (body.line || {}) as LineBody;
     const productName = String(line.productName || "").trim();
     const quantity = Math.max(1, Math.floor(Number(line.quantity) || 0));
+    const inventoryType = String(line.inventoryType || "product").trim() || "product";
+    const requestedQuantity = Math.max(
+      1,
+      Math.floor(Number(line.requestedQuantity) || quantity)
+    );
 
     if (!userId || !productName || !quantity) {
       return NextResponse.json(
@@ -65,23 +72,47 @@ export async function POST(request: NextRequest) {
     const organizationId =
       String(target.organizationId || "").trim() || MASTER_ORGANIZATION_ID;
 
+    const actorSnap = await adminDb().collection("users").doc(auth.uid).get();
+    const actor = actorSnap.exists ? actorSnap.data() || {} : {};
+    // Quick Add putaway flow creates pending then approves+stocks in a follow-up step.
+    const deferApproval = body.deferApproval === true;
+    // Agency / platform operators control their own inbound — no PrepCorex approval gate.
+    const autoApprove =
+      !deferApproval &&
+      (isAdminLikeUserDoc(actor) || isPartnerOrgOperatorDoc(actor));
+
     const FieldValue = adminFieldValue();
     const payload: Record<string, unknown> = {
       userId,
       userName: userName || String(target.name || target.email || "Unknown User"),
       organizationId,
-      inventoryType: String(line.inventoryType || "product"),
+      inventoryType,
       productName,
       quantity,
-      requestedQuantity: Math.max(
-        1,
-        Math.floor(Number(line.requestedQuantity) || quantity)
-      ),
-      status: "pending",
+      requestedQuantity,
+      status: autoApprove ? "approved" : "pending",
       addDate: FieldValue.serverTimestamp(),
       requestedAt: FieldValue.serverTimestamp(),
       requestedBy: auth.uid,
     };
+
+    if (autoApprove) {
+      payload.approvedBy = auth.uid;
+      payload.approvedAt = FieldValue.serverTimestamp();
+      payload.approvalSource = isPartnerOrgOperatorDoc(actor)
+        ? "partner_admin_submit"
+        : "admin_submit";
+      payload.receivingDate = FieldValue.serverTimestamp();
+      payload.receivedQuantity = quantity;
+      if (inventoryType === "product") {
+        // Same as admin approve → warehouse receive + putaway next.
+        payload.inboundReceiveMode = "normal";
+        payload.fulfillmentStatus = "open";
+        payload.warehouseGoodReceivedQty = 0;
+        payload.warehouseDamagedReceivedQty = 0;
+        payload.inboundWorkflowVersion = 2;
+      }
+    }
 
     if (body.shipmentType) payload.shipmentType = String(body.shipmentType);
     if (body.loadContents) payload.loadContents = body.loadContents;
@@ -112,16 +143,50 @@ export async function POST(request: NextRequest) {
       if (line.carrier) payload.carrier = String(line.carrier);
     }
 
-    const ref = await adminDb()
-      .collection("users")
-      .doc(userId)
-      .collection("inventoryRequests")
-      .add(payload);
+    const userRef = adminDb().collection("users").doc(userId);
+    const requestRef = userRef.collection("inventoryRequests").doc();
+    const batch = adminDb().batch();
+    batch.set(requestRef, payload);
+
+    // Non-product inbound stocks immediately on operator approve (same as admin dashboard).
+    if (autoApprove && inventoryType !== "product") {
+      const inventoryRef = userRef.collection("inventory").doc();
+      const inventoryPayload: Record<string, unknown> = {
+        productName,
+        quantity,
+        requestedQuantity,
+        receivedQuantity: quantity,
+        sourceRequestId: requestRef.id,
+        dateAdded: FieldValue.serverTimestamp(),
+        receivingDate: FieldValue.serverTimestamp(),
+        status: "In Stock",
+        inventoryType,
+        organizationId,
+        requestedBy: auth.uid,
+        approvedBy: auth.uid,
+        approvedAt: FieldValue.serverTimestamp(),
+        remarks: line.remarks ? String(line.remarks) : "",
+      };
+      if (Array.isArray(line.imageUrls) && line.imageUrls.length > 0) {
+        inventoryPayload.imageUrls = line.imageUrls.map(String);
+      } else if (line.imageUrl) {
+        inventoryPayload.imageUrls = [String(line.imageUrl)];
+      }
+      if (line.sku) inventoryPayload.sku = String(line.sku);
+      if (line.containerSize) inventoryPayload.containerSize = String(line.containerSize);
+      if (line.retailIdentifier) {
+        inventoryPayload.retailIdentifier = String(line.retailIdentifier);
+      }
+      batch.set(inventoryRef, inventoryPayload);
+    }
+
+    await batch.commit();
 
     return NextResponse.json({
       success: true,
       batchId: null,
-      requestIds: [ref.id],
+      requestIds: [requestRef.id],
+      autoApproved: autoApprove,
     });
   } catch (e) {
     console.error("[POST /api/inbound/submit]", e);

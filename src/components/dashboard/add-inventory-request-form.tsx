@@ -1204,10 +1204,11 @@ export function AddInventoryRequestForm({
 
       // Admin / partner-admin managing a selected account: write via Admin SDK API
       // (avoids client Firestore rule edge cases, including managing own account).
-      let submitted: { batchId: string | null; requestIds: string[] };
+      let submitted: { batchId: string | null; requestIds: string[]; autoApproved?: boolean };
       if (targetUserId && user) {
         const token = await user.getIdToken();
         const requestIds: string[] = [];
+        let autoApproved = false;
         for (const line of batchLines) {
           const res = await fetch("/api/inbound/submit", {
             method: "POST",
@@ -1221,6 +1222,8 @@ export function AddInventoryRequestForm({
               shipmentType: shipmentType || undefined,
               loadContents: isContainerBatch ? loadContents || undefined : undefined,
               productNotes: isContainerBatch ? productNotes.trim() || undefined : undefined,
+              // Quick Add still runs approve + putaway after create.
+              deferApproval: isQuickStock,
               line,
             }),
           });
@@ -1233,8 +1236,9 @@ export function AddInventoryRequestForm({
           if (Array.isArray(data.requestIds)) {
             requestIds.push(...data.requestIds.map(String));
           }
+          if (data.autoApproved === true) autoApproved = true;
         }
-        submitted = { batchId: null, requestIds };
+        submitted = { batchId: null, requestIds, autoApproved };
       } else {
         submitted = await submitInboundBatch({
           userId: ownerId,
@@ -1271,9 +1275,13 @@ export function AddInventoryRequestForm({
       const submittedCount = batchLines.length;
 
       let successDescription =
-        submittedCount > 1
-          ? `Inbound batch submitted (${submittedCount} items). Waiting for admin approval.`
-          : "Inventory request submitted. Waiting for admin approval.";
+        submitted.autoApproved
+          ? submittedCount > 1
+            ? `Inbound approved (${submittedCount} items). Ready for warehouse receive.`
+            : "Inbound approved. Ready for warehouse receive (or use Quick Add for immediate putaway)."
+          : submittedCount > 1
+            ? `Inbound batch submitted (${submittedCount} items). Waiting for admin approval.`
+            : "Inventory request submitted. Waiting for admin approval.";
 
       if (isQuickStock && afterRequestsCreated && submitted.requestIds.length > 0) {
         const after = await afterRequestsCreated({

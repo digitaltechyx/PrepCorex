@@ -3038,7 +3038,7 @@ export function AdminInventoryManagement({
               Add New Inventory
             </CardTitle>
             <CardDescription className="text-xs text-indigo-700 sm:text-sm">
-              Quick Add: full inbound + putaway (stock live immediately). Create Request: pending approval.
+              Quick Add: stock live with putaway. Create Request: partner/admin auto-approves (ready for warehouse receive); clients wait for approval.
             </CardDescription>
           </CardHeader>
           <CardContent className="min-w-0 space-y-3 p-3 sm:space-y-4 sm:p-6">
