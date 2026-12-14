@@ -161,20 +161,26 @@ export async function resolveSmtpConfigForOrganization(
     asString(smtp.passwordEnc) ||
     asString(smtp.passwordEncrypted) ||
     asString(smtp.password);
-  if (!stored) return null;
+  if (!stored) {
+    throw new Error(
+      "Partner SMTP is enabled but no password is saved. Open Organization settings, enter the SMTP password, and click Save email connector."
+    );
+  }
 
   let password: string;
   try {
     password = isEncryptedOrgSecret(stored) ? decryptOrgSecret(stored) : stored;
   } catch (e) {
-    console.error(
-      "[resolveSmtpConfigForOrganization] decrypt failed; falling back to platform SMTP",
-      id,
-      e
+    console.error("[resolveSmtpConfigForOrganization] decrypt failed", id, e);
+    throw new Error(
+      "Partner SMTP password could not be unlocked. Re-enter the SMTP password and save again. Also confirm ORG_CONNECTORS_SECRET is set on Vercel (same value used when the password was saved)."
     );
-    return null;
   }
-  if (!password) return null;
+  if (!password) {
+    throw new Error(
+      "Partner SMTP password is empty. Re-enter it in Organization settings and save."
+    );
+  }
 
   return {
     smtpHost: asString(smtp.host),

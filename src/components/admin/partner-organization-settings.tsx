@@ -66,6 +66,8 @@ export function PartnerOrganizationSettings() {
   const [smtpFromEmail, setSmtpFromEmail] = useState("");
   const [smtpFromName, setSmtpFromName] = useState("");
   const [smtpPassword, setSmtpPassword] = useState("");
+  const [smtpHasPassword, setSmtpHasPassword] = useState(false);
+  const [testingSmtp, setTestingSmtp] = useState(false);
 
   const organizationId = String(userProfile?.organizationId || "").trim();
   const canUse =
@@ -108,6 +110,8 @@ export function PartnerOrganizationSettings() {
       setSmtpUser(smtp?.user || "");
       setSmtpFromEmail(smtp?.fromEmail || "");
       setSmtpFromName(smtp?.fromName || "");
+      setSmtpHasPassword(Boolean(smtp?.hasPassword));
+      setSmtpPassword("");
     } catch (e) {
       toast({
         variant: "destructive",
@@ -197,7 +201,13 @@ export function PartnerOrganizationSettings() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "SMTP save failed");
       setSmtpPassword("");
-      toast({ title: "Email connector saved" });
+      setSmtpHasPassword(Boolean(data.smtp?.hasPassword) || smtpHasPassword || Boolean(smtpPassword));
+      toast({
+        title: "Email connector saved",
+        description: data.smtp?.hasPassword
+          ? "Password is stored securely (field stays blank on purpose)."
+          : "Saved. If Enabled is on, enter a password and save again.",
+      });
       await load();
     } catch (e) {
       toast({
@@ -207,6 +217,35 @@ export function PartnerOrganizationSettings() {
       });
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function testSmtp() {
+    if (!organizationId) return;
+    setTestingSmtp(true);
+    try {
+      const headers = await authHeaders();
+      const to =
+        String(user?.email || smtpFromEmail || smtpUser || "").trim() || "";
+      const res = await fetch(`/api/organizations/${organizationId}/connectors`, {
+        method: "PUT",
+        headers,
+        body: JSON.stringify({ action: "test_smtp", to }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "SMTP test failed");
+      toast({
+        title: "Test email sent",
+        description: `Check inbox for ${to}. From address should be your SMTP From email, not info@prepservicesfba.com.`,
+      });
+    } catch (e) {
+      toast({
+        variant: "destructive",
+        title: "SMTP test failed",
+        description: e instanceof Error ? e.message : "Unknown error",
+      });
+    } finally {
+      setTestingSmtp(false);
     }
   }
 
@@ -330,13 +369,26 @@ export function PartnerOrganizationSettings() {
             <Label>Username</Label>
             <Input value={smtpUser} onChange={(e) => setSmtpUser(e.target.value)} />
           </div>
-          <div className="space-y-1.5">
-            <Label>Password {org?.connectors?.smtp?.hasPassword ? "(leave blank to keep)" : ""}</Label>
+          <div className="space-y-1.5 sm:col-span-2">
+            <Label>
+              Password{" "}
+              {smtpHasPassword ? (
+                <span className="font-normal text-emerald-700">(saved — leave blank to keep)</span>
+              ) : (
+                <span className="font-normal text-amber-700">(required when Enabled)</span>
+              )}
+            </Label>
             <Input
               type="password"
+              autoComplete="new-password"
+              placeholder={smtpHasPassword ? "••••••••  (saved)" : "Enter mailbox password"}
               value={smtpPassword}
               onChange={(e) => setSmtpPassword(e.target.value)}
             />
+            <p className="text-xs text-muted-foreground">
+              The password field always clears after save for security. That does not mean it was
+              deleted — look for the green “saved” label above.
+            </p>
           </div>
           <div className="space-y-1.5">
             <Label>From email</Label>
@@ -347,9 +399,20 @@ export function PartnerOrganizationSettings() {
             <Input value={smtpFromName} onChange={(e) => setSmtpFromName(e.target.value)} />
           </div>
         </div>
-        <Button onClick={() => void saveSmtp()} disabled={saving} variant="secondary">
-          Save email connector
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button onClick={() => void saveSmtp()} disabled={saving} variant="secondary">
+            Save email connector
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={saving || testingSmtp || !smtpEnabled}
+            onClick={() => void testSmtp()}
+          >
+            {testingSmtp ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+            Send test email
+          </Button>
+        </div>
       </section>
 
       <section className="space-y-3 rounded-lg border p-5">

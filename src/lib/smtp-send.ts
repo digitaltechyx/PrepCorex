@@ -42,14 +42,11 @@ export async function sendTransactionalEmail(input: SendMailInput): Promise<void
     organizationId = await resolveOrganizationIdForUser(input.userId);
   }
 
+  // Partner org with SMTP enabled must use that connector — never silently fall back
+  // to PrepCorex mail (that made From look like TransportPro <info@prepservicesfba.com>).
   let orgCfg = null;
   if (organizationId) {
-    try {
-      orgCfg = await resolveSmtpConfigForOrganization(organizationId);
-    } catch (e) {
-      console.error("[sendTransactionalEmail] partner SMTP resolve failed; using platform", e);
-      orgCfg = null;
-    }
+    orgCfg = await resolveSmtpConfigForOrganization(organizationId);
   }
   const cfg = orgCfg || getPlatformSmtpConfig();
 
@@ -92,8 +89,15 @@ export async function sendTransactionalEmail(input: SendMailInput): Promise<void
 
 export function friendlySmtpErrorMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error || "");
-  if (/invalid encrypted secret payload|ORG_CONNECTORS_SECRET/i.test(message)) {
-    return "Partner email connector needs to be saved again (SMTP password). Then retry.";
+  if (
+    /invalid encrypted secret payload|ORG_CONNECTORS_SECRET|could not be unlocked|no password is saved|password is empty/i.test(
+      message
+    )
+  ) {
+    return (
+      message ||
+      "Partner email connector needs to be saved again (SMTP password). Then retry."
+    );
   }
   if (/535|authentication failed|invalid login/i.test(message)) {
     return "Email could not be sent because the sender mailbox authentication failed. Please check SMTP username/password or app password.";
