@@ -133,8 +133,16 @@ export function AdminIntegrationsDashboard() {
       const res = await fetch("/api/admin/integrations/overview", {
         headers: { Authorization: `Bearer ${token}` },
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "Failed to load overview");
+      const data = await res.json().catch(() => ({} as { error?: string }));
+      if (!res.ok) {
+        const msg =
+          typeof data.error === "string" && data.error.trim()
+            ? data.error
+            : res.status === 403
+              ? "Forbidden — partner admin cannot load this overview yet."
+              : `Failed to load overview (HTTP ${res.status}).`;
+        throw new Error(msg);
+      }
       setPlatformStats(data.platforms ?? []);
       setConnections(data.connections ?? []);
       setOverviewUsers(data.users ?? []);
