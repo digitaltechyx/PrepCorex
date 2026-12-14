@@ -1,5 +1,53 @@
 import type { OrganizationBranding } from "@/types";
 
+/** Partner branding upload limits (client + server share these). */
+export type OrgBrandingAssetKind = "logo" | "favicon";
+
+export const ORG_BRANDING_ASSET_LIMITS: Record<
+  OrgBrandingAssetKind,
+  { maxBytes: number; label: string; accept: string; mimeTypes: string[]; hint: string }
+> = {
+  logo: {
+    maxBytes: 2 * 1024 * 1024,
+    label: "2 MB",
+    accept: "image/png,image/jpeg,image/webp,image/svg+xml",
+    mimeTypes: ["image/png", "image/jpeg", "image/webp", "image/svg+xml"],
+    hint: "PNG, JPG, WebP or SVG · max 2 MB · square (1:1) works best, e.g. 512×512 px.",
+  },
+  favicon: {
+    maxBytes: 512 * 1024,
+    label: "512 KB",
+    accept: "image/png,image/x-icon,image/vnd.microsoft.icon,image/svg+xml,image/webp",
+    mimeTypes: [
+      "image/png",
+      "image/x-icon",
+      "image/vnd.microsoft.icon",
+      "image/svg+xml",
+      "image/webp",
+    ],
+    hint: "PNG, ICO, SVG or WebP · max 512 KB · square, 32–256 px (e.g. 64×64).",
+  },
+};
+
+/** Returns an error message, or null when the file is acceptable. */
+export function validateBrandingAssetFile(
+  kind: OrgBrandingAssetKind,
+  file: { size: number; type: string; name?: string }
+): string | null {
+  const limits = ORG_BRANDING_ASSET_LIMITS[kind];
+  const type = String(file.type || "").toLowerCase();
+  const name = String(file.name || "").toLowerCase();
+  const icoByName = kind === "favicon" && name.endsWith(".ico");
+  if (!limits.mimeTypes.includes(type) && !icoByName) {
+    return `Unsupported file type. ${limits.hint}`;
+  }
+  if (file.size <= 0) return "The selected file is empty.";
+  if (file.size > limits.maxBytes) {
+    return `File is too large (${(file.size / 1024).toFixed(0)} KB). Max for ${kind} is ${limits.label}.`;
+  }
+  return null;
+}
+
 /** Convert #RRGGBB to space-separated HSL channels for shadcn CSS vars. */
 export function hexToHslChannels(hex: string | null | undefined): string | null {
   const raw = String(hex || "").trim();

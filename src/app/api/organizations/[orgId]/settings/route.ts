@@ -37,6 +37,10 @@ export async function GET(
         primaryDomain: data.primaryDomain || null,
         domainVerified: Boolean(data.domainVerified),
         branding: data.branding || null,
+        partnerSetupCompletedAt:
+          typeof data.partnerSetupCompletedAt?.toDate === "function"
+            ? data.partnerSetupCompletedAt.toDate().toISOString()
+            : null,
         stripeConnect: data.stripeConnect || null,
         connectors: {
           smtp: data.connectors?.smtp
@@ -112,6 +116,27 @@ export async function PATCH(
       supportEmail:
         brandingRaw.supportEmail != null ? String(brandingRaw.supportEmail).trim() || null : null,
     };
+
+    if (branding.primaryColor && !/^#[0-9a-fA-F]{6}$/.test(branding.primaryColor)) {
+      return NextResponse.json(
+        { error: "Primary color must be a hex value like #0f2744." },
+        { status: 400 }
+      );
+    }
+    for (const [label, url] of [
+      ["Logo URL", branding.logoUrl],
+      ["Favicon URL", branding.faviconUrl],
+    ] as const) {
+      if (url && !/^https?:\/\//i.test(url) && !url.startsWith("/")) {
+        return NextResponse.json(
+          { error: `${label} must start with https:// (or upload a file instead).` },
+          { status: 400 }
+        );
+      }
+    }
+    if (branding.supportEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(branding.supportEmail)) {
+      return NextResponse.json({ error: "Support email is not a valid email address." }, { status: 400 });
+    }
 
     await adminDb()
       .collection(ORGANIZATIONS_COLLECTION)

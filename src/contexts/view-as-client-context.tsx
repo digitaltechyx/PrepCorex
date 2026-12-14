@@ -14,6 +14,7 @@ import { doc, getDoc, onSnapshot } from "firebase/firestore";
 import { onAuthStateChanged, type User } from "firebase/auth";
 import { auth, db } from "@/lib/firebase";
 import { normalizeUserLocationIds } from "@/lib/user-locations";
+import { reviveFirestoreJson } from "@/lib/firestore-json-client";
 import type { UserProfile } from "@/types";
 
 const VIEW_AS_SESSION_KEY = "pcx_view_as_client_uid_v1";
@@ -26,6 +27,11 @@ export type ViewAsClientState = {
   targetUid: string | null;
   targetProfile: UserProfile | null;
   targetLoading: boolean;
+  /**
+   * Set when a `?viewAs=` target could not be opened (not in your org, not found, read denied…).
+   * The dashboard must show this instead of silently rendering the signed-in admin's own account.
+   */
+  viewAsError: string | null;
   clearViewAs: () => void;
 };
 
@@ -35,8 +41,32 @@ export const ViewAsClientContext = createContext<ViewAsClientState>({
   targetUid: null,
   targetProfile: null,
   targetLoading: false,
+  viewAsError: null,
   clearViewAs: () => {},
 });
+
+/**
+ * Admin SDK read of the target client's profile (same auth as the impersonate API).
+ * Used when the browser's Firestore read of `users/{uid}` is rejected for a partner.
+ */
+async function fetchViewAsProfileViaApi(targetUid: string): Promise<Record<string, unknown>> {
+  const token = await auth.currentUser?.getIdToken();
+  if (!token) throw new Error("Not authenticated.");
+  const res = await fetch(`/api/admin/users/${encodeURIComponent(targetUid)}/view-as-profile`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const raw = await res.text();
+  let body: { error?: string; profile?: Record<string, unknown> } = {};
+  try {
+    body = raw ? (JSON.parse(raw) as typeof body) : {};
+  } catch {
+    body = {};
+  }
+  if (!res.ok || !body.profile) {
+    throw new Error(body.error || `Could not load client profile (HTTP ${res.status}).`);
+  }
+  return reviveFirestoreJson<Record<string, unknown>>(body.profile);
+}
 
 function buildTargetProfile(uid: string, data: Record<string, unknown>): UserProfile {
   const normalizeRole = (r: unknown) => String(r ?? "").trim().toLowerCase();
@@ -129,7 +159,11 @@ export function ViewAsClientProvider({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const viewAsFromUrl = (searchParams.get("viewAs") || "").trim();
-  const [viewAsUid, setViewAsUid] = useState<string>("");
+  // Seed from the URL so the very first render already knows a client preview was requested.
+  // Starting at "" left a window where /dashboard painted (and ran its redirect effects as)
+  // the signed-in partner's own account — "White Lable #10184" + Unlock — before the target loaded.
+  const [viewAsUid, setViewAsUid] = useState<string>(viewAsFromUrl);
+  const [viewAsError, setViewAsError] = useState<string | null>(null);
 
   const onClientDashboard = (pathname || "").startsWith("/dashboard");
 
@@ -177,6 +211,7 @@ export function ViewAsClientProvider({ children }: { children: ReactNode }) {
     if (!authReady) return;
     if (viewAsFromUrl) {
       writeSessionViewAs(viewAsFromUrl);
+      setViewAsError(null);
       setViewAsUid(viewAsFromUrl);
       return;
     }
@@ -191,7 +226,13 @@ export function ViewAsClientProvider({ children }: { children: ReactNode }) {
   const canViewAs = authReady && !!adminUser && adminIsStaff;
 
   const [targetProfile, setTargetProfile] = useState<UserProfile | null>(null);
-  const [targetLoading, setTargetLoading] = useState(false);
+
+  // A profile only counts for the uid it was loaded for (guards A→B switches).
+  const activeTargetProfile =
+    targetProfile && viewAsUid && targetProfile.uid === viewAsUid ? targetProfile : null;
+  // Derived (not an effect-set flag) so there is no render where a viewAs target exists but
+  // nothing reports "loading" — that gap painted the admin's own account under ?viewAs=.
+  const targetLoading = Boolean(viewAsUid) && !activeTargetProfile;
 
   // Visiting admin while a viewAs session exists: clear it so admin UI is never wrapped as client.
   useEffect(() => {
@@ -206,20 +247,17 @@ export function ViewAsClientProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!viewAsUid) {
       setTargetProfile(null);
-      setTargetLoading(false);
       return;
     }
 
     // Still figuring out whether the signed-in user is admin/staff.
     if (!staffResolved) {
-      setTargetLoading(true);
       return;
     }
 
     if (!canViewAs) {
       // Non-admin with ?viewAs= — ignore quietly.
       setTargetProfile(null);
-      setTargetLoading(false);
       writeSessionViewAs(null);
       setViewAsUid("");
       return;
@@ -227,26 +265,47 @@ export function ViewAsClientProvider({ children }: { children: ReactNode }) {
 
     if (viewAsUid === adminUser?.uid) {
       setTargetProfile(null);
-      setTargetLoading(false);
       writeSessionViewAs(null);
       setViewAsUid("");
       return;
     }
 
     let cancelled = false;
-    setTargetLoading(true);
+
+    /** Stop the preview and say why — never fall through to the admin's own account. */
+    const failView = (message: string) => {
+      if (cancelled) return;
+      console.warn("[view-as]", message);
+      setTargetProfile(null);
+      writeSessionViewAs(null);
+      setViewAsUid("");
+      setViewAsError(message);
+    };
 
     (async () => {
       try {
-        const snap = await getDoc(doc(db, "users", viewAsUid));
+        let data: Record<string, unknown> | null = null;
+        let notFound = false;
+        try {
+          const snap = await getDoc(doc(db, "users", viewAsUid));
+          if (snap.exists()) data = snap.data() as Record<string, unknown>;
+          else notFound = true;
+        } catch (readErr) {
+          // Partner operators can be denied by browser Firestore rules (permission-denied for
+          // same-org clients). Retry through the Admin SDK before giving up.
+          console.warn("[view-as] browser read of target profile failed; using Admin SDK", readErr);
+        }
         if (cancelled) return;
-        if (!snap.exists()) {
-          setTargetProfile(null);
-          writeSessionViewAs(null);
-          setViewAsUid("");
+
+        if (notFound) {
+          failView("Client account not found.");
           return;
         }
-        const data = snap.data() as Record<string, unknown>;
+        if (!data) {
+          data = await fetchViewAsProfileViaApi(viewAsUid);
+          if (cancelled) return;
+        }
+
         // Never view-as platform staff or partner operators — clients only.
         const targetOrgRole = String(data.organizationRole || "").trim();
         if (
@@ -255,27 +314,20 @@ export function ViewAsClientProvider({ children }: { children: ReactNode }) {
           targetOrgRole === "org_admin" ||
           targetOrgRole === "org_staff"
         ) {
-          setTargetProfile(null);
-          writeSessionViewAs(null);
-          setViewAsUid("");
+          failView("You can only view client accounts, not admin or partner operator accounts.");
           return;
         }
         if (adminPartnerOrgId) {
           const targetOrg = String(data.organizationId || "").trim();
           if (!targetOrg || targetOrg !== adminPartnerOrgId) {
-            console.warn("[view-as] target client is not in partner organization");
-            setTargetProfile(null);
-            writeSessionViewAs(null);
-            setViewAsUid("");
+            failView("This client is not in your organization.");
             return;
           }
         }
+        setViewAsError(null);
         setTargetProfile(buildTargetProfile(viewAsUid, data));
       } catch (e) {
-        console.warn("[view-as] failed to load target profile", e);
-        if (!cancelled) setTargetProfile(null);
-      } finally {
-        if (!cancelled) setTargetLoading(false);
+        failView(e instanceof Error && e.message ? e.message : "Could not open this client account.");
       }
     })();
 
@@ -288,20 +340,22 @@ export function ViewAsClientProvider({ children }: { children: ReactNode }) {
     writeSessionViewAs(null);
     setViewAsUid("");
     setTargetProfile(null);
+    setViewAsError(null);
     router.push("/admin/dashboard/users");
   }, [router]);
 
   const isViewingAsClient = Boolean(
-    onClientDashboard && canViewAs && viewAsUid && targetProfile && !targetLoading
+    onClientDashboard && canViewAs && viewAsUid && activeTargetProfile
   );
 
   const value = useMemo<ViewAsClientState>(
     () => ({
       isViewingAsClient,
-      isViewAsPending: Boolean(viewAsUid && onClientDashboard && !isViewingAsClient && (targetLoading || !staffResolved)),
+      isViewAsPending: Boolean(viewAsUid && onClientDashboard && !isViewingAsClient && targetLoading),
       targetUid: isViewingAsClient ? viewAsUid : null,
-      targetProfile: isViewingAsClient ? targetProfile : null,
-      targetLoading: Boolean(viewAsUid && onClientDashboard && (targetLoading || !staffResolved)),
+      targetProfile: isViewingAsClient ? activeTargetProfile : null,
+      targetLoading: Boolean(viewAsUid && onClientDashboard && targetLoading),
+      viewAsError: onClientDashboard ? viewAsError : null,
       clearViewAs,
     }),
     [
@@ -309,8 +363,8 @@ export function ViewAsClientProvider({ children }: { children: ReactNode }) {
       viewAsUid,
       onClientDashboard,
       targetLoading,
-      staffResolved,
-      targetProfile,
+      activeTargetProfile,
+      viewAsError,
       clearViewAs,
     ]
   );

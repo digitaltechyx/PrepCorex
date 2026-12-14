@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { hasRole } from "@/lib/permissions";
 import { formatUserDisplayName } from "@/lib/format-user-display";
 import { useAuth } from "@/hooks/use-auth";
+import { useManagedUsers } from "@/hooks/use-managed-users";
 
 function InventoryContent() {
   const router = useRouter();
@@ -25,7 +26,17 @@ function InventoryContent() {
   const [userDialogOpen, setUserDialogOpen] = useState(false);
   const [userSearchQuery, setUserSearchQuery] = useState("");
   
-  const { data: users, loading: usersLoading, error: usersError } = useCollection<UserProfile>("users");
+  // Platform staff: all users (unchanged). White-label partner operators: same-org users only —
+  // Notifications "Process" links land here, and the old all-users list leaked other tenants'
+  // clients and let a partner pick accounts whose data they cannot manage.
+  const {
+    users: allUsers,
+    managedUsers,
+    isPartnerOperator,
+    loading: usersLoading,
+    error: usersError,
+  } = useManagedUsers();
+  const users: UserProfile[] = isPartnerOperator ? managedUsers : allUsers;
   
   // Debug logging
   React.useEffect(() => {

@@ -198,40 +198,14 @@ function applicationFeeAmountCents(chargeAmountCents: number): number | undefine
 
 /**
  * Decide where card funds go for this paying user.
- * Master / no org → platform Stripe. Partner → connected account (or block).
+ * White-label orgs (and master) use PrepCorex platform Stripe for Buy Labels.
+ * Partner Stripe Connect is not used for label purchases.
  */
 export async function resolveConnectChargeContextForUser(
-  userId: string,
-  chargeAmountCents: number
+  _userId: string,
+  _chargeAmountCents: number
 ): Promise<ConnectChargeContext> {
-  const uid = asString(userId);
-  if (!uid) return { mode: "platform" };
-
-  const userSnap = await adminDb().collection("users").doc(uid).get();
-  const organizationId = asString(userSnap.data()?.organizationId);
-  if (!organizationId || organizationId === MASTER_ORGANIZATION_ID) {
-    return { mode: "platform" };
-  }
-
-  const connect = await getOrganizationStripeConnect(organizationId);
-  const accountId = asString(connect?.accountId);
-  if (!accountId || connect?.status !== "active" || !connect.chargesEnabled) {
-    return {
-      mode: "blocked",
-      organizationId,
-      code: "PAYMENTS_NOT_READY",
-      reason:
-        "This organization has not finished Stripe Connect. Card payments are unavailable until the partner connects Stripe.",
-    };
-  }
-
-  const fee = applicationFeeAmountCents(Math.round(chargeAmountCents));
-  return {
-    mode: "connected",
-    organizationId,
-    accountId,
-    ...(fee != null ? { applicationFeeAmount: fee } : {}),
-  };
+  return { mode: "platform" };
 }
 
 /** Extra PaymentIntent fields for destination charges to a connected account. */

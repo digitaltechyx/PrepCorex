@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireAdmin } from "@/lib/api-admin-auth";
+import { requireAdminOrPartnerOperator } from "@/lib/api-admin-auth";
 import { buildAdminReport } from "@/lib/admin-reports-server";
 import { buildClientStatementCsv } from "@/lib/client-statement-csv";
 import { buildClientStatementPdf } from "@/lib/client-statement-pdf";
@@ -8,10 +8,12 @@ import { parseReportDateRange, statementFilename } from "@/lib/admin-reports-req
 export const dynamic = "force-dynamic";
 
 export async function GET(request: NextRequest) {
-  const auth = await requireAdmin(request);
+  const auth = await requireAdminOrPartnerOperator(request);
   if (!auth.ok) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
+  // Partner operators only ever see their own organization's clients.
+  const partnerOrganizationId = auth.scope === "partner" ? auth.organizationId : null;
 
   const clientId = request.nextUrl.searchParams.get("clientId")?.trim();
   if (!clientId) {
@@ -32,6 +34,7 @@ export async function GET(request: NextRequest) {
       clientId,
       reportType: "financial",
       callerUid: auth.uid,
+      partnerOrganizationId,
     });
 
     if (summary.scope.allClients || !summary.rows.invoices) {

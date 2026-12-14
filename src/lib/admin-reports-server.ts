@@ -35,12 +35,58 @@ export type BuildAdminReportInput = {
   clientId?: string;
   reportType?: AdminReportType;
   callerUid: string;
+  /**
+   * White-label partner operators only: restrict every read to users in this organization.
+   * Leave unset for platform admin/sub_admin (existing global behavior).
+   */
+  partnerOrganizationId?: string | null;
 };
+
+/** Safety cap on org users loaded for a partner report (one-shot per request). */
+const PARTNER_REPORT_USER_LIMIT = 1000;
 
 async function loadAllUsers(): Promise<UserProfile[]> {
   const snap = await adminDb().collection("users").get();
   return snap.docs.map((d) => ({ ...(d.data() as UserProfile), uid: d.id }));
 }
+
+async function loadOrganizationUsers(organizationId: string): Promise<UserProfile[]> {
+  const snap = await adminDb()
+    .collection("users")
+    .where("organizationId", "==", organizationId)
+    .limit(PARTNER_REPORT_USER_LIMIT)
+    .get();
+  return snap.docs.map((d) => ({ ...(d.data() as UserProfile), uid: d.id }));
+}
+
+/**
+ * Partner scope: read a subcollection for an explicit user list instead of scanning the
+ * whole collection group. Results are cached per report build so shared collections
+ * (e.g. `inventory`) are only read once.
+ */
+function createPartnerSubcollectionReader(userIds: string[]) {
+  const cache = new Map<string, Promise<FirebaseFirestore.QueryDocumentSnapshot[]>>();
+  return (collectionName: string) => {
+    let hit = cache.get(collectionName);
+    if (!hit) {
+      hit = (async () => {
+        const docs: FirebaseFirestore.QueryDocumentSnapshot[] = [];
+        for (let i = 0; i < userIds.length; i += 10) {
+          const group = userIds.slice(i, i + 10);
+          const snaps = await Promise.all(
+            group.map((uid) => adminDb().collection(`users/${uid}/${collectionName}`).get())
+          );
+          for (const snap of snaps) docs.push(...snap.docs);
+        }
+        return docs;
+      })();
+      cache.set(collectionName, hit);
+    }
+    return hit;
+  };
+}
+
+type SubcollectionReader = ReturnType<typeof createPartnerSubcollectionReader>;
 
 function resolveClientScope(
   users: UserProfile[],
@@ -173,6 +219,41 @@ async function loadCollectionGroupActivities(
   return rows;
 }
 
+/** Partner scope equivalent of loadCollectionGroupActivities (explicit per-user reads). */
+async function loadPartnerActivities(
+  readSubcollection: SubcollectionReader,
+  collectionName: string,
+  from: Date,
+  to: Date,
+  allTime: boolean,
+  mapRow: (path: string, data: FirebaseFirestore.DocumentData) => AdminReportActivityRow | null
+): Promise<AdminReportActivityRow[]> {
+  const rows: AdminReportActivityRow[] = [];
+  const docs = await readSubcollection(collectionName);
+  for (const doc of docs) {
+    const row = mapRow(doc.ref.path, doc.data());
+    if (!row) continue;
+    const d = new Date(reportToMs(row.occurredAt));
+    if (!isInReportRange(d, from, to, allTime)) continue;
+    rows.push(row);
+  }
+  return rows;
+}
+
+async function loadPartnerStockOnHand(readSubcollection: SubcollectionReader): Promise<number> {
+  let total = 0;
+  const docs = await readSubcollection("inventory");
+  for (const doc of docs) {
+    const data = doc.data();
+    // Same rule as the platform path: warehouse stock only (exclude marketplace Other Resources).
+    if (isIntegrationInventorySource(data.source != null ? String(data.source) : undefined)) {
+      continue;
+    }
+    total += Math.max(0, Number(data.quantity) || 0);
+  }
+  return total;
+}
+
 async function loadCurrentStockOnHand(allowedUserIds: Set<string>): Promise<number> {
   let total = 0;
   let lastDoc: FirebaseFirestore.QueryDocumentSnapshot | undefined;
@@ -210,11 +291,13 @@ async function loadAuditRows(
   clientUsers: UserProfile[],
   from: Date,
   to: Date,
-  allTime: boolean
+  allTime: boolean,
+  /** Platform affiliate audit is PrepCorex-wide — never included for partner scope. */
+  includeAffiliateEvents = true
 ): Promise<AdminReportAuditRow[]> {
   const rows: AdminReportAuditRow[] = [];
 
-  const affiliateEvents = await getAffiliateAuditTrail({ limit: 500 });
+  const affiliateEvents = includeAffiliateEvents ? await getAffiliateAuditTrail({ limit: 500 }) : [];
   for (const event of affiliateEvents) {
     const d = new Date(event.occurredAt);
     if (!isInReportRange(d, from, to, allTime)) continue;
@@ -316,14 +399,28 @@ export async function buildAdminReport(input: BuildAdminReportInput): Promise<Ad
   const allTime = input.allTime ?? false;
   const from = reportStartOfDay(input.from);
   const to = reportEndOfDay(input.to);
-  const users = await loadAllUsers();
+  const partnerOrgId = String(input.partnerOrganizationId || "").trim() || null;
+  const users = partnerOrgId ? await loadOrganizationUsers(partnerOrgId) : await loadAllUsers();
   const { clientUsers, scopeLabel } = resolveClientScope(users, input.callerUid, input.clientId);
   const allowedIds = new Set(clientUsers.map((u) => u.uid!).filter(Boolean));
   const userNameById = new Map(clientUsers.map((u) => [u.uid!, u.name || u.email || u.uid!]));
 
+  // Partner scope: explicit per-user reads (cached), no collection-group scans.
+  const readPartnerSubcollection = partnerOrgId
+    ? createPartnerSubcollectionReader([...allowedIds])
+    : null;
+  const loadActivities = (
+    collectionName: string,
+    mapRow: (path: string, data: FirebaseFirestore.DocumentData) => AdminReportActivityRow | null
+  ) =>
+    readPartnerSubcollection
+      ? loadPartnerActivities(readPartnerSubcollection, collectionName, from, to, allTime, mapRow)
+      : loadCollectionGroupActivities(collectionName, allowedIds, from, to, allTime, mapRow);
+
   const [allInvoices, allCommissions] = await Promise.all([
     loadInvoicesForUsers([...allowedIds]),
-    loadCommissions(),
+    // Commissions are platform affiliate data — not part of white-label partner reports.
+    partnerOrgId ? Promise.resolve<AdminReportCommissionRow[]>([]) : loadCommissions(),
   ]);
 
   const invoices = filterInvoicesInRange(allInvoices, from, to, allTime);
@@ -334,7 +431,7 @@ export async function buildAdminReport(input: BuildAdminReportInput): Promise<Ad
 
   const [shippedRows, inventoryRows, shipReqRows, invReqRows, returnRows, disposeRows, auditRows, currentStockOnHand] =
     await Promise.all([
-      loadCollectionGroupActivities("shipped", allowedIds, from, to, allTime, (path, data) => {
+      loadActivities("shipped", (path, data) => {
         const occurredMs = pickReportDateMs(data, ["date", "createdAt", "dispatchedAt"]);
         if (!occurredMs) return null;
         return {
@@ -348,7 +445,7 @@ export async function buildAdminReport(input: BuildAdminReportInput): Promise<Ad
           occurredAt: new Date(occurredMs).toISOString(),
         };
       }),
-      loadCollectionGroupActivities("inventory", allowedIds, from, to, allTime, (path, data) => {
+      loadActivities("inventory", (path, data) => {
         // Prefer dateAdded so Lexi/Inventory "Date Added" month filters match the client Inventory table.
         const occurredMs = pickReportDateMs(data, [
           "dateAdded",
@@ -368,7 +465,7 @@ export async function buildAdminReport(input: BuildAdminReportInput): Promise<Ad
           occurredAt: new Date(occurredMs).toISOString(),
         };
       }),
-      loadCollectionGroupActivities("shipmentRequests", allowedIds, from, to, allTime, (path, data) => {
+      loadActivities("shipmentRequests", (path, data) => {
         const occurredMs = pickReportDateMs(data, ["requestedAt", "date", "confirmedAt", "createdAt"]);
         if (!occurredMs) return null;
         return {
@@ -381,7 +478,7 @@ export async function buildAdminReport(input: BuildAdminReportInput): Promise<Ad
           occurredAt: new Date(occurredMs).toISOString(),
         };
       }),
-      loadCollectionGroupActivities("inventoryRequests", allowedIds, from, to, allTime, (path, data) => {
+      loadActivities("inventoryRequests", (path, data) => {
         const status = String(data.status || "").toLowerCase();
         // Prefer request/add dates so "inbounds in September/October" matches when the inbound was created.
         const occurredMs = pickReportDateMs(data, [
@@ -407,7 +504,7 @@ export async function buildAdminReport(input: BuildAdminReportInput): Promise<Ad
           occurredAt: new Date(occurredMs).toISOString(),
         };
       }),
-      loadCollectionGroupActivities("productReturns", allowedIds, from, to, allTime, (path, data) => {
+      loadActivities("productReturns", (path, data) => {
         const status = String(data.status || "");
         const isHandled = status === "closed";
         const occurredMs = isHandled
@@ -427,7 +524,7 @@ export async function buildAdminReport(input: BuildAdminReportInput): Promise<Ad
           occurredAt: new Date(occurredMs).toISOString(),
         };
       }),
-      loadCollectionGroupActivities("disposeRequests", allowedIds, from, to, allTime, (path, data) => {
+      loadActivities("disposeRequests", (path, data) => {
         const status = String(data.status || "");
         const isApproved = status === "approved";
         const occurredMs = isApproved
@@ -445,8 +542,10 @@ export async function buildAdminReport(input: BuildAdminReportInput): Promise<Ad
           occurredAt: new Date(occurredMs).toISOString(),
         };
       }),
-      loadAuditRows(clientUsers, from, to, allTime),
-      loadCurrentStockOnHand(allowedIds),
+      loadAuditRows(clientUsers, from, to, allTime, !partnerOrgId),
+      readPartnerSubcollection
+        ? loadPartnerStockOnHand(readPartnerSubcollection)
+        : loadCurrentStockOnHand(allowedIds),
     ]);
 
   const activities = [
@@ -652,6 +751,8 @@ function comparisonMetric(
 
 export type BuildAdminReportComparisonInput = {
   callerUid: string;
+  /** White-label partner operators only — see BuildAdminReportInput.partnerOrganizationId. */
+  partnerOrganizationId?: string | null;
   clientId?: string;
   periodA: { from: Date; to: Date };
   periodB: { from: Date; to: Date };
@@ -663,6 +764,7 @@ export async function buildAdminReportComparison(
   const [reportA, reportB] = await Promise.all([
     buildAdminReport({
       callerUid: input.callerUid,
+      partnerOrganizationId: input.partnerOrganizationId,
       clientId: input.clientId,
       from: input.periodA.from,
       to: input.periodA.to,
@@ -670,6 +772,7 @@ export async function buildAdminReportComparison(
     }),
     buildAdminReport({
       callerUid: input.callerUid,
+      partnerOrganizationId: input.partnerOrganizationId,
       clientId: input.clientId,
       from: input.periodB.from,
       to: input.periodB.to,

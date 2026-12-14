@@ -3,6 +3,8 @@ import {
   generatePlatformDocumentPDF,
   platformDocumentPdfFilename,
 } from "@/lib/platform-document-pdf";
+import { getOrgLegalDocumentByVersion } from "@/lib/org-legal-documents-server";
+import { resolvePlatformDocumentScope } from "@/lib/platform-documents-scope";
 import { getPlatformDocument, getPlatformDocumentByVersion } from "@/lib/platform-documents-server";
 import { isPlatformDocumentSlug } from "@/lib/platform-documents-types";
 
@@ -20,10 +22,40 @@ export async function GET(request: NextRequest, context: RouteContext) {
   const requestedVersion = versionParam ? Number(versionParam) : null;
 
   try {
-    const document =
-      requestedVersion && Number.isFinite(requestedVersion)
-        ? await getPlatformDocumentByVersion(slug, requestedVersion)
-        : await getPlatformDocument(slug);
+    const scope = await resolvePlatformDocumentScope(request);
+    if (!scope.ok) {
+      return NextResponse.json({ error: scope.error }, { status: scope.status });
+    }
+
+    let document;
+    if (scope.organizationId) {
+      const result = await getOrgLegalDocumentByVersion(
+        scope.organizationId,
+        slug,
+        requestedVersion && Number.isFinite(requestedVersion) ? requestedVersion : null
+      );
+      if (!result.configured) {
+        return NextResponse.json(
+          { error: "This document has not been published yet." },
+          { status: 404 }
+        );
+      }
+      document = result.document;
+      // Partner published an uploaded PDF — serve that file as-is.
+      if (document.source === "pdf" && document.pdfUrl) {
+        // `mode=url` lets authenticated in-app previews avoid a cross-origin redirect.
+        if (request.nextUrl.searchParams.get("mode") === "url") {
+          return NextResponse.json({ url: document.pdfUrl });
+        }
+        return NextResponse.redirect(document.pdfUrl, 307);
+      }
+    } else {
+      document =
+        requestedVersion && Number.isFinite(requestedVersion)
+          ? await getPlatformDocumentByVersion(slug, requestedVersion)
+          : await getPlatformDocument(slug);
+    }
+
     const blob = await generatePlatformDocumentPDF(document);
     const buffer = Buffer.from(await blob.arrayBuffer());
     const filename = platformDocumentPdfFilename(document);

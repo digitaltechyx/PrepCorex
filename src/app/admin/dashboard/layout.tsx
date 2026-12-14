@@ -13,6 +13,7 @@ import {
 import { canAccessAdminArea, hasFeature, isPlatformStaff } from "@/lib/permissions";
 import { UserAuditActivityTracker } from "@/components/audit/user-audit-activity-tracker";
 import { LexiFloatingChat } from "@/components/admin/lexi/lexi-floating-chat";
+import { PartnerSetupGate } from "@/components/admin/partner-setup-gate";
 import { loginPathWithNext } from "@/lib/safe-redirect";
 
 export default function AdminDashboardLayout({
@@ -59,22 +60,24 @@ export default function AdminDashboardLayout({
   }
 
   return (
-    <SidebarProvider>
-      <UserAuditActivityTracker />
-      <div className="flex min-h-screen w-full">
-        <AdminSidebar />
-        <SidebarInset className="flex flex-col flex-1 min-w-0 overflow-x-hidden">
-          <AdminHeader onProfileClick={handleProfileClick} />
-          <main className="flex flex-1 flex-col gap-4 sm:gap-6 p-4 sm:p-6 lg:p-8 overflow-auto overflow-x-hidden w-full min-w-0 max-w-full">
-            <div className="w-full min-w-0 max-w-full">
-              {children}
-            </div>
-          </main>
-        </SidebarInset>
-      </div>
-      {isPlatformStaff(userProfile) || hasFeature(userProfile, "lexi_assistant") ? (
-        <LexiFloatingChat />
-      ) : null}
-    </SidebarProvider>
+    <PartnerSetupGate>
+      <SidebarProvider>
+        <UserAuditActivityTracker />
+        <div className="flex min-h-screen w-full">
+          <AdminSidebar />
+          <SidebarInset className="flex flex-col flex-1 min-w-0 overflow-x-hidden">
+            <AdminHeader onProfileClick={handleProfileClick} />
+            <main className="flex flex-1 flex-col gap-4 sm:gap-6 p-4 sm:p-6 lg:p-8 overflow-auto overflow-x-hidden w-full min-w-0 max-w-full">
+              <div className="w-full min-w-0 max-w-full">
+                {children}
+              </div>
+            </main>
+          </SidebarInset>
+        </div>
+        {isPlatformStaff(userProfile) || hasFeature(userProfile, "lexi_assistant") ? (
+          <LexiFloatingChat />
+        ) : null}
+      </SidebarProvider>
+    </PartnerSetupGate>
   );
 }

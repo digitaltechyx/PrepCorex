@@ -27,7 +27,7 @@ function formatVersion(doc: PlatformDocument): string {
 
 function headerText(doc: PlatformDocument): string {
   const version = formatVersion(doc);
-  if (doc.slug === "msa") {
+  if (doc.slug === "msa" && !doc.organizationName) {
     return `PREP SERVICES FBA LLC | Master Service Agreement | Version ${version}`;
   }
   const base = doc.headerLine || doc.title;
@@ -359,7 +359,7 @@ function drawSignedMsaAcceptance(
 
   addParagraph(
     layout,
-    "ACCEPTANCE: This Agreement may be executed electronically and shall be deemed legally binding upon digital acceptance through the PrepCorex client portal.",
+    `ACCEPTANCE: This Agreement may be executed electronically and shall be deemed legally binding upon digital acceptance through the ${doc.organizationName || "PrepCorex"} client portal.`,
     9,
     true,
     doc,
@@ -449,5 +449,9 @@ export function platformDocumentPdfFilename(doc: PlatformDocument): string {
   const version = formatVersion(doc).replace(/\s+/g, "");
   const slugLabel =
     doc.slug === "msa" ? "MSA" : doc.slug === "terms" ? "Schedule-A" : "Schedule-D";
-  return `Prep-Services-FBA-${slugLabel}-v${version}.pdf`;
+  const orgPrefix = doc.organizationName
+    ? doc.organizationName.replace(/[^\w.-]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "") ||
+      "Partner"
+    : "Prep-Services-FBA";
+  return `${orgPrefix}-${slugLabel}-v${version}.pdf`;
 }

@@ -498,6 +498,9 @@ export type OrganizationAuditEventType =
   | "org_stripe_updated"
   | "org_user_linked"
   | "org_operators_provisioned"
+  | "org_branding_updated"
+  | "org_legal_document_updated"
+  | "org_partner_setup_completed"
   | "org_note";
 
 export interface OrganizationAuditEvent {
@@ -734,6 +737,9 @@ export interface Organization {
   stripeConnect?: OrganizationStripeConnect | null;
   /** Partner SMTP / Google Drive connectors (Phase 6). Secrets encrypted server-side. */
   connectors?: OrganizationConnectors | null;
+  /** Set when the partner owner/admin finishes the first-login setup wizard. */
+  partnerSetupCompletedAt?: { seconds: number; nanoseconds: number } | string | Date | null;
+  partnerSetupCompletedBy?: string | null;
   /** Partner owner contact (invited as org admin). */
   ownerEmail?: string | null;
   ownerUserId?: string | null;

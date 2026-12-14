@@ -8,14 +8,18 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Loader2, Scissors } from "lucide-react";
+import { isPartnerOrganizationOperator, isPlatformStaff } from "@/lib/permissions";
 import {
   DEFAULT_PREP_SAVINGS_BENCHMARKS,
   type PrepSavingsBenchmarks,
 } from "@/lib/prep-savings-benchmarks";
 
 export function PrepMarketRatesPanel() {
-  const { user } = useAuth();
+  const { user, userProfile } = useAuth();
   const { toast } = useToast();
+  // White-label partners may read PrepCorex reference rates; only platform staff can edit them.
+  const readOnly =
+    isPartnerOrganizationOperator(userProfile) && !isPlatformStaff(userProfile);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [fbaPerUnit, setFbaPerUnit] = useState(String(DEFAULT_PREP_SAVINGS_BENCHMARKS.fbaPerUnit));
@@ -64,7 +68,7 @@ export function PrepMarketRatesPanel() {
   }, [user, toast]);
 
   async function handleSave() {
-    if (!user) return;
+    if (!user || readOnly) return;
     setSaving(true);
     try {
       const token = await user.getIdToken();
@@ -134,6 +138,7 @@ export function PrepMarketRatesPanel() {
                   step="0.01"
                   value={fbaPerUnit}
                   onChange={(e) => setFbaPerUnit(e.target.value)}
+                  disabled={readOnly}
                 />
               </div>
               <div className="space-y-1.5 sm:space-y-2">
@@ -147,6 +152,7 @@ export function PrepMarketRatesPanel() {
                   step="0.01"
                   value={fbmPerUnit}
                   onChange={(e) => setFbmPerUnit(e.target.value)}
+                  disabled={readOnly}
                 />
               </div>
               <div className="space-y-1.5 sm:space-y-2">
@@ -160,6 +166,7 @@ export function PrepMarketRatesPanel() {
                   step="0.01"
                   value={crossdockPerUnit}
                   onChange={(e) => setCrossdockPerUnit(e.target.value)}
+                  disabled={readOnly}
                 />
               </div>
               <div className="space-y-1.5 sm:space-y-2">
@@ -173,13 +180,21 @@ export function PrepMarketRatesPanel() {
                   step="0.01"
                   value={returnsPerUnit}
                   onChange={(e) => setReturnsPerUnit(e.target.value)}
+                  disabled={readOnly}
                 />
               </div>
             </div>
-            <Button className="w-full sm:w-auto" onClick={() => void handleSave()} disabled={saving}>
-              {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-              Save prep rates
-            </Button>
+            {readOnly ? (
+              <p className="text-xs text-muted-foreground sm:text-sm">
+                These market rates are set by PrepCorex. Use them as a reference when editing your
+                organization&apos;s client pricing.
+              </p>
+            ) : (
+              <Button className="w-full sm:w-auto" onClick={() => void handleSave()} disabled={saving}>
+                {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                Save prep rates
+              </Button>
+            )}
           </>
         )}
       </CardContent>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   collection,
   collectionGroup,
@@ -14,6 +14,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useManagedUsers } from "@/hooks/use-managed-users";
 import { isPartnerOrganizationOperator } from "@/lib/permissions";
 import { MASTER_ORGANIZATION_ID } from "@/lib/organization-constants";
+import { fetchOrgCollectionViaApi } from "@/lib/partner-client-data";
 
 export type AdminProductReturn = ProductReturn & {
   /** Firestore path: users/{ownerUserId}/productReturns/{id} */
@@ -29,7 +30,12 @@ export function getReturnOwnerId(
 
 /**
  * All product returns visible to this admin.
- * Partner operators are org-scoped (like sub-admins); platform staff see all.
+ * Partner operators are org-scoped (like sub-admins) and load through the Admin SDK
+ * (`/api/admin/client-collection`), the same way Notifications does — a browser
+ * per-user read used to be denied and swallowed, leaving the page at "Total 0".
+ * Platform staff see all via collectionGroup (per-user fallback on rule deny).
+ *
+ * `refetch()` re-reads the partner list once (no polling); platform listeners are live.
  */
 export function useAllProductReturns() {
   const { userProfile } = useAuth();
@@ -44,9 +50,45 @@ export function useAllProductReturns() {
   const [data, setData] = useState<AdminProductReturn[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
 
+  const refetch = useCallback(() => setReloadTick((n) => n + 1), []);
+
+  // White-label partners: org-scoped Admin SDK read (one request, no per-user fan-out).
   useEffect(() => {
-    if (usersLoading) return;
+    if (!partnerScoped) return;
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const { rows } = await fetchOrgCollectionViaApi<
+          ProductReturn & { ownerUserId?: string }
+        >({ collection: "productReturns" });
+        if (cancelled) return;
+        setData(
+          rows.map((row) => ({
+            ...row,
+            ownerUserId: row.ownerUserId || row.userId || "",
+          })) as AdminProductReturn[]
+        );
+        setError(null);
+      } catch (err) {
+        if (cancelled) return;
+        console.warn("[useAllProductReturns] partner load failed", err);
+        setError(err instanceof Error ? err : new Error("Failed to load product returns."));
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [partnerScoped, reloadTick]);
+
+  // Platform staff: prefer collectionGroup; fall back per managed user on rule deny.
+  useEffect(() => {
+    if (partnerScoped || usersLoading) return;
 
     let cancelled = false;
     let unsubscribe: (() => void) | undefined;
@@ -73,17 +115,6 @@ export function useAllProductReturns() {
       }
     };
 
-    if (partnerScoped) {
-      const userIds = managedUsers
-        .map((u) => String(u.uid || "").trim())
-        .filter(Boolean);
-      void loadPerUser(userIds);
-      return () => {
-        cancelled = true;
-      };
-    }
-
-    // Platform staff: prefer collectionGroup; fall back per managed user on rule deny.
     try {
       const q = query(collectionGroup(db, "productReturns"));
       unsubscribe = onSnapshot(
@@ -123,7 +154,7 @@ export function useAllProductReturns() {
       cancelled = true;
       unsubscribe?.();
     };
-  }, [usersLoading, partnerScoped, partnerOrgId, managedUsers]);
+  }, [usersLoading, partnerScoped, managedUsers]);
 
-  return { data, loading, error };
+  return { data, loading, error, refetch };
 }

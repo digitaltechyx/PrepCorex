@@ -2,7 +2,9 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { collection, onSnapshot, query, Query, collectionGroup } from 'firebase/firestore';
-import { db, clearFirestoreCache } from '@/lib/firebase';
+import { auth, db, clearFirestoreCache } from '@/lib/firebase';
+import { fetchClientCollectionViaApi } from '@/lib/partner-client-data';
+import { parsePartnerReadableClientPath } from '@/lib/partner-client-collections';
 
 export function useCollection<T>(path: string, firestoreQuery?: Query) {
   const [data, setData] = useState<T[]>([]);
@@ -16,6 +18,7 @@ export function useCollection<T>(path: string, firestoreQuery?: Query) {
     setData([]);
     setError(null);
     clearAttemptedRef.current = false;
+    let cancelled = false;
 
     if (!path) {
       setLoading(false);
@@ -56,6 +59,37 @@ export function useCollection<T>(path: string, firestoreQuery?: Query) {
         // Permission-denied can be expected for some roles/paths (e.g. View as client switch).
         // Treat as non-fatal. Avoid console.error — Next.js dev overlay treats it as a runtime error.
         if (err?.code === 'permission-denied' || err?.message?.includes('permission')) {
+          // White-label partner operators reading a same-org client's data
+          // (users/{clientUid}/inventory, …): the browser rules can reject this even though
+          // the server allows it. Fall back to one Admin SDK read (no listener, no polling)
+          // instead of silently showing an empty list.
+          const adminFallback =
+            !firestoreQuery && !cancelled ? parsePartnerReadableClientPath(path) : null;
+          const viewerUid = auth.currentUser?.uid;
+          // Partner operators: Admin SDK fallback for same-org client paths (and own account
+          // when client rules still deny). Never leave the UI on a silent empty list.
+          if (adminFallback && viewerUid) {
+            console.warn('Firestore permission denied for path (using Admin SDK fallback):', path);
+            void fetchClientCollectionViaApi<T>({
+              userId: adminFallback.userId,
+              collection: adminFallback.collection,
+            })
+              .then(({ rows }) => {
+                if (cancelled) return;
+                setData(rows);
+                setError(null);
+                setLoading(false);
+              })
+              .catch((fallbackErr) => {
+                if (cancelled) return;
+                console.warn('Admin SDK fallback failed for path:', path, fallbackErr);
+                setData([]);
+                setError(null);
+                setLoading(false);
+              });
+            return;
+          }
+
           console.warn('Firestore permission denied for path:', path);
           setData([]);
           setError(null);
@@ -85,7 +119,10 @@ export function useCollection<T>(path: string, firestoreQuery?: Query) {
         setLoading(false);
       });
 
-      return () => unsubscribe();
+      return () => {
+        cancelled = true;
+        unsubscribe();
+      };
     } catch (err) {
       console.error(err);
       setError(err instanceof Error ? err : new Error("An unknown error occurred"));

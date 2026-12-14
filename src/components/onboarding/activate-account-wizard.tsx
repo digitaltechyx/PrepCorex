@@ -75,6 +75,7 @@ export function ActivateAccountWizard() {
   const [submitting, setSubmitting] = useState(false);
   const [loadingMsa, setLoadingMsa] = useState(true);
   const [msaDocument, setMsaDocument] = useState<PlatformDocument | null>(null);
+  const [msaUnpublished, setMsaUnpublished] = useState(false);
 
   const [businessType, setBusinessType] = useState("");
   const [ein, setEin] = useState("");
@@ -120,10 +121,23 @@ export function ActivateAccountWizard() {
     (async () => {
       setLoadingMsa(true);
       try {
-        const res = await fetch("/api/platform-documents/msa", { cache: "no-store" });
+        // Signed-in token lets the server resolve THIS user's partner org even on
+        // localhost / preview hosts. Partner domains resolve by host alone.
+        const token = await auth.currentUser?.getIdToken().catch(() => undefined);
+        const res = await fetch("/api/platform-documents/msa", {
+          cache: "no-store",
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        });
         const data = await res.json();
         if (!cancelled && res.ok) {
-          setMsaDocument(data.document as PlatformDocument);
+          if (data.configured === false) {
+            // Partner has not published an MSA yet — never fall back to PrepCorex's.
+            setMsaDocument(null);
+            setMsaUnpublished(true);
+          } else {
+            setMsaDocument(data.document as PlatformDocument);
+            setMsaUnpublished(false);
+          }
         }
       } catch {
         if (!cancelled) {
@@ -140,7 +154,8 @@ export function ActivateAccountWizard() {
     return () => {
       cancelled = true;
     };
-  }, [toast]);
+    // Re-run once the signed-in user is known so the bearer token is attached.
+  }, [toast, userProfile?.uid]);
 
   const toggleService = (service: string, checked: boolean) => {
     setServicesNeeded((prev) =>
@@ -341,6 +356,21 @@ export function ActivateAccountWizard() {
     }
   };
 
+  const openPartnerMsaPdf = async () => {
+    if (!msaDocument) return;
+    if (msaDocument.source === "pdf" && msaDocument.pdfUrl) {
+      window.open(msaDocument.pdfUrl, "_blank", "noopener,noreferrer");
+      return;
+    }
+    try {
+      const { generatePlatformDocumentPDF } = await import("@/lib/platform-document-pdf");
+      const blob = await generatePlatformDocumentPDF(msaDocument);
+      window.open(URL.createObjectURL(blob), "_blank");
+    } catch {
+      toast({ variant: "destructive", title: "Could not open the agreement PDF" });
+    }
+  };
+
   if (loading || !userProfile) {
     return (
       <div className="flex min-h-[60vh] items-center justify-center">
@@ -537,7 +567,7 @@ export function ActivateAccountWizard() {
             <Card className="overflow-hidden rounded-2xl border-2 shadow-sm">
               <CardHeader className="bg-muted/30 border-b pb-4">
                 <CardDescription className="text-base">
-                  Agreement between {MSA_SERVICE_PROVIDER.name} and{" "}
+                  Agreement between {msaDocument?.organizationName || MSA_SERVICE_PROVIDER.name} and{" "}
                   <span className="font-medium text-foreground">{userProfile.companyName}</span>
                 </CardDescription>
               </CardHeader>
@@ -545,6 +575,34 @@ export function ActivateAccountWizard() {
                 {loadingMsa ? (
                   <div className="flex items-center justify-center py-16">
                     <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+                  </div>
+                ) : msaUnpublished ? (
+                  <div className="space-y-2 px-6 py-12 text-center">
+                    <p className="font-medium">Your service agreement is not available yet.</p>
+                    <p className="text-sm text-muted-foreground">
+                      {brandName} has not published its Master Service Agreement. Please contact them to
+                      finish activating your account.
+                    </p>
+                  </div>
+                ) : msaDocument?.source === "pdf" && msaDocument.pdfUrl ? (
+                  <div className="space-y-2 p-4">
+                    <iframe
+                      title={`${msaDocument.organizationName || brandName} Master Service Agreement`}
+                      src={msaDocument.pdfUrl}
+                      className="h-[420px] w-full rounded-md border"
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      Can&apos;t see the document?{" "}
+                      <a
+                        href={msaDocument.pdfUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-primary underline"
+                      >
+                        Open the PDF in a new tab
+                      </a>
+                      .
+                    </p>
                   </div>
                 ) : (
                   <ScrollArea className="h-[360px] w-full px-6 py-4">
@@ -583,8 +641,11 @@ export function ActivateAccountWizard() {
                 <label className="flex items-start gap-3 rounded-xl border bg-background/80 p-3 cursor-pointer">
                   <Checkbox checked={acceptSchedules} onCheckedChange={(c) => setAcceptSchedules(!!c)} className="mt-0.5" />
                   <span className="text-sm leading-relaxed">
-                    I understand the warehouse operating policies, billing terms, and liability limitations
-                    (Schedule A, B, C, D).
+                    {msaDocument?.organizationId
+                      ? `I have read and accept the Terms of Service and Privacy Policy published by ${
+                          msaDocument.organizationName || brandName
+                        }.`
+                      : "I understand the warehouse operating policies, billing terms, and liability limitations (Schedule A, B, C, D)."}
                   </span>
                 </label>
                 <label className="flex items-start gap-3 rounded-xl border bg-background/80 p-3 cursor-pointer">
@@ -618,19 +679,31 @@ export function ActivateAccountWizard() {
                     Back
                   </Button>
                   <div className="flex flex-col sm:flex-row gap-2">
-                    <Button variant="outline" asChild>
-                      <a
-                        href={
-                          msaDocument
-                            ? `/api/platform-documents/msa/pdf?version=${msaDocument.version}&t=${encodeURIComponent(msaDocument.updatedAt || "")}`
-                            : "/api/platform-documents/msa/pdf"
-                        }
-                        target="_blank"
-                        rel="noopener noreferrer"
+                    {msaDocument?.organizationId ? (
+                      // Partner docs: open their uploaded PDF, or render their text locally
+                      // (works on any host — never falls back to PrepCorex's PDF).
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => void openPartnerMsaPdf()}
                       >
                         View full PDF
-                      </a>
-                    </Button>
+                      </Button>
+                    ) : (
+                      <Button variant="outline" asChild>
+                        <a
+                          href={
+                            msaDocument
+                              ? `/api/platform-documents/msa/pdf?version=${msaDocument.version}&t=${encodeURIComponent(msaDocument.updatedAt || "")}`
+                              : "/api/platform-documents/msa/pdf"
+                          }
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          View full PDF
+                        </a>
+                      </Button>
+                    )}
                     <Button
                       size="lg"
                       onClick={() => void handleActivate()}

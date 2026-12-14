@@ -9,9 +9,11 @@ import { LabelMarketRatesPanel } from "@/components/admin/label-market-rates-pan
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Package, Tag, Wallet } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { useManagedUsers } from "@/hooks/use-managed-users";
+import { useAuth } from "@/hooks/use-auth";
 import { formatUserDisplayName } from "@/lib/format-user-display";
-import { hasRole } from "@/lib/permissions";
+import { hasRole, isPartnerOrganizationOperator, isPlatformStaff } from "@/lib/permissions";
 import {
   clearBuyLabelPrefillFromSession,
   loadBuyLabelPrefillFromSession,
@@ -30,6 +32,12 @@ import {
 
 type LabelsTab = "buy" | "purchased" | "billing";
 
+function resolveLabelsTab(tabParam: string | null, showLabelBilling: boolean): LabelsTab {
+  if (tabParam === "purchased") return "purchased";
+  if (tabParam === "billing" && showLabelBilling) return "billing";
+  return "buy";
+}
+
 const tabTriggerClass =
   "gap-1 rounded-lg px-1.5 py-1.5 text-[10px] font-medium sm:gap-2 sm:rounded-xl sm:px-3 sm:py-2.5 sm:text-sm data-[state=inactive]:text-muted-foreground data-[state=active]:bg-background data-[state=active]:font-semibold data-[state=active]:shadow-sm";
 
@@ -40,8 +48,14 @@ export default function AdminBuyLabelsPageContent() {
   const fromShopify = searchParams.get("from") === "shopify";
   const fromEbay = searchParams.get("from") === "ebay";
   const fromOutbound = searchParams.get("from") === "outbound";
-  const [activeTab, setActiveTab] = useState<LabelsTab>(
-    tabParam === "purchased" ? "purchased" : tabParam === "billing" ? "billing" : "buy"
+  const { userProfile } = useAuth();
+  // White-label partners buy labels through PrepCorex (PrepCorex Stripe) and only see
+  // Buy Label + Purchased Labels. Label billing (limits, wallet, markup) is platform staff only.
+  const showLabelBilling = !(
+    isPartnerOrganizationOperator(userProfile) && !isPlatformStaff(userProfile)
+  );
+  const [activeTab, setActiveTab] = useState<LabelsTab>(() =>
+    resolveLabelsTab(tabParam, showLabelBilling)
   );
   const [shopifyPrefill, setShopifyPrefill] = useState<BuyLabelShopifyPrefill | null>(null);
   const [ebayPrefill, setEbayPrefill] = useState<BuyLabelEbayPrefill | null>(null);
@@ -63,10 +77,8 @@ export default function AdminBuyLabelsPageContent() {
   );
 
   useEffect(() => {
-    setActiveTab(
-      tabParam === "purchased" ? "purchased" : tabParam === "billing" ? "billing" : "buy"
-    );
-  }, [tabParam]);
+    setActiveTab(resolveLabelsTab(tabParam, showLabelBilling));
+  }, [tabParam, showLabelBilling]);
 
   useEffect(() => {
     if (!fromShopify) {
@@ -106,6 +118,7 @@ export default function AdminBuyLabelsPageContent() {
 
   const handleTabChange = (value: string) => {
     const tab = value as LabelsTab;
+    if (tab === "billing" && !showLabelBilling) return;
     setActiveTab(tab);
     const url =
       tab === "purchased"
@@ -139,7 +152,12 @@ export default function AdminBuyLabelsPageContent() {
       </div>
 
       <Tabs value={activeTab} onValueChange={handleTabChange} className="min-w-0 space-y-3 sm:space-y-6">
-        <TabsList className="grid h-auto w-full grid-cols-3 gap-0.5 rounded-xl border border-border/60 bg-muted/50 p-1 sm:max-w-xl sm:gap-1 sm:rounded-2xl sm:border-2 sm:p-1.5">
+        <TabsList
+          className={cn(
+            "grid h-auto w-full gap-0.5 rounded-xl border border-border/60 bg-muted/50 p-1 sm:max-w-xl sm:gap-1 sm:rounded-2xl sm:border-2 sm:p-1.5",
+            showLabelBilling ? "grid-cols-3" : "grid-cols-2"
+          )}
+        >
           <TabsTrigger value="buy" className={tabTriggerClass}>
             <Tag className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
             <span className="sm:hidden">Buy</span>
@@ -150,11 +168,13 @@ export default function AdminBuyLabelsPageContent() {
             <span className="sm:hidden">Labels</span>
             <span className="hidden sm:inline">Purchased Labels</span>
           </TabsTrigger>
-          <TabsTrigger value="billing" className={tabTriggerClass}>
-            <Wallet className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-            <span className="sm:hidden">Billing</span>
-            <span className="hidden sm:inline">Label billing</span>
-          </TabsTrigger>
+          {showLabelBilling ? (
+            <TabsTrigger value="billing" className={tabTriggerClass}>
+              <Wallet className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+              <span className="sm:hidden">Billing</span>
+              <span className="hidden sm:inline">Label billing</span>
+            </TabsTrigger>
+          ) : null}
         </TabsList>
 
         <TabsContent value="buy" className="mt-0">
@@ -255,10 +275,12 @@ export default function AdminBuyLabelsPageContent() {
           <AdminPurchasedLabelsSection />
         </TabsContent>
 
-        <TabsContent value="billing" className="mt-0 space-y-3 sm:space-y-6">
-          <AdminLabelBillingPanel />
-          <LabelMarketRatesPanel />
-        </TabsContent>
+        {showLabelBilling ? (
+          <TabsContent value="billing" className="mt-0 space-y-3 sm:space-y-6">
+            <AdminLabelBillingPanel />
+            <LabelMarketRatesPanel />
+          </TabsContent>
+        ) : null}
       </Tabs>
     </div>
   );

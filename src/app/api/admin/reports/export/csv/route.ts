@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireAdmin } from "@/lib/api-admin-auth";
+import { requireAdminOrPartnerOperator } from "@/lib/api-admin-auth";
 import { buildAdminReportComparisonCsv, buildAdminReportCsv } from "@/lib/admin-reports-csv";
 import { buildAdminReport, buildAdminReportComparison } from "@/lib/admin-reports-server";
 import type { AdminReportType } from "@/lib/admin-reports-types";
@@ -10,10 +10,12 @@ import { format } from "date-fns";
 export const dynamic = "force-dynamic";
 
 export async function GET(request: NextRequest) {
-  const auth = await requireAdmin(request);
+  const auth = await requireAdminOrPartnerOperator(request);
   if (!auth.ok) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
+  // Partner operators only ever see their own organization's clients.
+  const partnerOrganizationId = auth.scope === "partner" ? auth.organizationId : null;
 
   const clientId = request.nextUrl.searchParams.get("clientId")?.trim() || undefined;
   const reportType = (request.nextUrl.searchParams.get("reportType")?.trim() ||
@@ -34,6 +36,7 @@ export async function GET(request: NextRequest) {
       const comparison = await buildAdminReportComparison({
         callerUid: auth.uid,
         clientId,
+        partnerOrganizationId,
         periodA: { from: reportStartOfDay(from), to: reportEndOfDay(to) },
         periodB: { from: reportStartOfDay(new Date(compareFrom)), to: reportEndOfDay(new Date(compareTo)) },
       });
@@ -58,6 +61,7 @@ export async function GET(request: NextRequest) {
       clientId,
       reportType,
       callerUid: auth.uid,
+      partnerOrganizationId,
     });
     const csv = buildAdminReportCsv(summary, reportType);
     const scope = summary.scope.allClients ? "all-clients" : (summary.scope.clientName || "client").replace(/\s+/g, "-");

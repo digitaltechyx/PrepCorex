@@ -51,7 +51,8 @@ export function formatPlatformVersionLabel(version?: number): string {
 
 export function buildDocumentControlRows(
   slug: PlatformDocumentSlug,
-  doc: Pick<PlatformDocument, "version" | "updatedAt" | "effectiveAt">
+  doc: Pick<PlatformDocument, "version" | "updatedAt" | "effectiveAt"> &
+    Partial<Pick<PlatformDocument, "organizationName">>
 ): PlatformDocumentControlRow[] {
   const template = DOCUMENT_CONTROL_TEMPLATES[slug];
   const effectiveDate = formatControlDate(doc.effectiveAt || doc.updatedAt);
@@ -69,7 +70,7 @@ export function buildDocumentControlRows(
   }
 
   rows.push(
-    { field: "Approved By", value: "Prep Services FBA LLC" },
+    { field: "Approved By", value: doc.organizationName?.trim() || "Prep Services FBA LLC" },
     { field: "Document Owner", value: "Operations Department" },
     { field: "Classification", value: template.classification },
     { field: "Status", value: "Active" }

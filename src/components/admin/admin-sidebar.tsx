@@ -313,6 +313,7 @@ export function AdminSidebar() {
       icon: ArrowDownToLine,
       color: "text-sky-600",
       requiredFeature: "manage_inventory_admin" as const,
+      platformStaffOnly: true as const,
     },
     {
       title: "Outbound Tracker",
@@ -320,6 +321,7 @@ export function AdminSidebar() {
       icon: PackageSearch,
       color: "text-orange-600",
       requiredFeature: "manage_inventory_admin" as const,
+      platformStaffOnly: true as const,
     },
     {
       title: "Public trackers PIN",
@@ -328,6 +330,7 @@ export function AdminSidebar() {
       color: "text-violet-600",
       requiredFeature: "admin_dashboard" as const,
       adminOnly: true,
+      platformStaffOnly: true as const,
     },
     {
       title: "Warehouse Ops",
@@ -410,6 +413,7 @@ export function AdminSidebar() {
       color: "text-purple-600",
       badge: pendingCommissionAgentsCount > 0 ? pendingCommissionAgentsCount : null,
       requiredFeature: "manage_users" as const,
+      platformStaffOnly: true as const,
     },
     {
       title: "Reports",
@@ -465,6 +469,7 @@ export function AdminSidebar() {
       icon: FileText,
       color: "text-lime-700",
       requiredFeature: "manage_quotes" as const,
+      platformStaffOnly: true as const,
     },
     {
       title: "Shopify Orders",
@@ -537,6 +542,10 @@ export function AdminSidebar() {
     if ((item as { warehouseOpsEntry?: boolean }).warehouseOpsEntry) {
       return isPlatformStaff(userProfile) || hasWarehouseOpsAccess(userProfile);
     }
+    // Not part of white-label: trackers, affiliate management, quotes stay PrepCorex-only.
+    const platformStaffOnly = (item as { platformStaffOnly?: boolean }).platformStaffOnly;
+    if (platformStaffOnly && isPartnerOp && !isPlatformStaff(userProfile)) return false;
+
     const adminOnly = (item as { adminOnly?: boolean }).adminOnly;
     // Platform-only surfaces stay on PrepCorex staff (not partner operators).
     if (adminOnly) return hasRole(userProfile, "admin");

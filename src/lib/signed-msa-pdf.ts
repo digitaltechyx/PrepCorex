@@ -35,9 +35,19 @@ export async function resolveSignedMsaDocument(
     return profile.msaDocumentSnapshot;
   }
 
-  const res = await fetch("/api/platform-documents/msa");
+  // Bearer token (when signed in) makes the server pick the user's own partner org's MSA
+  // on localhost / preview hosts; partner domains resolve by host.
+  let headers: Record<string, string> | undefined;
+  try {
+    const { auth } = await import("@/lib/firebase");
+    const token = await auth.currentUser?.getIdToken();
+    if (token) headers = { Authorization: `Bearer ${token}` };
+  } catch {
+    // anonymous fallback
+  }
+  const res = await fetch("/api/platform-documents/msa", { headers });
   const data = await res.json();
-  if (!res.ok || !data.document) {
+  if (!res.ok || !data.document || data.configured === false) {
     throw new Error("Could not load MSA document for PDF export.");
   }
   return data.document as PlatformDocument;

@@ -36,7 +36,7 @@ export function useManagedUsers() {
     return query(collection(db, "users"), where("organizationId", "==", partnerOrgId));
   }, [partnerScoped, partnerOrgId]);
 
-  const { data: users, loading } = useCollection<UserProfile>(
+  const { data: users, loading, error } = useCollection<UserProfile>(
     "users",
     orgUsersQuery
   );
@@ -66,6 +66,7 @@ export function useManagedUsers() {
   return {
     users,
     loading,
+    error,
     managedUserIds, // null = no filter (super admin), string[] = scoped
     managedUsers,
     isSubAdmin,

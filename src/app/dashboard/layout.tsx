@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { useAuth } from "@/hooks/use-auth";
 import { Loader2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ProfileDialog } from "@/components/dashboard/profile-dialog";
 import { DashboardSidebar } from "@/components/dashboard/dashboard-sidebar";
 import { DashboardHeader } from "@/components/dashboard/dashboard-header";
@@ -29,7 +31,8 @@ export default function DashboardLayout({
   children: React.ReactNode;
 }) {
   const { user, userProfile, loading, signOut } = useAuth();
-  const { isViewingAsClient, targetLoading, isViewAsPending } = useViewAsClient();
+  const { isViewingAsClient, targetLoading, isViewAsPending, viewAsError, clearViewAs } =
+    useViewAsClient();
   const router = useRouter();
   const pathname = usePathname();
   const [showProfile, setShowProfile] = useState(false);
@@ -73,6 +76,10 @@ export default function DashboardLayout({
       // Wait for view-as bootstrap so we don't treat the admin as a normal
       // /dashboard visitor and bounce them to /admin (then later to /login).
       if (targetLoading || isViewAsPending) return;
+
+      // A ?viewAs= preview failed: stay put and show the reason (see render below) instead of
+      // treating the signed-in admin/partner as a normal /dashboard visitor.
+      if (viewAsError) return;
 
       // If userProfile is still null but user exists, wait a bit more
       if (userProfile === null) {
@@ -173,6 +180,7 @@ export default function DashboardLayout({
     isViewingAsClient,
     targetLoading,
     isViewAsPending,
+    viewAsError,
   ]);
 
   // Show loading while auth state is being determined
@@ -180,6 +188,24 @@ export default function DashboardLayout({
     return (
       <div className="flex h-screen w-full items-center justify-center">
         <Loader2 className="h-12 w-12 animate-spin text-primary" />
+      </div>
+    );
+  }
+
+  // "View as client" could not open the requested account — say so instead of silently
+  // rendering the signed-in admin/partner's own dashboard (and its Unlock overlay).
+  if (viewAsError) {
+    return (
+      <div className="flex h-screen w-full items-center justify-center p-4">
+        <Card className="w-full max-w-md border-2 shadow-xl">
+          <CardHeader>
+            <CardTitle>Could not open client view</CardTitle>
+            <CardDescription>{viewAsError}</CardDescription>
+          </CardHeader>
+          <CardContent className="flex justify-end">
+            <Button onClick={() => clearViewAs()}>Back to admin</Button>
+          </CardContent>
+        </Card>
       </div>
     );
   }

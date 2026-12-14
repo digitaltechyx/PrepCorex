@@ -1,15 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireAdmin } from "@/lib/api-admin-auth";
+import { requireAdminOrPartnerOperator } from "@/lib/api-admin-auth";
 import { buildAdminReportComparison } from "@/lib/admin-reports-server";
 import { reportEndOfDay, reportStartOfDay } from "@/lib/admin-reports-utils";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: NextRequest) {
-  const auth = await requireAdmin(request);
+  const auth = await requireAdminOrPartnerOperator(request);
   if (!auth.ok) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
+  // Partner operators only ever see their own organization's clients.
+  const partnerOrganizationId = auth.scope === "partner" ? auth.organizationId : null;
 
   const fromA = request.nextUrl.searchParams.get("from");
   const toA = request.nextUrl.searchParams.get("to");
@@ -31,6 +33,7 @@ export async function GET(request: NextRequest) {
     const comparison = await buildAdminReportComparison({
       callerUid: auth.uid,
       clientId,
+      partnerOrganizationId,
       periodA: {
         from: reportStartOfDay(new Date(fromA)),
         to: reportEndOfDay(new Date(toA)),

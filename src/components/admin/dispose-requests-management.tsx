@@ -5,6 +5,7 @@ import type { DisposeBatch, DisposeBatchLine, DisposeRequest, UserProfile, Inven
 import { isIntegrationInventorySource } from "@/lib/integration-inventory-sources";
 import { useCollection } from "@/hooks/use-collection";
 import { useAuth } from "@/hooks/use-auth";
+import { isPartnerOrganizationOperator } from "@/lib/permissions";
 import { db } from "@/lib/firebase";
 import {
   approveDisposeBatchLine,
@@ -640,15 +641,37 @@ export function DisposeRequestsManagement({
     }
     setBehalfSubmitting(true);
     try {
-      const ref = collection(db, `users/${userId}/disposeRequests`);
-      await addDoc(ref, {
-        productId: behalfProduct.id,
-        productName: behalfProduct.productName,
-        quantity: qty,
-        reason: behalfReason.trim(),
-        status: "pending",
-        requestedAt: serverTimestamp(),
-      });
+      if (authUser && adminProfile && isPartnerOrganizationOperator(adminProfile)) {
+        // White-label partner operators: Admin SDK (org-scoped like sub-admin), same as
+        // product-returns / inbound submit — browser rules can reject partner writes.
+        const token = await authUser.getIdToken();
+        const res = await fetch("/api/dispose-requests/submit", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify({
+            userId,
+            productId: behalfProduct.id,
+            quantity: qty,
+            reason: behalfReason.trim(),
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(
+            typeof data.error === "string" ? data.error : "Failed to create dispose request."
+          );
+        }
+      } else {
+        const ref = collection(db, `users/${userId}/disposeRequests`);
+        await addDoc(ref, {
+          productId: behalfProduct.id,
+          productName: behalfProduct.productName,
+          quantity: qty,
+          reason: behalfReason.trim(),
+          status: "pending",
+          requestedAt: serverTimestamp(),
+        });
+      }
       toast({
         title: "Dispose request created",
         description: `Request for ${qty} unit(s) of "${behalfProduct.productName}" has been added for ${selectedUser?.name || "user"}.`,

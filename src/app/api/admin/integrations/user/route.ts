@@ -1,40 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
-import { adminAuth, adminDb } from "@/lib/firebase-admin";
+import { adminDb } from "@/lib/firebase-admin";
+import { requireAdminOrPartnerOperator } from "@/lib/api-admin-auth";
 
 export const dynamic = "force-dynamic";
 
-function isAdminOrSubAdmin(data: Record<string, unknown> | undefined): boolean {
-  if (!data) return false;
-  const role = data.role as string;
-  const roles = data.roles as string[] | undefined;
-  return (
-    role === "admin" ||
-    role === "sub_admin" ||
-    (Array.isArray(roles) && (roles.includes("admin") || roles.includes("sub_admin")))
-  );
-}
-
-/** GET: Shopify + eBay connections for target user (admin / sub_admin only). Query: targetUid */
+/**
+ * GET: Shopify + eBay connections for target user. Query: targetUid
+ * Platform admin/sub_admin → any user. Partner operators → same-organization users only.
+ */
 export async function GET(request: NextRequest) {
-  const authHeader = request.headers.get("authorization");
-  if (!authHeader?.startsWith("Bearer ")) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-  const token = authHeader.slice(7).trim();
-  if (!token) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-
-  try {
-    const decoded = await adminAuth().verifyIdToken(token);
-    const callerUid = decoded.uid;
-    if (!callerUid) throw new Error("No uid");
-    const callerDoc = await adminDb().collection("users").doc(callerUid).get();
-    if (!isAdminOrSubAdmin(callerDoc.data() as Record<string, unknown> | undefined)) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-    }
-  } catch {
-    return NextResponse.json({ error: "Invalid or expired token" }, { status: 401 });
+  const auth = await requireAdminOrPartnerOperator(request);
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
 
   const targetUid = request.nextUrl.searchParams.get("targetUid")?.trim();
@@ -44,6 +21,19 @@ export async function GET(request: NextRequest) {
 
   try {
     const db = adminDb();
+
+    if (auth.scope === "partner" && targetUid !== auth.uid) {
+      // Check org membership before reading any connection data.
+      const targetDoc = await db.collection("users").doc(targetUid).get();
+      const targetOrg = String(targetDoc.data()?.organizationId || "").trim();
+      if (!targetDoc.exists || !targetOrg || targetOrg !== auth.organizationId) {
+        return NextResponse.json(
+          { error: "This client is not in your organization." },
+          { status: 403 }
+        );
+      }
+    }
+
     const [shopifySnap, ebaySnap, userSnap] = await Promise.all([
       db.collection("users").doc(targetUid).collection("shopifyConnections").get(),
       db.collection("users").doc(targetUid).collection("ebayConnections").get(),

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import type { ProductReturn, UserProfile, InventoryItem } from "@/types";
 import { useCollection } from "@/hooks/use-collection";
 import { useAuth } from "@/hooks/use-auth";
@@ -220,7 +220,18 @@ export function ProductReturnsManagement({
   // Used in "Close Return Request" dialog (admin enters per-unit shipping price; total uses remaining qty)
   const [closeShippingUnitPrice, setCloseShippingUnitPrice] = useState<string>("");
 
-  const { data: allReturns, loading, error } = useAllProductReturns();
+  const { data: allReturns, loading, error, refetch: refetchReturns } = useAllProductReturns();
+
+  // Partner list is a one-shot Admin SDK read (no listener): refresh once whenever the
+  // details / "submit for user" dialogs close so new or updated returns appear right away.
+  const returnsDialogsOpen = isDetailsOpen || addReturnDialogOpen;
+  const prevReturnsDialogsOpenRef = useRef(returnsDialogsOpen);
+  useEffect(() => {
+    if (prevReturnsDialogsOpenRef.current && !returnsDialogsOpen) {
+      refetchReturns();
+    }
+    prevReturnsDialogsOpenRef.current = returnsDialogsOpen;
+  }, [returnsDialogsOpen, refetchReturns]);
 
   const managedUserIds = useMemo(
     () => new Set(managedUsers.map((u) => u.uid).filter(Boolean)),

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import type { DocumentSnapshot, QueryDocumentSnapshot } from "firebase-admin/firestore";
-import { adminAuth, adminDb } from "@/lib/firebase-admin";
+import { adminDb } from "@/lib/firebase-admin";
+import { requireAdminOrPartnerOperator } from "@/lib/api-admin-auth";
 import {
   INTEGRATION_PLATFORMS,
   type IntegrationPlatformId,
@@ -8,16 +9,8 @@ import {
 
 export const dynamic = "force-dynamic";
 
-function isAdminOrSubAdmin(data: Record<string, unknown> | undefined): boolean {
-  if (!data) return false;
-  const role = data.role as string;
-  const roles = data.roles as string[] | undefined;
-  return (
-    role === "admin" ||
-    role === "sub_admin" ||
-    (Array.isArray(roles) && (roles.includes("admin") || roles.includes("sub_admin")))
-  );
-}
+/** Safety cap on org users scanned for a partner overview (one-shot, no polling). */
+const PARTNER_OVERVIEW_USER_LIMIT = 500;
 
 type PlatformCounts = Record<IntegrationPlatformId, number>;
 
@@ -139,34 +132,80 @@ function parseConnectedAt(raw: unknown): AdminConnectionRow["connectedAt"] {
   return null;
 }
 
-/** GET: admin overview of all client integration connections. */
-export async function GET(request: NextRequest) {
-  const authHeader = request.headers.get("authorization");
-  if (!authHeader?.startsWith("Bearer ")) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-  const token = authHeader.slice(7).trim();
-  if (!token) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+function userMetaFromData(data: Record<string, unknown>) {
+  const email = String(data.email ?? data.userEmail ?? "");
+  return {
+    email,
+    displayName: String(
+      data.displayName ?? data.name ?? data.fullName ?? email.split("@")[0] ?? "User"
+    ),
+    clientId: String(data.clientId ?? ""),
+  };
+}
+
+/** Platform scope: every connection in the project (collection-group scan). */
+async function loadPlatformConnectionDocs(
+  db: ReturnType<typeof adminDb>
+): Promise<QueryDocumentSnapshot[][]> {
+  const snaps = await Promise.all(
+    PLATFORM_COLLECTIONS.map(({ group }) => db.collectionGroup(group).get())
+  );
+  return snaps.map((snap) => snap.docs as QueryDocumentSnapshot[]);
+}
+
+/**
+ * Partner scope: only connections owned by users in the partner's organization.
+ * Reads each org user's connection subcollections directly — never a platform-wide
+ * collection-group scan.
+ */
+async function loadPartnerConnectionDocs(
+  db: ReturnType<typeof adminDb>,
+  organizationId: string
+): Promise<{ docsByPlatform: QueryDocumentSnapshot[][]; orgUserDocs: QueryDocumentSnapshot[] }> {
+  const usersSnap = await db
+    .collection("users")
+    .where("organizationId", "==", organizationId)
+    .limit(PARTNER_OVERVIEW_USER_LIMIT)
+    .get();
+  const orgUserDocs = usersSnap.docs as QueryDocumentSnapshot[];
+  const docsByPlatform: QueryDocumentSnapshot[][] = PLATFORM_COLLECTIONS.map(() => []);
+
+  for (const userGroup of chunk(orgUserDocs, 10)) {
+    await Promise.all(
+      userGroup.flatMap((userDoc) =>
+        PLATFORM_COLLECTIONS.map(async ({ group }, idx) => {
+          const snap = await userDoc.ref.collection(group).get();
+          docsByPlatform[idx].push(...(snap.docs as QueryDocumentSnapshot[]));
+        })
+      )
+    );
   }
 
-  try {
-    const decoded = await adminAuth().verifyIdToken(token);
-    const callerUid = decoded.uid;
-    if (!callerUid) throw new Error("No uid");
-    const callerDoc = await adminDb().collection("users").doc(callerUid).get();
-    if (!isAdminOrSubAdmin(callerDoc.data() as Record<string, unknown> | undefined)) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-    }
-  } catch {
-    return NextResponse.json({ error: "Invalid or expired token" }, { status: 401 });
+  return { docsByPlatform, orgUserDocs };
+}
+
+/**
+ * GET: overview of client integration connections.
+ * Platform admin/sub_admin → all clients. White-label partner operators → their org's users only.
+ */
+export async function GET(request: NextRequest) {
+  const auth = await requireAdminOrPartnerOperator(request);
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
+  const partnerOrgId = auth.scope === "partner" ? auth.organizationId : null;
 
   try {
     const db = adminDb();
-    const snaps = await Promise.all(
-      PLATFORM_COLLECTIONS.map(({ group }) => db.collectionGroup(group).get())
-    );
+    let platformDocs: QueryDocumentSnapshot[][];
+    let orgUserDocs: QueryDocumentSnapshot[] | null = null;
+    if (partnerOrgId) {
+      const scoped = await loadPartnerConnectionDocs(db, partnerOrgId);
+      platformDocs = scoped.docsByPlatform;
+      orgUserDocs = scoped.orgUserDocs;
+    } else {
+      platformDocs = await loadPlatformConnectionDocs(db);
+    }
 
     const userCounts = new Map<string, PlatformCounts>();
     const platformStats = INTEGRATION_PLATFORMS.reduce(
@@ -180,9 +219,9 @@ export async function GET(request: NextRequest) {
     const connections: AdminConnectionRow[] = [];
     const uidSet = new Set<string>();
 
-    snaps.forEach((snap, idx) => {
+    platformDocs.forEach((docs, idx) => {
       const { platform } = PLATFORM_COLLECTIONS[idx];
-      for (const d of snap.docs as QueryDocumentSnapshot[]) {
+      for (const d of docs) {
         const userRef = d.ref.parent.parent;
         if (!userRef || userRef.id === "_") continue;
         const uid = userRef.id;
@@ -218,7 +257,12 @@ export async function GET(request: NextRequest) {
       { email: string; displayName: string; clientId: string }
     >();
 
-    if (uids.length > 0) {
+    if (orgUserDocs) {
+      // Partner scope: org user docs are already loaded — no extra reads.
+      for (const snap of orgUserDocs) {
+        userMeta.set(snap.id, userMetaFromData(snap.data() as Record<string, unknown>));
+      }
+    } else if (uids.length > 0) {
       const refs = uids.map((uid) => db.collection("users").doc(uid));
       const userSnaps: DocumentSnapshot[] = [];
       for (const group of chunk(refs, 10)) {
@@ -227,15 +271,7 @@ export async function GET(request: NextRequest) {
       }
       for (const snap of userSnaps) {
         if (!snap.exists) continue;
-        const data = snap.data() as Record<string, unknown>;
-        const email = String(data.email ?? data.userEmail ?? "");
-        userMeta.set(snap.id, {
-          email,
-          displayName: String(
-            data.displayName ?? data.name ?? data.fullName ?? email.split("@")[0] ?? "User"
-          ),
-          clientId: String(data.clientId ?? ""),
-        });
+        userMeta.set(snap.id, userMetaFromData(snap.data() as Record<string, unknown>));
       }
     }
 

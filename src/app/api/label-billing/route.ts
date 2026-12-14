@@ -68,7 +68,12 @@ export async function GET(request: NextRequest) {
   }
 }
 
-/** PATCH — admin or same-org partner operator update mode/limit/period/reset/adjust/reissue */
+/**
+ * PATCH — platform admin update mode/limit/period/reset/adjust/reissue.
+ * Partner operators are rejected: label limits, wallet credit, markup and API fees are
+ * PrepCorex-managed (labels are paid through PrepCorex Stripe), matching the hidden
+ * Label billing tab on Buy Labels.
+ */
 export async function PATCH(request: NextRequest) {
   try {
     const body = (await request.json()) as {
@@ -108,6 +113,12 @@ export async function PATCH(request: NextRequest) {
     const admin = await requireAdminOrSameOrgOperator(request, userId);
     if (!admin.ok) {
       return NextResponse.json({ error: admin.error }, { status: admin.status });
+    }
+    if (admin.scope !== "platform") {
+      return NextResponse.json(
+        { error: "Label billing is managed by PrepCorex." },
+        { status: 403 }
+      );
     }
 
     const limitAmountCents =

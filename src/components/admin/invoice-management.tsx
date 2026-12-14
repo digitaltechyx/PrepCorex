@@ -23,7 +23,7 @@ import {
 } from "@/components/ui/table";
 import { type Invoice, type InvoiceAdditionalCharge, type UserProfile, type Commission } from "@/types";
 import { db } from "@/lib/firebase";
-import { collection, query, getDocs, orderBy, limit, doc, updateDoc, where, deleteField } from "firebase/firestore";
+import { collection, query, getDocs, orderBy, limit, doc, updateDoc, where, deleteField, Timestamp } from "firebase/firestore";
 import type { ShippedItem } from "@/types";
 import { useAuth } from "@/hooks/use-auth";
 import { useCollection } from "@/hooks/use-collection";
@@ -31,7 +31,7 @@ import { createCommissionForInvoice } from "@/lib/commission-utils";
 import { logAffiliateAuditEvent } from "@/lib/affiliate-audit-trail-client";
 import { DollarSign } from "lucide-react";
 import { Label } from "@/components/ui/label";
-import { hasRole } from "@/lib/permissions";
+import { hasRole, isPartnerOrganizationOperator, isPlatformStaff } from "@/lib/permissions";
 import { formatUserDisplayName } from "@/lib/format-user-display";
 import { recordDiscountTrailEntry } from "@/lib/discount-trail";
 import { DiscountTrailPanel } from "@/components/invoices/discount-trail-panel";
@@ -133,6 +133,57 @@ interface UserInvoiceSummary {
   overdueCount: number;
   stalePendingCount: number;
   totalAmount: number;
+}
+
+/** Newest-first sort key tolerant of Timestamp / string / Date / missing `createdAt`. */
+function getInvoiceSortTime(inv: any): number {
+  const createdAt = inv?.createdAt;
+  if (createdAt) {
+    if (typeof createdAt === "string") {
+      const t = new Date(createdAt).getTime();
+      if (!Number.isNaN(t)) return t;
+    }
+    if (typeof createdAt === "object" && typeof createdAt.seconds === "number") {
+      return createdAt.seconds * 1000;
+    }
+    if (createdAt instanceof Date) {
+      return createdAt.getTime();
+    }
+  }
+  const t2 = inv?.date ? new Date(inv.date).getTime() : 0;
+  return Number.isNaN(t2) ? 0 : t2;
+}
+
+// Defensive: ensure latest invoices appear first even if createdAt is missing/mixed.
+function sortInvoicesNewestFirst(list: Invoice[]): Invoice[] {
+  return [...list].sort((a: any, b: any) => getInvoiceSortTime(b) - getInvoiceSortTime(a));
+}
+
+/** Rebuilds Firestore `Timestamp`s from `/api/admin/invoices` JSON (`{ __ts: [seconds, nanos] }`). */
+function reviveInvoiceJson<T>(value: unknown): T {
+  if (value === null || typeof value !== "object") return value as T;
+  if (Array.isArray(value)) return value.map((v) => reviveInvoiceJson(v)) as T;
+  const obj = value as Record<string, unknown>;
+  const ts = obj.__ts;
+  if (
+    Array.isArray(ts) &&
+    ts.length === 2 &&
+    typeof ts[0] === "number" &&
+    typeof ts[1] === "number"
+  ) {
+    return new Timestamp(ts[0], ts[1]) as T;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) out[k] = reviveInvoiceJson(v);
+  return out as T;
+}
+
+function isFirestorePermissionDenied(error: unknown): boolean {
+  const e = error as { code?: unknown; message?: unknown } | null;
+  return (
+    e?.code === "permission-denied" ||
+    (typeof e?.message === "string" && /missing or insufficient permissions/i.test(e.message))
+  );
 }
 
 export function InvoiceManagement({ users, initialTab }: InvoiceManagementProps) {
@@ -271,55 +322,104 @@ export function InvoiceManagement({ users, initialTab }: InvoiceManagementProps)
     childInvoiceDialogLockRef.current = false;
   };
   
+  // White-label partner operators: if the browser's Firestore rules reject a same-org read,
+  // fall back to one Admin SDK call (/api/admin/invoices). Once that happens, later reloads
+  // go straight to the API so we do not repeat a denied round-trip.
+  const isPartnerOperator =
+    isPartnerOrganizationOperator(adminUser) && !isPlatformStaff(adminUser);
+  const preferInvoiceApiRef = useRef(false);
+
+  const loadInvoicesForUserDirect = async (u: UserProfile) => {
+    const invoicesQuery = query(
+      collection(db, `users/${u.uid}/invoices`),
+      orderBy("createdAt", "desc")
+    );
+    const snapshot = await getDocs(invoicesQuery);
+
+    const loaded = snapshot.docs.map((invoiceDoc) => ({
+      ...(invoiceDoc.data() as Invoice),
+      id: invoiceDoc.id,
+      // Ensure owner ID is always present for actions like mark-as-paid.
+      userId: (invoiceDoc.data() as any)?.userId || u.uid,
+    }));
+
+    return [u.uid, sortInvoicesNewestFirst(loaded)] as const;
+  };
+
+  const loadInvoicesViaApi = async (): Promise<Record<string, Invoice[]>> => {
+    const token = user ? await user.getIdToken() : "";
+    if (!token) throw new Error("Please re-login and try again.");
+    const res = await fetch("/api/admin/invoices", {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const payload = await res.json().catch(() => ({} as any));
+    if (!res.ok) throw new Error(payload?.error || "Failed to load invoices.");
+    const byUser = (payload?.invoicesByUser ?? {}) as Record<string, unknown[]>;
+    const out: Record<string, Invoice[]> = {};
+    for (const [uid, rows] of Object.entries(byUser)) {
+      out[uid] = sortInvoicesNewestFirst(reviveInvoiceJson<Invoice[]>(rows));
+    }
+    return out;
+  };
+
   // Load all invoices from all users
   const loadInvoices = async () => {
     setLoading(true);
     try {
-      // Load all users' invoices in parallel (faster than sequential per-user fetches).
-      const results = await Promise.all(
-        users.map(async (u) => {
-          const invoicesQuery = query(
-            collection(db, `users/${u.uid}/invoices`),
-            orderBy("createdAt", "desc")
-          );
-          const snapshot = await getDocs(invoicesQuery);
-
-          const loaded = snapshot.docs.map((invoiceDoc) => ({
-            ...(invoiceDoc.data() as Invoice),
-            id: invoiceDoc.id,
-            // Ensure owner ID is always present for actions like mark-as-paid.
-            userId: (invoiceDoc.data() as any)?.userId || u.uid,
-          }));
-
-          // Defensive: ensure latest invoices appear first even if createdAt is missing/mixed
-          const getInvoiceSortTime = (inv: any) => {
-            const createdAt = inv?.createdAt;
-            if (createdAt) {
-              if (typeof createdAt === "string") {
-                const t = new Date(createdAt).getTime();
-                if (!Number.isNaN(t)) return t;
-              }
-              if (typeof createdAt === "object" && typeof createdAt.seconds === "number") {
-                return createdAt.seconds * 1000;
-              }
-              if (createdAt instanceof Date) {
-                return createdAt.getTime();
-              }
-            }
-            const t2 = inv?.date ? new Date(inv.date).getTime() : 0;
-            return Number.isNaN(t2) ? 0 : t2;
-          };
-
-          return [u.uid, [...loaded].sort((a: any, b: any) => getInvoiceSortTime(b) - getInvoiceSortTime(a))] as const;
-        })
-      );
-
       const invoicesMap: Record<string, Invoice[]> = {};
-      for (const [uid, list] of results) {
-        invoicesMap[uid] = list;
+      let failures: { uid: string; error: unknown }[] = [];
+
+      if (isPartnerOperator && preferInvoiceApiRef.current) {
+        try {
+          const viaApi = await loadInvoicesViaApi();
+          for (const u of users) invoicesMap[u.uid] = viaApi[u.uid] ?? [];
+        } catch (apiError) {
+          preferInvoiceApiRef.current = false;
+          throw apiError;
+        }
+      } else {
+        // Load all users' invoices in parallel (faster than sequential per-user fetches).
+        // allSettled so one unreadable client does not blank the whole page.
+        const settled = await Promise.allSettled(users.map((u) => loadInvoicesForUserDirect(u)));
+        settled.forEach((result, idx) => {
+          if (result.status === "fulfilled") {
+            const [uid, list] = result.value;
+            invoicesMap[uid] = list;
+          } else {
+            failures.push({ uid: users[idx].uid, error: result.reason });
+          }
+        });
+
+        if (
+          failures.length > 0 &&
+          isPartnerOperator &&
+          failures.some((f) => isFirestorePermissionDenied(f.error))
+        ) {
+          try {
+            const viaApi = await loadInvoicesViaApi();
+            preferInvoiceApiRef.current = true;
+            for (const f of failures) invoicesMap[f.uid] = viaApi[f.uid] ?? [];
+            failures = [];
+          } catch (apiError) {
+            console.warn("Invoice API fallback failed:", apiError);
+          }
+        }
       }
 
       setUserInvoices(invoicesMap);
+
+      if (failures.length > 0) {
+        const firstCode = (failures[0].error as { code?: string } | null)?.code;
+        console.error("Error loading invoices:", failures[0].error);
+        toast({
+          variant: "destructive",
+          title: "Error",
+          description:
+            failures.length === users.length
+              ? `Failed to load invoices${firstCode ? ` (${firstCode})` : ""}.`
+              : `Failed to load invoices for ${failures.length} of ${users.length} clients.`,
+        });
+      }
     } catch (error) {
       console.error('Error loading invoices:', error);
       toast({

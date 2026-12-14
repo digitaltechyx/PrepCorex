@@ -3,6 +3,9 @@ export type PlatformDocumentSlug = (typeof PLATFORM_DOCUMENT_SLUGS)[number];
 
 export const PLATFORM_DOCUMENT_CONTENT_SCHEMA_VERSION = 3;
 
+/** Max size for a partner-uploaded legal PDF (browser → Firebase Storage). */
+export const ORG_LEGAL_PDF_MAX_BYTES = 25 * 1024 * 1024;
+
 export type PlatformDocumentSection = {
   title: string;
   body: string;
@@ -40,11 +43,20 @@ export type PlatformDocument = {
   updatedAt?: string;
   updatedBy?: string;
   updatedByName?: string;
+  /** White-label partner org that owns this document (absent = PrepCorex master). */
+  organizationId?: string;
+  /** Legal / display name of the owning partner org (PDF headers, onboarding copy). */
+  organizationName?: string;
+  /** `pdf` = published from an uploaded PDF; `editor` = rich-text sections. */
+  source?: "editor" | "pdf";
+  pdfUrl?: string;
+  pdfStoragePath?: string;
+  pdfFileName?: string;
 };
 
 export type PlatformDocumentSummary = Pick<
   PlatformDocument,
-  "slug" | "title" | "subtitle" | "version" | "updatedAt"
+  "slug" | "title" | "subtitle" | "version" | "updatedAt" | "source" | "pdfUrl" | "pdfFileName"
 >;
 
 export type PlatformDocumentVersionEntry = {

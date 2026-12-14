@@ -22,6 +22,9 @@ import {
   suggestNextDocumentVersion,
 } from "@/lib/document-version-utils";
 import { formatPlatformVersionLabel } from "@/lib/platform-document-control";
+import { isPartnerOrganizationOperator } from "@/lib/permissions";
+import { MASTER_ORGANIZATION_ID } from "@/lib/organization-constants";
+import { uploadOrgLegalPdf, validateLegalPdfFile } from "@/lib/org-legal-pdf-client";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -32,7 +35,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { ExternalLink, Loader2, Plus, Save, Trash2 } from "lucide-react";
+import { ExternalLink, FileUp, Loader2, Plus, Save, Trash2 } from "lucide-react";
 import { format } from "date-fns";
 import {
   DEFAULT_LIST_PAGE_SIZE,
@@ -40,10 +43,33 @@ import {
   paginateList,
 } from "@/components/ui/list-pagination";
 
-export function PlatformDocumentsManagement() {
+export function PlatformDocumentsManagement({
+  organizationId: organizationIdProp,
+  initialSlug,
+  onSaved,
+}: {
+  /** Partner org to edit. Omit to auto-detect (partner operators → their org; PrepCorex staff → master). */
+  organizationId?: string | null;
+  initialSlug?: PlatformDocumentSlug;
+  /** Called after a new version is published (used by the partner setup wizard). */
+  onSaved?: () => void;
+} = {}) {
   const { user, userProfile } = useAuth();
   const { toast } = useToast();
-  const [slug, setSlug] = useState<PlatformDocumentSlug>("msa");
+  const profileOrgId = String(userProfile?.organizationId || "").trim();
+  const organizationId =
+    organizationIdProp !== undefined
+      ? organizationIdProp || null
+      : isPartnerOrganizationOperator(userProfile) &&
+          profileOrgId &&
+          profileOrgId !== MASTER_ORGANIZATION_ID
+        ? profileOrgId
+        : null;
+  const orgQuery = organizationId ? `?organizationId=${encodeURIComponent(organizationId)}` : "";
+  const [slug, setSlug] = useState<PlatformDocumentSlug>(initialSlug ?? "msa");
+  const [configured, setConfigured] = useState(true);
+  const [pdfInfo, setPdfInfo] = useState<{ url: string; fileName?: string } | null>(null);
+  const [uploadingPdf, setUploadingPdf] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [title, setTitle] = useState("");
@@ -61,10 +87,17 @@ export function PlatformDocumentsManagement() {
   const [versionToDelete, setVersionToDelete] = useState<number | null>(null);
   const [archivedPage, setArchivedPage] = useState(1);
 
+  const authHeaders = useCallback(async (): Promise<Record<string, string>> => {
+    if (!user) return {};
+    return { Authorization: `Bearer ${await user.getIdToken()}` };
+  }, [user]);
+
   const loadArchivedVersions = useCallback(async (nextSlug: PlatformDocumentSlug) => {
     setLoadingVersions(true);
     try {
-      const res = await fetch(`/api/platform-documents/${nextSlug}/versions`);
+      const res = await fetch(`/api/platform-documents/${nextSlug}/versions${orgQuery}`, {
+        headers: await authHeaders(),
+      });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to load versions");
       const versions = (data.versions || []) as PlatformDocumentVersionEntry[];
@@ -78,22 +111,29 @@ export function PlatformDocumentsManagement() {
     } finally {
       setLoadingVersions(false);
     }
-  }, [toast]);
+  }, [toast, orgQuery, authHeaders]);
 
   const loadDocument = useCallback(async (nextSlug: PlatformDocumentSlug) => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/platform-documents/${nextSlug}`);
+      const res = await fetch(`/api/platform-documents/${nextSlug}${orgQuery}`, {
+        headers: await authHeaders(),
+      });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to load document");
       const doc = data.document as PlatformDocument;
+      const isConfigured = data.configured !== false;
+      setConfigured(isConfigured);
+      setPdfInfo(
+        doc.source === "pdf" && doc.pdfUrl ? { url: doc.pdfUrl, fileName: doc.pdfFileName } : null
+      );
       setTitle(doc.title);
       setSubtitle(doc.subtitle || "");
       setSections(doc.sections.length > 0 ? doc.sections : [{ title: "Section 1", body: "" }]);
       setDocumentControl(doc.documentControl || []);
-      setShowDocumentControlHeading(doc.showDocumentControlHeading ?? slug === "msa");
+      setShowDocumentControlHeading(doc.showDocumentControlHeading ?? nextSlug === "msa");
       setMeta({ version: doc.version, updatedAt: doc.updatedAt, updatedByName: doc.updatedByName });
-      setNewVersionInput(suggestNextDocumentVersion(doc.version));
+      setNewVersionInput(isConfigured ? suggestNextDocumentVersion(doc.version) : "1.0");
     } catch (e) {
       toast({
         variant: "destructive",
@@ -103,13 +143,90 @@ export function PlatformDocumentsManagement() {
     } finally {
       setLoading(false);
     }
-  }, [toast]);
+  }, [toast, orgQuery, authHeaders]);
 
   useEffect(() => {
+    // Partner docs need the signed-in user's token — wait for auth before loading.
+    if (organizationId && !user) return;
     void loadDocument(slug);
     void loadArchivedVersions(slug);
     setArchivedPage(1);
-  }, [slug, loadDocument, loadArchivedVersions]);
+  }, [slug, loadDocument, loadArchivedVersions, organizationId, user]);
+
+  useEffect(() => {
+    if (initialSlug) setSlug(initialSlug);
+  }, [initialSlug]);
+
+  /** Open a PDF preview. Partner docs need the bearer token, so fetch → blob (or open the uploaded PDF). */
+  async function openPreview(version?: number) {
+    if (!organizationId) {
+      const q = version != null ? `?version=${version}&t=${encodeURIComponent(meta.updatedAt || "")}` : "";
+      window.open(`/api/platform-documents/${slug}/pdf${q}`, "_blank", "noopener,noreferrer");
+      return;
+    }
+    const popup = window.open("", "_blank");
+    try {
+      const params = new URLSearchParams({ organizationId, mode: "url" });
+      if (version != null) params.set("version", String(version));
+      const res = await fetch(`/api/platform-documents/${slug}/pdf?${params.toString()}`, {
+        headers: await authHeaders(),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || "Could not open preview");
+      }
+      const contentType = res.headers.get("content-type") || "";
+      let href: string;
+      if (contentType.includes("application/json")) {
+        href = String((await res.json()).url || "");
+      } else {
+        href = URL.createObjectURL(await res.blob());
+      }
+      if (!href) throw new Error("Preview unavailable");
+      if (popup) popup.location.href = href;
+      else window.open(href, "_blank");
+    } catch (e) {
+      popup?.close();
+      toast({
+        variant: "destructive",
+        title: "Preview failed",
+        description: e instanceof Error ? e.message : "Unknown error",
+      });
+    }
+  }
+
+  async function handlePdfUpload(file: File | undefined) {
+    if (!file || !organizationId || !user) return;
+    const problem = validateLegalPdfFile(file);
+    if (problem) {
+      toast({ variant: "destructive", title: "Cannot upload PDF", description: problem });
+      return;
+    }
+    setUploadingPdf(true);
+    try {
+      const doc = await uploadOrgLegalPdf({
+        organizationId,
+        slug,
+        file,
+        getToken: () => user.getIdToken(),
+      });
+      toast({
+        title: "PDF published",
+        description: `${formatPlatformVersionLabel(doc.version)} is live. You can still edit the text below and save a new version.`,
+      });
+      await loadDocument(slug);
+      void loadArchivedVersions(slug);
+      onSaved?.();
+    } catch (e) {
+      toast({
+        variant: "destructive",
+        title: "PDF upload failed",
+        description: e instanceof Error ? e.message : "Unknown error",
+      });
+    } finally {
+      setUploadingPdf(false);
+    }
+  }
 
   const archivedPagination = paginateList(archivedVersions, archivedPage, DEFAULT_LIST_PAGE_SIZE);
 
@@ -136,16 +253,27 @@ export function PlatformDocumentsManagement() {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ title, subtitle, sections, version }),
+        body: JSON.stringify({
+          title,
+          subtitle,
+          sections,
+          version,
+          ...(organizationId ? { organizationId } : {}),
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to save");
       const doc = data.document as PlatformDocument;
+      setConfigured(true);
+      setPdfInfo(
+        doc.source === "pdf" && doc.pdfUrl ? { url: doc.pdfUrl, fileName: doc.pdfFileName } : null
+      );
       setMeta({ version: doc.version, updatedAt: doc.updatedAt, updatedByName: doc.updatedByName });
       setNewVersionInput(suggestNextDocumentVersion(doc.version));
       setDocumentControl(doc.documentControl || []);
       setShowDocumentControlHeading(doc.showDocumentControlHeading ?? slug === "msa");
       void loadArchivedVersions(slug);
+      onSaved?.();
       toast({
         title: "Document saved",
         description: `${formatPlatformVersionLabel(doc.version)} is now live for PDF generation.`,
@@ -166,7 +294,7 @@ export function PlatformDocumentsManagement() {
     setDeletingVersion(version);
     try {
       const token = await user.getIdToken();
-      const res = await fetch(`/api/platform-documents/${slug}/versions/${version}`, {
+      const res = await fetch(`/api/platform-documents/${slug}/versions/${version}${orgQuery}`, {
         method: "DELETE",
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -196,10 +324,13 @@ export function PlatformDocumentsManagement() {
   return (
     <Card className="min-w-0 overflow-hidden">
       <CardHeader className="p-3 sm:p-6">
-        <CardTitle className="text-base sm:text-lg">Platform legal documents</CardTitle>
+        <CardTitle className="text-base sm:text-lg">
+          {organizationId ? "Your legal documents" : "Platform legal documents"}
+        </CardTitle>
         <CardDescription className="text-xs sm:text-sm">
-          Edit agreement content in-app. PDF and client views use the sections below (plus Document
-          Control). Save with a new version number; the previous live version is archived automatically.
+          {organizationId
+            ? "These are the Terms, Privacy Policy, and Master Service Agreement your clients see and accept. Upload a PDF or write the text here. Save with a new version number; the previous live version is archived automatically."
+            : "Edit agreement content in-app. PDF and client views use the sections below (plus Document Control). Save with a new version number; the previous live version is archived automatically."}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4 p-3 pt-0 sm:space-y-5 sm:p-6 sm:pt-0">
@@ -220,15 +351,45 @@ export function PlatformDocumentsManagement() {
             </Select>
           </div>
           <div className="flex flex-col gap-2 sm:flex-row">
-            <Button variant="outline" size="sm" className="h-9 w-full sm:w-auto" asChild>
-              <a
-                href={`/api/platform-documents/${slug}/pdf?version=${meta.version ?? 1}&t=${encodeURIComponent(meta.updatedAt || "")}`}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                <ExternalLink className="mr-1 h-3.5 w-3.5 sm:mr-2 sm:h-4 sm:w-4" />
-                Preview PDF
-              </a>
+            {organizationId ? (
+              <>
+                <input
+                  id={`legal-pdf-upload-${slug}`}
+                  type="file"
+                  accept="application/pdf,.pdf"
+                  className="hidden"
+                  onChange={(e) => {
+                    void handlePdfUpload(e.target.files?.[0]);
+                    e.target.value = "";
+                  }}
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  className="h-9 w-full sm:w-auto"
+                  disabled={uploadingPdf || loading}
+                  onClick={() => document.getElementById(`legal-pdf-upload-${slug}`)?.click()}
+                >
+                  {uploadingPdf ? (
+                    <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin sm:mr-2 sm:h-4 sm:w-4" />
+                  ) : (
+                    <FileUp className="mr-1 h-3.5 w-3.5 sm:mr-2 sm:h-4 sm:w-4" />
+                  )}
+                  Upload PDF
+                </Button>
+              </>
+            ) : null}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-9 w-full sm:w-auto"
+              disabled={!configured}
+              onClick={() => void openPreview(meta.version ?? 1)}
+            >
+              <ExternalLink className="mr-1 h-3.5 w-3.5 sm:mr-2 sm:h-4 sm:w-4" />
+              Preview PDF
             </Button>
             <Button size="sm" className="h-9 w-full sm:w-auto" onClick={() => void handleSave()} disabled={saving || loading}>
               {saving ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin sm:mr-2 sm:h-4 sm:w-4" /> : <Save className="mr-1 h-3.5 w-3.5 sm:mr-2 sm:h-4 sm:w-4" />}
@@ -237,9 +398,30 @@ export function PlatformDocumentsManagement() {
           </div>
         </div>
 
+        {organizationId && !configured && !loading ? (
+          <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs text-amber-900 sm:px-4 sm:text-sm">
+            <strong>{PLATFORM_DOCUMENT_LABELS[slug].shortLabel}</strong> is not published yet. Clients
+            cannot accept it until you upload a PDF or save the text below.
+          </div>
+        ) : null}
+        {organizationId && pdfInfo && !loading ? (
+          <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2.5 text-xs text-sky-900 sm:px-4 sm:text-sm">
+            Currently published from an uploaded PDF
+            {pdfInfo.fileName ? <> (<strong>{pdfInfo.fileName}</strong>)</> : null}.{" "}
+            <a href={pdfInfo.url} target="_blank" rel="noopener noreferrer" className="underline">
+              Open PDF
+            </a>
+            . Saving text below publishes a new editor-based version and replaces the PDF for clients.
+          </div>
+        ) : null}
+
         <div className="space-y-3 rounded-lg border bg-muted/20 px-3 py-2.5 text-xs text-muted-foreground sm:px-4 sm:py-3 sm:text-sm">
           <div>
-            Current live version: <strong>{formatPlatformVersionLabel(meta.version)}</strong>
+            {organizationId && !configured ? (
+              <>Not published yet — first save creates <strong>{formatPlatformVersionLabel(1)}</strong>.</>
+            ) : (
+              <>Current live version: <strong>{formatPlatformVersionLabel(meta.version)}</strong></>
+            )}
             {meta.updatedAt ? (
               <> · Last updated {format(new Date(meta.updatedAt), "MMM d, yyyy 'at' h:mm a")}</>
             ) : null}
@@ -297,15 +479,14 @@ export function PlatformDocumentsManagement() {
                     ) : null}
                   </div>
                   <div className="flex gap-2">
-                    <Button variant="outline" size="sm" asChild>
-                      <a
-                        href={`/api/platform-documents/${slug}/pdf?version=${entry.version}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        <ExternalLink className="mr-1 h-4 w-4" />
-                        Preview
-                      </a>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void openPreview(entry.version)}
+                    >
+                      <ExternalLink className="mr-1 h-4 w-4" />
+                      Preview
                     </Button>
                     <Button
                       type="button"
