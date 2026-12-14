@@ -707,7 +707,7 @@ export function OrganizationsManagement() {
     try {
       await updateOrganization(packOrg.id, {
         featurePack: {
-          allowedFeatures: packFeatures,
+          allowedFeatures: expandImpliedPackFeatures(packFeatures),
           warehouseOpsEnabled: packOpsEnabled,
         },
       });
@@ -1390,10 +1390,20 @@ export function OrganizationsManagement() {
               {(["client", "admin", "ops", "csv", "integrations"] as const).map((group) => {
                 const items = PACK_FEATURE_OPTIONS.filter((f) => f.group === group);
                 if (items.length === 0) return null;
+                const groupTitle =
+                  group === "admin"
+                    ? "Admin menus (partner admin sidebar)"
+                    : group === "client"
+                      ? "Client menus"
+                      : group === "integrations"
+                        ? "Integrations (client connect + implies admin order menus)"
+                        : group === "ops"
+                          ? "Warehouse Ops"
+                          : "CSV import";
                 return (
                   <div key={group}>
                     <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">
-                      {group}
+                      {groupTitle}
                     </h4>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       {items.map((f) => {

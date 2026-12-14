@@ -61,8 +61,8 @@ function uniqueFeatures(list: UserFeature[]): UserFeature[] {
 }
 
 /**
- * Expand pack keys so Integrations checkboxes also unlock order pages / admin modules.
- * Selecting integration_shopify implies view_shopify_orders (+ manage for operators).
+ * Expand pack keys so Integrations / Labels checkboxes also unlock matching pages.
+ * Selecting integration_shopify implies view_shopify_orders + manage_shopify_orders.
  */
 export function expandImpliedPackFeatures(
   features: UserFeature[] | null | undefined
@@ -70,10 +70,16 @@ export function expandImpliedPackFeatures(
   const out = new Set<UserFeature>(Array.isArray(features) ? features : []);
   let hasAnyIntegration = false;
   for (const platform of INTEGRATION_PLATFORMS) {
-    if (out.has(platform.integrationFeature) || out.has(platform.ordersFeature)) {
+    const manageFeature = INTEGRATION_TO_MANAGE_ORDERS[platform.integrationFeature];
+    if (
+      out.has(platform.integrationFeature) ||
+      out.has(platform.ordersFeature) ||
+      (manageFeature && out.has(manageFeature))
+    ) {
       hasAnyIntegration = true;
       out.add(platform.integrationFeature);
       out.add(platform.ordersFeature);
+      if (manageFeature) out.add(manageFeature);
     }
   }
   if (hasAnyIntegration || out.has("integrations")) {
@@ -82,6 +88,16 @@ export function expandImpliedPackFeatures(
   if (out.has("buy_labels") || out.has("upload_labels") || out.has("track_shipment")) {
     out.add("manage_labels");
   }
+  if (out.has("view_inventory") || out.has("create_shipment") || out.has("shipped_orders")) {
+    out.add("manage_inventory_admin");
+  }
+  if (out.has("view_invoices") || out.has("my_pricing")) {
+    out.add("manage_invoices");
+    out.add("manage_pricing");
+  }
+  if (out.has("client_documents")) out.add("manage_documents");
+  if (out.has("request_product_returns")) out.add("manage_product_returns");
+  if (out.has("disposed_inventory")) out.add("manage_dispose_requests");
   return uniqueFeatures(Array.from(out));
 }
 
@@ -303,7 +319,15 @@ export async function syncOrganizationPackToMembers(
       ...(org.featurePack || defaultPartnerFeaturePack()),
       allowedFeatures: memberCeiling.organizationAllowedFeatures || [],
     };
-    const nextFeatures = clampFeaturesToPack(data.features, packForClamp, {
+    // Partner operators must receive admin menu features on `features`, not only on the ceiling —
+    // hasFeature() checks the features array for role=user.
+    const seedFeatures = isOrganizationOperatorRole(data.organizationRole)
+      ? uniqueFeatures([
+          ...(Array.isArray(data.features) ? data.features : []),
+          ...getPartnerOperatorFeaturesForPack(org.featurePack),
+        ])
+      : data.features;
+    const nextFeatures = clampFeaturesToPack(seedFeatures, packForClamp, {
       isMaster: Boolean(org.isMaster),
     });
     batch.update(d.ref, {

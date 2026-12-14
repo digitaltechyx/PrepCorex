@@ -73,23 +73,100 @@ export const CLIENT_FEATURES_CONFIG: { value: UserFeature; label: string; descri
 ];
 
 export const ADMIN_FEATURES_CONFIG: { value: UserFeature; label: string; description: string }[] = [
-  { value: "admin_dashboard", label: "Admin Dashboard", description: "Access to admin dashboard overview" },
-  { value: "manage_users", label: "Manage Users", description: "Create, edit, and manage users" },
-  { value: "manage_invoices", label: "Manage Invoices", description: "View and manage invoices and invoice management" },
-  { value: "manage_labels", label: "Manage Labels", description: "View and manage uploaded labels" },
-  { value: "manage_quotes", label: "Quote Management", description: "Access to quote management" },
-  { value: "manage_pricing", label: "Pricing", description: "Access to pricing management" },
-  { value: "manage_documents", label: "Documents", description: "Access to document requests" },
-  { value: "manage_product_returns", label: "Product Returns", description: "Access to product returns" },
-  { value: "manage_dispose_requests", label: "Dispose Requests", description: "Access to dispose requests" },
-  { value: "manage_shopify_orders", label: "Shopify Orders", description: "Access to Shopify orders" },
-  { value: "manage_ebay_orders", label: "eBay Orders", description: "Access to eBay orders" },
-  { value: "manage_shipstation_orders", label: "ShipStation Orders", description: "Access to ShipStation orders and labels" },
-  { value: "manage_veeqo_orders", label: "Veeqo Orders", description: "Access to Veeqo orders and label purchase" },
-  { value: "manage_woocommerce_orders", label: "WooCommerce Orders", description: "Access to WooCommerce orders and fulfillment" },
-  { value: "manage_tiktok_orders", label: "TikTok Shop Orders", description: "Access to TikTok Shop orders and fulfillment" },
-  { value: "manage_etsy_orders", label: "Etsy Orders", description: "Access to Etsy orders and fulfillment" },
-  { value: "manage_amazon_orders", label: "Amazon Orders", description: "Access to Amazon FBM/FBA orders and fulfillment" },
-  { value: "manage_inventory_admin", label: "Inventory Management", description: "Access to admin inventory management" },
-  { value: "manage_notifications", label: "Notifications", description: "Access to notifications and pending requests" },
+  {
+    value: "admin_dashboard",
+    label: "Admin Dashboard + Reports",
+    description: "Admin home, Reports, and related overview menus",
+  },
+  {
+    value: "manage_users",
+    label: "Users + Affiliate Management",
+    description: "Users list, approve/edit clients, affiliate management",
+  },
+  {
+    value: "manage_notifications",
+    label: "Notifications",
+    description: "Admin notifications and pending requests",
+  },
+  {
+    value: "manage_inventory_admin",
+    label: "Inventory + Warehouses / Move / Cycle Count / Allocate",
+    description:
+      "Inventory Management, Warehouses, Internal Move, Cycle Count Reports, Allocate & Search",
+  },
+  {
+    value: "manage_product_returns",
+    label: "Product Returns (admin)",
+    description: "Admin product returns workflow",
+  },
+  {
+    value: "manage_dispose_requests",
+    label: "Dispose Inventory (admin)",
+    description: "Admin dispose requests",
+  },
+  {
+    value: "manage_invoices",
+    label: "Invoices (admin)",
+    description: "Admin invoice management",
+  },
+  {
+    value: "manage_pricing",
+    label: "Pricing Tariff",
+    description: "Admin pricing / tariff management",
+  },
+  {
+    value: "manage_documents",
+    label: "Documents (admin)",
+    description: "Admin document requests",
+  },
+  {
+    value: "manage_labels",
+    label: "Buy Labels (admin)",
+    description: "Admin Buy Labels / label management",
+  },
+  {
+    value: "manage_quotes",
+    label: "Quote Management",
+    description: "Access to quote management",
+  },
+  {
+    value: "manage_shopify_orders",
+    label: "Shopify Orders (admin / Integration)",
+    description: "Admin Shopify orders + Integration hub",
+  },
+  {
+    value: "manage_ebay_orders",
+    label: "eBay Orders (admin / Integration)",
+    description: "Admin eBay orders + Integration hub",
+  },
+  {
+    value: "manage_tiktok_orders",
+    label: "TikTok Shop Orders (admin / Integration)",
+    description: "Admin TikTok Shop orders + Integration hub",
+  },
+  {
+    value: "manage_etsy_orders",
+    label: "Etsy Orders (admin / Integration)",
+    description: "Admin Etsy orders + Integration hub",
+  },
+  {
+    value: "manage_amazon_orders",
+    label: "Amazon Orders (admin / Integration)",
+    description: "Admin Amazon orders + Integration hub",
+  },
+  {
+    value: "manage_shipstation_orders",
+    label: "ShipStation Orders (admin / Integration)",
+    description: "Admin ShipStation orders + Integration hub",
+  },
+  {
+    value: "manage_veeqo_orders",
+    label: "Veeqo Orders (admin / Integration)",
+    description: "Admin Veeqo orders + Integration hub",
+  },
+  {
+    value: "manage_woocommerce_orders",
+    label: "WooCommerce Orders (admin / Integration)",
+    description: "Admin WooCommerce orders + Integration hub",
+  },
 ];
