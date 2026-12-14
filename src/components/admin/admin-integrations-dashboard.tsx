@@ -130,19 +130,58 @@ export function AdminIntegrationsDashboard() {
     setLoading(true);
     try {
       const token = await user.getIdToken();
-      const res = await fetch("/api/admin/integrations/overview", {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const data = await res.json().catch(() => ({} as { error?: string }));
-      if (!res.ok) {
+      const maxAttempts = 3;
+      let data: {
+        error?: string;
+        platforms?: PlatformStat[];
+        connections?: AdminConnectionRow[];
+        users?: OverviewUser[];
+        totalConnections?: number;
+        totalUsersWithIntegrations?: number;
+        livePlatformsWithConnections?: number;
+      } = {};
+      let lastStatus = 0;
+
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        const res = await fetch(
+          `/api/admin/integrations/overview?t=${Date.now()}&a=${attempt}`,
+          {
+            headers: { Authorization: `Bearer ${token}` },
+            cache: "no-store",
+          }
+        );
+        lastStatus = res.status;
+        const raw = await res.text();
+        const looksHtml = /^\s*<(!doctype|html)/i.test(raw);
+        data = {};
+        if (!looksHtml && raw) {
+          try {
+            data = JSON.parse(raw) as typeof data;
+          } catch {
+            data = {};
+          }
+        }
+
+        if (res.ok) break;
+
+        const transient =
+          res.status >= 500 || looksHtml || res.headers.get("x-matched-path") === "/500";
+        if (transient && attempt < maxAttempts) {
+          await new Promise((r) => setTimeout(r, 400 * attempt));
+          continue;
+        }
+
         const msg =
           typeof data.error === "string" && data.error.trim()
             ? data.error
             : res.status === 403
               ? "Forbidden — partner admin cannot load this overview yet."
-              : `Failed to load overview (HTTP ${res.status}).`;
+              : looksHtml || res.headers.get("x-matched-path") === "/500"
+                ? "Integrations overview is temporarily unavailable (server restart). Refresh in a moment."
+                : `Failed to load overview (HTTP ${lastStatus}).`;
         throw new Error(msg);
       }
+
       setPlatformStats(data.platforms ?? []);
       setConnections(data.connections ?? []);
       setOverviewUsers(data.users ?? []);

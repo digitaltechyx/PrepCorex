@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import type { DocumentSnapshot, QueryDocumentSnapshot } from "firebase-admin/firestore";
 import { adminDb } from "@/lib/firebase-admin";
 import { requireAdminOrPartnerOperator } from "@/lib/api-admin-auth";
 import {
@@ -8,6 +7,7 @@ import {
 } from "@/lib/integration-permissions";
 
 export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
 
 /** Safety cap on org users scanned for a partner overview (one-shot, no polling). */
 const PARTNER_OVERVIEW_USER_LIMIT = 500;
@@ -144,13 +144,19 @@ function userMetaFromData(data: Record<string, unknown>) {
 }
 
 /** Platform scope: every connection in the project (collection-group scan). */
-async function loadPlatformConnectionDocs(
-  db: ReturnType<typeof adminDb>
-): Promise<QueryDocumentSnapshot[][]> {
-  const snaps = await Promise.all(
-    PLATFORM_COLLECTIONS.map(({ group }) => db.collectionGroup(group).get())
+async function loadPlatformConnectionDocs(db: ReturnType<typeof adminDb>) {
+  // Isolate failures per platform so one missing index / timeout cannot 500 the whole hub.
+  return Promise.all(
+    PLATFORM_COLLECTIONS.map(async ({ group }) => {
+      try {
+        const snap = await db.collectionGroup(group).get();
+        return snap.docs;
+      } catch (err) {
+        console.error(`[admin/integrations/overview] collectionGroup(${group}) failed`, err);
+        return [];
+      }
+    })
   );
-  return snaps.map((snap) => snap.docs as QueryDocumentSnapshot[]);
 }
 
 /**
@@ -161,21 +167,28 @@ async function loadPlatformConnectionDocs(
 async function loadPartnerConnectionDocs(
   db: ReturnType<typeof adminDb>,
   organizationId: string
-): Promise<{ docsByPlatform: QueryDocumentSnapshot[][]; orgUserDocs: QueryDocumentSnapshot[] }> {
+) {
   const usersSnap = await db
     .collection("users")
     .where("organizationId", "==", organizationId)
     .limit(PARTNER_OVERVIEW_USER_LIMIT)
     .get();
-  const orgUserDocs = usersSnap.docs as QueryDocumentSnapshot[];
-  const docsByPlatform: QueryDocumentSnapshot[][] = PLATFORM_COLLECTIONS.map(() => []);
+  const orgUserDocs = usersSnap.docs;
+  const docsByPlatform: (typeof orgUserDocs)[] = PLATFORM_COLLECTIONS.map(() => []);
 
   for (const userGroup of chunk(orgUserDocs, 10)) {
     await Promise.all(
       userGroup.flatMap((userDoc) =>
         PLATFORM_COLLECTIONS.map(async ({ group }, idx) => {
-          const snap = await userDoc.ref.collection(group).get();
-          docsByPlatform[idx].push(...(snap.docs as QueryDocumentSnapshot[]));
+          try {
+            const snap = await userDoc.ref.collection(group).get();
+            docsByPlatform[idx].push(...snap.docs);
+          } catch (err) {
+            console.error(
+              `[admin/integrations/overview] partner ${group} read failed for user ${userDoc.id}`,
+              err
+            );
+          }
         })
       )
     );
@@ -197,8 +210,9 @@ export async function GET(request: NextRequest) {
 
   try {
     const db = adminDb();
-    let platformDocs: QueryDocumentSnapshot[][];
-    let orgUserDocs: QueryDocumentSnapshot[] | null = null;
+    let platformDocs: Awaited<ReturnType<typeof loadPlatformConnectionDocs>>;
+    let orgUserDocs: Awaited<ReturnType<typeof loadPartnerConnectionDocs>>["orgUserDocs"] | null =
+      null;
     if (partnerOrgId) {
       const scoped = await loadPartnerConnectionDocs(db, partnerOrgId);
       platformDocs = scoped.docsByPlatform;
@@ -264,14 +278,12 @@ export async function GET(request: NextRequest) {
       }
     } else if (uids.length > 0) {
       const refs = uids.map((uid) => db.collection("users").doc(uid));
-      const userSnaps: DocumentSnapshot[] = [];
       for (const group of chunk(refs, 10)) {
         const batch = await db.getAll(...group);
-        userSnaps.push(...batch);
-      }
-      for (const snap of userSnaps) {
-        if (!snap.exists) continue;
-        userMeta.set(snap.id, userMetaFromData(snap.data() as Record<string, unknown>));
+        for (const snap of batch) {
+          if (!snap.exists) continue;
+          userMeta.set(snap.id, userMetaFromData(snap.data() as Record<string, unknown>));
+        }
       }
     }
 
