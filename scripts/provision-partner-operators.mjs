@@ -46,12 +46,8 @@ if (!admin.apps.length) {
 }
 const db = admin.firestore();
 
-const CORE = [
-  "admin_dashboard",
-  "manage_users",
-  "manage_notifications",
-  "manage_inventory_admin",
-];
+// Only seed Users when pack is empty — never force Dashboard/Notifications.
+const CORE = ["manage_users"];
 
 const OPS = [
   "ops_dashboard",
@@ -133,7 +129,8 @@ function expandImplied(features) {
 /** Match getPartnerOperatorFeaturesForPack + ensure ops/integrations/affiliate from pack. */
 function operatorFeatures(pack) {
   const allowed = new Set(expandImplied(pack?.allowedFeatures || []));
-  const out = new Set(CORE);
+  const out = new Set();
+  if (allowed.size === 0) for (const f of CORE) out.add(f);
   for (const f of ADMIN) if (allowed.has(f)) out.add(f);
   if (allowed.has("view_inventory") || allowed.has("create_shipment") || allowed.has("shipped_orders")) {
     out.add("manage_inventory_admin");

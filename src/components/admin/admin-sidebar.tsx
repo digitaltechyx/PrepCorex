@@ -67,6 +67,7 @@ import {
   isPlatformStaff,
 } from "@/lib/permissions";
 import { hasWarehouseOpsAccess } from "@/lib/warehouse-ops-permissions";
+import { isFeatureInPartnerOrgPack } from "@/lib/feature-restriction";
 import { brandLogoSrc } from "@/components/logo";
 import { useOrganization } from "@/hooks/use-organization";
 
@@ -187,10 +188,18 @@ function isMoreChildPath(pathname: string | null): boolean {
 export function AdminSidebar() {
   const pathname = usePathname();
   const { userProfile } = useAuth();
-  const { appName, logoUrl } = useOrganization();
+  const { appName, logoUrl, organization, isMaster } = useOrganization();
   const sidebarLogoSrc = logoUrl || brandLogoSrc;
   const sidebarLogoAlt = appName || "PrepCorex";
   const isPartnerOp = isPartnerOrganizationOperator(userProfile);
+  const partnerPackFeatures =
+    isPartnerOp && organization && !isMaster && !organization.isMaster
+      ? organization.allowedFeatures
+      : null;
+  const partnerPackAllows = (feature: UserFeature) =>
+    partnerPackFeatures == null
+      ? hasFeature(userProfile, feature)
+      : isFeatureInPartnerOrgPack(partnerPackFeatures, feature);
   const { setOpenMobile, isMobile } = useSidebar();
   const [navSearch, setNavSearch] = useState("");
   const [operationsMenuOpen, setOperationsMenuOpen] = useState(() => isOperationsChildPath(pathname));
@@ -595,10 +604,9 @@ export function AdminSidebar() {
       const anyOf = (item as { requiredFeaturesAnyOf?: readonly UserFeature[] }).requiredFeaturesAnyOf;
       let allowed = true;
       if (anyOf?.length) {
-        allowed = anyOf.some((f) => hasFeature(userProfile, f));
+        allowed = anyOf.some((f) => partnerPackAllows(f));
       } else if ((item as { requiredFeature?: UserFeature }).requiredFeature) {
-        allowed = hasFeature(
-          userProfile,
+        allowed = partnerPackAllows(
           (item as { requiredFeature: UserFeature }).requiredFeature
         );
       }
