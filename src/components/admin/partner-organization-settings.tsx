@@ -200,12 +200,15 @@ export function PartnerOrganizationSettings() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "SMTP save failed");
+      const hadTypedPassword = Boolean(smtpPassword.trim());
       setSmtpPassword("");
-      setSmtpHasPassword(Boolean(data.smtp?.hasPassword) || smtpHasPassword || Boolean(smtpPassword));
+      setSmtpHasPassword(
+        Boolean(data.smtp?.hasPassword) || smtpHasPassword || hadTypedPassword
+      );
       toast({
         title: "Email connector saved",
-        description: data.smtp?.hasPassword
-          ? "Password is stored securely (field stays blank on purpose)."
+        description: data.smtp?.hasPassword || hadTypedPassword
+          ? "Password stored securely. The box clears on purpose — Send test can use the saved password."
           : "Saved. If Enabled is on, enter a password and save again.",
       });
       await load();
@@ -222,12 +225,13 @@ export function PartnerOrganizationSettings() {
 
   async function testSmtp() {
     if (!organizationId) return;
-    if (!smtpPassword.trim()) {
+    const typedPassword = smtpPassword.trim();
+    if (!typedPassword && !smtpHasPassword) {
       toast({
         variant: "destructive",
-        title: "Type the SMTP password first",
+        title: "SMTP password required",
         description:
-          "The password box is empty — placeholder text is not a real password. Click Password, type the mailbox password, then Send test email.",
+          "No password is saved yet. Type the mailbox password, click Save, then Send test.",
       });
       return;
     }
@@ -242,7 +246,7 @@ export function PartnerOrganizationSettings() {
         body: JSON.stringify({
           action: "test_smtp",
           to,
-          password: smtpPassword,
+          ...(typedPassword ? { password: typedPassword } : {}),
           enabled: smtpEnabled,
           host: smtpHost,
           port: Number(smtpPort) || 587,
@@ -407,15 +411,15 @@ export function PartnerOrganizationSettings() {
               autoComplete="new-password"
               placeholder={
                 smtpHasPassword
-                  ? "Type mailbox password to test or replace"
+                  ? "Saved — type only to replace"
                   : "Enter mailbox password"
               }
               value={smtpPassword}
               onChange={(e) => setSmtpPassword(e.target.value)}
             />
             <p className="text-xs text-muted-foreground">
-              After save the field clears on purpose. For Send test, type the real password again —
-              placeholder text is not a stored password.
+              After Save, this box clears on purpose (password is stored encrypted). Send test uses
+              the saved password; type again only to replace it.
             </p>
           </div>
           <div className="space-y-1.5">

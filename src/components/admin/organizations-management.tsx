@@ -506,11 +506,17 @@ export function OrganizationsManagement() {
       );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Could not save SMTP");
-      toast({ title: "SMTP saved", description: "Partner email connector updated." });
+      const hadTypedPassword = Boolean(smtpPassword.trim());
       setSmtpPassword("");
       await reload();
       const refreshed = (await listOrganizations()).find((o) => o.id === connectorsOrg.id);
       if (refreshed) setConnectorsOrg(refreshed);
+      toast({
+        title: "SMTP saved",
+        description: hadTypedPassword
+          ? "Password stored securely. The box clears on purpose — Send test can use the saved password without typing it again."
+          : "Partner email connector updated.",
+      });
     } catch (e) {
       toast({
         variant: "destructive",
@@ -524,12 +530,14 @@ export function OrganizationsManagement() {
 
   async function handleTestSmtp() {
     if (!connectorsOrg || !user || saving) return;
-    if (!smtpPassword.trim()) {
+    const typedPassword = smtpPassword.trim();
+    const hasSavedPassword = Boolean(connectorsOrg.connectors?.smtp?.hasPassword);
+    if (!typedPassword && !hasSavedPassword) {
       toast({
         variant: "destructive",
-        title: "Type the SMTP password first",
+        title: "SMTP password required",
         description:
-          "The password box is empty — gray placeholder dots are not a real password. Click Password, type the mailbox password, then Send test.",
+          "No password is saved yet. Type the mailbox password, click Save SMTP, then Send test.",
       });
       return;
     }
@@ -547,8 +555,8 @@ export function OrganizationsManagement() {
           body: JSON.stringify({
             action: "test_smtp",
             to: smtpTestTo,
-            // Typed password is saved then used for the test (avoids unlock errors).
-            password: smtpPassword,
+            // Optional: typed password is re-saved then used. Empty = use stored secret.
+            ...(typedPassword ? { password: typedPassword } : {}),
             enabled: smtpEnabled,
             host: smtpHost,
             port: Number(smtpPort) || 587,
@@ -1567,7 +1575,7 @@ export function OrganizationsManagement() {
                     <Label htmlFor="smtp-password">
                       Password
                       {connectorsOrg.connectors?.smtp?.hasPassword
-                        ? " (saved — type again to replace / for Send test)"
+                        ? " (saved — leave blank to keep; type to replace)"
                         : " (required)"}
                     </Label>
                     <Input
@@ -1580,13 +1588,14 @@ export function OrganizationsManagement() {
                       disabled={!smtpEnabled}
                       placeholder={
                         connectorsOrg.connectors?.smtp?.hasPassword
-                          ? "Type mailbox password to test or replace"
+                          ? "Saved — type only to replace"
                           : "Mailbox password"
                       }
                     />
                     <p className="text-xs text-muted-foreground">
-                      Gray placeholder text is not a saved password. For Send test, click this field
-                      and type the real mailbox password.
+                      After Save, this box clears on purpose (password is stored encrypted). Send
+                      test works with the saved password; type again only if you need to replace it
+                      or if unlock fails.
                     </p>
                   </div>
                   <div className="space-y-1.5">
