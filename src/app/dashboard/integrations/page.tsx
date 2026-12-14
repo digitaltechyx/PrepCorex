@@ -36,10 +36,16 @@ import { cn } from "@/lib/utils";
 import { PlatformBrandLogo } from "@/components/integrations/platform-brand-logo";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
+  canConnectIntegrationPlatform,
   canSeeIntegrationPlatformCard,
   INTEGRATION_PLATFORMS,
   type IntegrationPlatformId,
 } from "@/lib/integration-permissions";
+import { isFeatureAllowedByUserPack } from "@/lib/organization-feature-pack";
+import {
+  FEATURE_RESTRICTED_DESCRIPTION,
+  FEATURE_RESTRICTED_TITLE,
+} from "@/lib/feature-restriction";
 
 type ShopifySelectedVariant = { variantId: string; productId: string; title: string; sku?: string };
 
@@ -425,9 +431,31 @@ export default function IntegrationsPage() {
     return PLATFORMS.filter((p) => {
       if (p.status === "coming_soon") return false;
       if (!isLiveIntegrationPlatform(p.id)) return false;
-      return canSeeIntegrationPlatformCard(userProfile, p.id);
+      // Keep pack-sold platforms visible even when the admin has not granted connect yet.
+      if (canSeeIntegrationPlatformCard(userProfile, p.id)) return true;
+      const cfg = INTEGRATION_PLATFORMS.find((x) => x.id === p.id);
+      if (!cfg) return false;
+      return (
+        isFeatureAllowedByUserPack(userProfile, "integrations") ||
+        isFeatureAllowedByUserPack(userProfile, cfg.integrationFeature) ||
+        isFeatureAllowedByUserPack(userProfile, cfg.ordersFeature)
+      );
     });
   }, [userProfile]);
+
+  const notifyPlatformRestricted = () => {
+    toast({
+      variant: "destructive",
+      title: FEATURE_RESTRICTED_TITLE,
+      description: FEATURE_RESTRICTED_DESCRIPTION,
+    });
+  };
+
+  const ensureCanConnectPlatform = (platformId: IntegrationPlatformId) => {
+    if (canConnectIntegrationPlatform(userProfile, platformId)) return true;
+    notifyPlatformRestricted();
+    return false;
+  };
 
   const visiblePlatforms = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -467,11 +495,13 @@ export default function IntegrationsPage() {
   ]);
 
   const handleConnectTikTok = () => {
+    if (!ensureCanConnectPlatform("tiktok")) return;
     setTiktokConnectLoading(true);
     window.location.href = "/api/tiktok/install";
   };
 
   const handleConnectEtsy = () => {
+    if (!ensureCanConnectPlatform("etsy")) return;
     setEtsyConnectLoading(true);
     window.location.href = "/api/etsy/install";
   };
@@ -529,6 +559,7 @@ export default function IntegrationsPage() {
   };
 
   const handleConnectShopify = () => {
+    if (!ensureCanConnectPlatform("shopify")) return;
     let shop = shopInput.trim().toLowerCase().replace(/\.myshopify\.com$/i, "");
     shop = shop.replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "");
     if (!shop) {
@@ -591,6 +622,7 @@ export default function IntegrationsPage() {
   };
 
   const handleConnectEbay = async (addNew?: boolean) => {
+    if (!ensureCanConnectPlatform("ebay")) return;
     if (!user) return;
     setEbayConnectLoading(true);
     try {
@@ -655,6 +687,7 @@ export default function IntegrationsPage() {
   };
 
   const handleConnectAmazon = async (addNew?: boolean) => {
+    if (!ensureCanConnectPlatform("amazon")) return;
     if (!user) return;
     setAmazonConnectLoading(true);
     try {
@@ -722,6 +755,7 @@ export default function IntegrationsPage() {
   };
 
   const handleConnectShipStation = async () => {
+    if (!ensureCanConnectPlatform("shipstation")) return;
     if (!user) return;
     if (!shipstationApiKey.trim() || !shipstationApiSecret.trim()) {
       toast({
@@ -795,6 +829,7 @@ export default function IntegrationsPage() {
   };
 
   const handleConnectVeeqo = async () => {
+    if (!ensureCanConnectPlatform("veeqo")) return;
     if (!user) return;
     if (!veeqoApiKey.trim()) {
       toast({
@@ -868,6 +903,7 @@ export default function IntegrationsPage() {
   };
 
   const handleConnectWooCommerce = async () => {
+    if (!ensureCanConnectPlatform("woocommerce")) return;
     if (!user) return;
     if (!woocommerceStoreUrl.trim() || !woocommerceConsumerKey.trim() || !woocommerceConsumerSecret.trim()) {
       toast({
@@ -1181,7 +1217,10 @@ export default function IntegrationsPage() {
                       <Button
                         size="sm"
                         className="h-10 w-full shrink-0 touch-manipulation shadow-sm sm:h-9 sm:w-auto"
-                        onClick={() => setConnectDialogOpen(true)}
+                        onClick={() => {
+                          if (!ensureCanConnectPlatform("shopify")) return;
+                          setConnectDialogOpen(true);
+                        }}
                       >
                         <Plus className="h-4 w-4 sm:mr-1" />
                         {count > 0 ? "Add store" : "Connect"}
@@ -1208,7 +1247,10 @@ export default function IntegrationsPage() {
                       <Button
                         size="sm"
                         className="h-10 w-full shrink-0 touch-manipulation shadow-sm sm:h-9 sm:w-auto"
-                        onClick={() => setShipstationDialogOpen(true)}
+                        onClick={() => {
+                          if (!ensureCanConnectPlatform("shipstation")) return;
+                          setShipstationDialogOpen(true);
+                        }}
                       >
                         <Plus className="h-4 w-4 sm:mr-1" />
                         {count > 0 ? "Add account" : "Connect"}
@@ -1218,7 +1260,10 @@ export default function IntegrationsPage() {
                       <Button
                         size="sm"
                         className="h-10 w-full shrink-0 touch-manipulation shadow-sm sm:h-9 sm:w-auto"
-                        onClick={() => setVeeqoDialogOpen(true)}
+                        onClick={() => {
+                          if (!ensureCanConnectPlatform("veeqo")) return;
+                          setVeeqoDialogOpen(true);
+                        }}
                       >
                         <Plus className="h-4 w-4 sm:mr-1" />
                         {count > 0 ? "Add account" : "Connect"}
@@ -1228,7 +1273,10 @@ export default function IntegrationsPage() {
                       <Button
                         size="sm"
                         className="h-10 w-full shrink-0 touch-manipulation shadow-sm sm:h-9 sm:w-auto"
-                        onClick={() => setWoocommerceDialogOpen(true)}
+                        onClick={() => {
+                          if (!ensureCanConnectPlatform("woocommerce")) return;
+                          setWoocommerceDialogOpen(true);
+                        }}
                       >
                         <Plus className="h-4 w-4 sm:mr-1" />
                         {count > 0 ? "Add store" : "Connect"}

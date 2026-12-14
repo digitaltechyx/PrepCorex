@@ -47,6 +47,7 @@ import {
   Shield,
   ShieldAlert,
   XCircle,
+  Lock,
 } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import { useCollection } from "@/hooks/use-collection";
@@ -61,6 +62,10 @@ import {
   canViewIntegrationOrders,
   hasAnyIntegrationPlatformAccess,
 } from "@/lib/integration-permissions";
+import {
+  isClientNavFeatureVisible,
+  isIntegrationsNavVisible,
+} from "@/lib/feature-restriction";
 import { brandLogoSrc } from "@/components/logo";
 import { useOrganization } from "@/hooks/use-organization";
 import { Label } from "@/components/ui/label";
@@ -616,34 +621,49 @@ export function DashboardSidebar() {
     },
   ];
 
-  // Filter menu items: show all client items to users (so they see full nav; locked ones show blur on click)
-  // Commission-agent items only show when user has that role and the affiliate feature
-  const filteredClientMenu = allMenuItems.filter((item) => {
-    const hasRequiredRole =
-      (item.requiredRole === "user" && hasUserRole) ||
-      (item.requiredRole === "commission_agent" && hasAgentRole);
+  // Show pack-allowed client items even when the admin has not granted them
+  // (page gate shows Restricted). Hide modules outside the partner pack ceiling.
+  const filteredClientMenu = allMenuItems
+    .filter((item) => {
+      const hasRequiredRole =
+        (item.requiredRole === "user" && hasUserRole) ||
+        (item.requiredRole === "commission_agent" && hasAgentRole);
 
-    if (!hasRequiredRole) return false;
+      if (!hasRequiredRole) return false;
 
-    // User-role items: hide integration pages the client was not granted
-    if (item.requiredRole === "user") {
-      if (item.url === "/dashboard/integrations") {
-        return hasAnyIntegrationPlatformAccess(userProfile);
+      if (item.requiredRole === "user") {
+        if (item.url === "/dashboard/integrations") {
+          return isIntegrationsNavVisible(userProfile);
+        }
+        if (item.requiredFeature) {
+          return isClientNavFeatureVisible(userProfile, item.requiredFeature);
+        }
+        return true;
       }
-      const orderPlatform = getOrderPlatformFromPath(item.url);
-      if (orderPlatform) {
-        return canViewIntegrationOrders(userProfile, orderPlatform);
+
+      // Commission-agent: only show if they have the affiliate feature
+      if (item.requiredRole === "commission_agent" && item.requiredFeature) {
+        return hasFeature(userProfile, item.requiredFeature);
       }
+
       return true;
-    }
-
-    // Commission-agent: only show if they have the affiliate feature
-    if (item.requiredRole === "commission_agent" && item.requiredFeature) {
-      return hasFeature(userProfile, item.requiredFeature);
-    }
-
-    return true;
-  }).map(({ requiredRole, requiredFeature, ...item }) => item); // Remove internal fields
+    })
+    .map(({ requiredRole, requiredFeature, ...item }) => {
+      let restricted = false;
+      if (requiredRole === "user" && requiredFeature) {
+        if (item.url === "/dashboard/integrations") {
+          restricted = !hasAnyIntegrationPlatformAccess(userProfile);
+        } else {
+          const orderPlatform = getOrderPlatformFromPath(item.url);
+          if (orderPlatform) {
+            restricted = !canViewIntegrationOrders(userProfile, orderPlatform);
+          } else {
+            restricted = !hasFeature(userProfile, requiredFeature);
+          }
+        }
+      }
+      return { ...item, restricted };
+    });
 
   const hasAdminRole = hasRole(userProfile, "admin") || hasRole(userProfile, "sub_admin");
   const onClientIntegrationsSubtree =
@@ -1090,6 +1110,12 @@ export function DashboardSidebar() {
                                           )}
                                         />
                                         <NavMenuTruncatedLabel label={nestedItem.title} />
+                                        {nestedItem.restricted ? (
+                                          <Lock
+                                            className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70"
+                                            aria-label="Restricted"
+                                          />
+                                        ) : null}
                                         {nestedItem.badge !== null &&
                                           nestedItem.badge !== undefined && (
                                             <NavMenuCountBadge
@@ -1192,6 +1218,12 @@ export function DashboardSidebar() {
                                           )}
                                         />
                                         <NavMenuTruncatedLabel label={nestedItem.title} />
+                                        {nestedItem.restricted ? (
+                                          <Lock
+                                            className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70"
+                                            aria-label="Restricted"
+                                          />
+                                        ) : null}
                                         {nestedItem.badge !== null &&
                                           nestedItem.badge !== undefined && (
                                             <NavMenuCountBadge
@@ -1294,6 +1326,12 @@ export function DashboardSidebar() {
                                           )}
                                         />
                                         <NavMenuTruncatedLabel label={nestedItem.title} />
+                                        {nestedItem.restricted ? (
+                                          <Lock
+                                            className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70"
+                                            aria-label="Restricted"
+                                          />
+                                        ) : null}
                                         {nestedItem.badge !== null &&
                                           nestedItem.badge !== undefined && (
                                             <NavMenuCountBadge
@@ -1418,6 +1456,12 @@ export function DashboardSidebar() {
                                         className="flex w-full min-w-0 items-center gap-2 pr-1"
                                       >
                                         <NavMenuTruncatedLabel label={nestedItem.title} />
+                                        {nestedItem.restricted ? (
+                                          <Lock
+                                            className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70"
+                                            aria-label="Restricted"
+                                          />
+                                        ) : null}
                                         {nestedItem.badge !== null &&
                                           nestedItem.badge !== undefined && (
                                             <NavMenuCountBadge
@@ -1448,16 +1492,24 @@ export function DashboardSidebar() {
                               <Icon
                                 className={cn(
                                   "h-5 w-5 shrink-0 transition-transform group-hover:scale-110",
-                                  isActive ? item.color : "text-muted-foreground"
+                                  isActive ? item.color : "text-muted-foreground",
+                                  item.restricted && "opacity-70"
                                 )}
                               />
                               <NavMenuTruncatedLabel
                                 label={item.title}
                                 className={cn(
                                   "font-medium transition-colors",
-                                  isActive && "font-semibold"
+                                  isActive && "font-semibold",
+                                  item.restricted && "text-muted-foreground"
                                 )}
                               />
+                              {item.restricted ? (
+                                <Lock
+                                  className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70"
+                                  aria-label="Restricted"
+                                />
+                              ) : null}
                               {item.badge !== null && item.badge !== undefined && (
                                 <NavMenuCountBadge
                                   count={item.badge}
