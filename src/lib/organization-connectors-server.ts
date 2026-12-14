@@ -193,22 +193,58 @@ export async function resolveSmtpConfigForOrganization(
   };
 }
 
-export async function testOrganizationSmtp(organizationId: string, toEmail: string): Promise<void> {
-  const cfg = await resolveSmtpConfigForOrganization(organizationId);
-  if (!cfg) throw new Error("Partner SMTP is not configured or not enabled.");
+export async function testOrganizationSmtp(
+  organizationId: string,
+  toEmail: string,
+  /** When set (form password), use this instead of decrypting the stored secret. */
+  passwordOverride?: string | null
+): Promise<void> {
+  const cfg = await resolveSmtpConfigForOrganization(organizationId).catch((e) => {
+    // Allow testing with a freshly typed password even if stored secret cannot unlock.
+    if (!asString(passwordOverride)) throw e;
+    return null;
+  });
+
+  let smtpHost = cfg?.smtpHost || "";
+  let smtpPort = cfg?.smtpPort || 587;
+  let smtpUser = cfg?.smtpUser || "";
+  let smtpPassword = cfg?.smtpPassword || "";
+  let smtpSecure = cfg?.smtpSecure ?? false;
+  let smtpFrom = cfg?.smtpFrom || "";
+  let smtpFromName = cfg?.smtpFromName || "Notifications";
+
+  const override = asString(passwordOverride);
+  if (override) {
+    const snap = await adminDb().collection(ORGANIZATIONS_COLLECTION).doc(organizationId).get();
+    const smtp = snap.data()?.connectors?.smtp || {};
+    smtpHost = asString(smtp.host) || smtpHost;
+    smtpPort = Number(smtp.port) || smtpPort || 587;
+    smtpUser = asString(smtp.user) || smtpUser;
+    smtpFrom = asString(smtp.fromEmail) || asString(smtp.user) || smtpFrom;
+    smtpFromName = asString(smtp.fromName) || smtpFromName;
+    smtpSecure = Boolean(smtp.secure);
+    smtpPassword = override;
+  }
+
+  if (!smtpHost || !smtpUser || !smtpPassword) {
+    throw new Error(
+      "Partner SMTP is not ready. Enter host, username, and password, click Save SMTP, then Send test."
+    );
+  }
+
   const transporter = nodemailer.createTransport({
-    host: cfg.smtpHost,
-    port: cfg.smtpPort,
-    secure: cfg.smtpSecure,
-    requireTLS: !cfg.smtpSecure,
-    auth: { user: cfg.smtpUser, pass: cfg.smtpPassword },
+    host: smtpHost,
+    port: smtpPort,
+    secure: smtpSecure,
+    requireTLS: !smtpSecure,
+    auth: { user: smtpUser, pass: smtpPassword },
     tls: { rejectUnauthorized: false },
   });
   await transporter.verify();
   await transporter.sendMail({
-    from: `${cfg.smtpFromName} <${cfg.smtpFrom}>`,
+    from: `${smtpFromName} <${smtpFrom || smtpUser}>`,
     to: toEmail,
-    subject: "PrepCorex partner SMTP test",
+    subject: `${smtpFromName} SMTP test`,
     text: "Your partner organization SMTP settings are working.",
     html: "<p>Your partner organization SMTP settings are working.</p>",
   });

@@ -535,12 +535,28 @@ export function OrganizationsManagement() {
             Authorization: `Bearer ${token}`,
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({ action: "test_smtp", to: smtpTestTo }),
+          body: JSON.stringify({
+            action: "test_smtp",
+            to: smtpTestTo,
+            // Typed password is saved then used for the test (avoids unlock errors).
+            password: smtpPassword || undefined,
+            enabled: smtpEnabled,
+            host: smtpHost,
+            port: Number(smtpPort) || 587,
+            secure: smtpSecure,
+            user: smtpUser,
+            fromEmail: smtpFromEmail,
+            fromName: smtpFromName,
+          }),
         }
       );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Test email failed");
-      toast({ title: "Test email sent", description: `Check ${smtpTestTo}` });
+      if (smtpPassword) setSmtpPassword("");
+      toast({
+        title: "Test email sent",
+        description: `Check ${smtpTestTo}. From should be ${smtpFromEmail || smtpUser}, not info@prepservicesfba.com.`,
+      });
     } catch (e) {
       toast({
         variant: "destructive",

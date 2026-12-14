@@ -230,10 +230,25 @@ export function PartnerOrganizationSettings() {
       const res = await fetch(`/api/organizations/${organizationId}/connectors`, {
         method: "PUT",
         headers,
-        body: JSON.stringify({ action: "test_smtp", to }),
+        body: JSON.stringify({
+          action: "test_smtp",
+          to,
+          password: smtpPassword || undefined,
+          enabled: smtpEnabled,
+          host: smtpHost,
+          port: Number(smtpPort) || 587,
+          secure: Number(smtpPort) === 465,
+          user: smtpUser,
+          fromEmail: smtpFromEmail,
+          fromName: smtpFromName,
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "SMTP test failed");
+      if (smtpPassword) {
+        setSmtpPassword("");
+        setSmtpHasPassword(true);
+      }
       toast({
         title: "Test email sent",
         description: `Check inbox for ${to}. From address should be your SMTP From email, not info@prepservicesfba.com.`,

@@ -84,7 +84,28 @@ export async function PUT(
       if (!to) {
         return NextResponse.json({ error: "Test recipient email is required." }, { status: 400 });
       }
-      await testOrganizationSmtp(organizationId, to);
+      const typedPassword =
+        body.password != null && String(body.password).trim()
+          ? String(body.password)
+          : null;
+      // If admin typed a password in the form, persist it first so future sends unlock.
+      if (typedPassword) {
+        const existing = await getOrganizationConnectors(organizationId);
+        const smtp = existing?.smtp;
+        await saveOrganizationSmtpConnector({
+          organizationId,
+          enabled: body.enabled != null ? Boolean(body.enabled) : Boolean(smtp?.enabled ?? true),
+          host: String(body.host || smtp?.host || ""),
+          port: Number(body.port || smtp?.port || 587),
+          secure: body.secure != null ? Boolean(body.secure) : Boolean(smtp?.secure),
+          user: String(body.user || smtp?.user || ""),
+          fromEmail: String(body.fromEmail || smtp?.fromEmail || ""),
+          fromName: String(body.fromName || smtp?.fromName || ""),
+          password: typedPassword,
+          actorUserId: access.uid,
+        });
+      }
+      await testOrganizationSmtp(organizationId, to, typedPassword);
       return NextResponse.json({ success: true, message: "Test email sent." });
     }
 
