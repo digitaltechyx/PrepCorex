@@ -20,7 +20,7 @@ Use this runbook for one **Subscription** sandbox and one **Agency** sandbox bef
 3. [ ] Save feature pack; confirm Warehouse Ops on/off matches deal
 4. [ ] Invite / link partner owner user; confirm pack ceiling on their profile
 5. [ ] Connect Stripe (partner Express account)
-6. [ ] Connectors → partner SMTP (save + test) and Google Drive if Ops sold
+6. [ ] Connectors → partner SMTP (save + test). Ops media uses Firebase Storage (no partner Drive)
 7. [ ] DNS live → open partner host → login shows partner branding (not PrepCorex marketing)
 8. [ ] Smoke: create inbound, invoice pay path, one marketplace connect if pack includes it, Ops screen if sold
 9. [ ] Mark org **Active**

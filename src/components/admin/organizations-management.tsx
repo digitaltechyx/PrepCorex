@@ -1445,9 +1445,8 @@ export function OrganizationsManagement() {
           <DialogHeader>
             <DialogTitle>Connectors — {connectorsOrg?.name}</DialogTitle>
             <DialogDescription>
-              Partner SMTP and Google Drive. When set, outbound email and warehouse camera
-              uploads use these instead of platform defaults. Passwords and Drive refresh
-              tokens are encrypted server-side.
+              Partner SMTP for outbound email. Warehouse camera and proof uploads use Firebase
+              Storage automatically (no Drive setup). SMTP passwords are encrypted server-side.
             </DialogDescription>
           </DialogHeader>
           {connectorsOrg ? (
@@ -1575,14 +1574,6 @@ export function OrganizationsManagement() {
                 </div>
               </section>
 
-              <section className="space-y-3 border-t pt-4">
-                <h4 className="text-sm font-semibold">Media storage</h4>
-                <p className="text-sm text-muted-foreground">
-                  White-label orgs store warehouse camera clips and proof-of-delivery files in
-                  Firebase Storage (isolated per partner). PrepCorex continues to use Google Drive
-                  from Integrations.
-                </p>
-              </section>
             </div>
           ) : null}
           <DialogFooter>

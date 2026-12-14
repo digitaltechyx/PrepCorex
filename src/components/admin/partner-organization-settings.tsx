@@ -444,15 +444,6 @@ export function PartnerOrganizationSettings() {
       </section>
 
       <section className="space-y-3 rounded-lg border p-5">
-        <h2 className="text-lg font-medium">Media storage</h2>
-        <p className="text-sm text-muted-foreground">
-          Warehouse camera clips and proof-of-delivery files for this organization upload to
-          Firebase Storage automatically. No Google Drive connection is required for white-label
-          partners (PrepCorex keeps using platform Drive).
-        </p>
-      </section>
-
-      <section className="space-y-3 rounded-lg border p-5">
         <h2 className="text-lg font-medium">Stripe Connect</h2>
         <p className="text-sm text-muted-foreground">
           Status: {org?.stripeConnect?.status || "not started"}
