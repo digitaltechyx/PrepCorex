@@ -222,6 +222,15 @@ export function PartnerOrganizationSettings() {
 
   async function testSmtp() {
     if (!organizationId) return;
+    if (!smtpPassword.trim()) {
+      toast({
+        variant: "destructive",
+        title: "Type the SMTP password first",
+        description:
+          "The password box is empty — placeholder text is not a real password. Click Password, type the mailbox password, then Send test email.",
+      });
+      return;
+    }
     setTestingSmtp(true);
     try {
       const headers = await authHeaders();
@@ -233,7 +242,7 @@ export function PartnerOrganizationSettings() {
         body: JSON.stringify({
           action: "test_smtp",
           to,
-          password: smtpPassword || undefined,
+          password: smtpPassword,
           enabled: smtpEnabled,
           host: smtpHost,
           port: Number(smtpPort) || 587,
@@ -396,13 +405,17 @@ export function PartnerOrganizationSettings() {
             <Input
               type="password"
               autoComplete="new-password"
-              placeholder={smtpHasPassword ? "••••••••  (saved)" : "Enter mailbox password"}
+              placeholder={
+                smtpHasPassword
+                  ? "Type mailbox password to test or replace"
+                  : "Enter mailbox password"
+              }
               value={smtpPassword}
               onChange={(e) => setSmtpPassword(e.target.value)}
             />
             <p className="text-xs text-muted-foreground">
-              The password field always clears after save for security. That does not mean it was
-              deleted — look for the green “saved” label above.
+              After save the field clears on purpose. For Send test, type the real password again —
+              placeholder text is not a stored password.
             </p>
           </div>
           <div className="space-y-1.5">

@@ -524,6 +524,15 @@ export function OrganizationsManagement() {
 
   async function handleTestSmtp() {
     if (!connectorsOrg || !user || saving) return;
+    if (!smtpPassword.trim()) {
+      toast({
+        variant: "destructive",
+        title: "Type the SMTP password first",
+        description:
+          "The password box is empty — gray placeholder dots are not a real password. Click Password, type the mailbox password, then Send test.",
+      });
+      return;
+    }
     setSaving(true);
     try {
       const token = await user.getIdToken();
@@ -539,7 +548,7 @@ export function OrganizationsManagement() {
             action: "test_smtp",
             to: smtpTestTo,
             // Typed password is saved then used for the test (avoids unlock errors).
-            password: smtpPassword || undefined,
+            password: smtpPassword,
             enabled: smtpEnabled,
             host: smtpHost,
             port: Number(smtpPort) || 587,
@@ -1558,20 +1567,27 @@ export function OrganizationsManagement() {
                     <Label htmlFor="smtp-password">
                       Password
                       {connectorsOrg.connectors?.smtp?.hasPassword
-                        ? " (leave blank to keep current)"
-                        : ""}
+                        ? " (saved — type again to replace / for Send test)"
+                        : " (required)"}
                     </Label>
                     <Input
                       id="smtp-password"
                       type="password"
-                      autoComplete="new-password"
+                      name="org-smtp-password"
+                      autoComplete="off"
                       value={smtpPassword}
                       onChange={(e) => setSmtpPassword(e.target.value)}
                       disabled={!smtpEnabled}
                       placeholder={
-                        connectorsOrg.connectors?.smtp?.hasPassword ? "••••••••" : undefined
+                        connectorsOrg.connectors?.smtp?.hasPassword
+                          ? "Type mailbox password to test or replace"
+                          : "Mailbox password"
                       }
                     />
+                    <p className="text-xs text-muted-foreground">
+                      Gray placeholder text is not a saved password. For Send test, click this field
+                      and type the real mailbox password.
+                    </p>
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="smtp-from-email">From email</Label>
