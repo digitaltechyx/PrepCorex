@@ -144,6 +144,20 @@ export function canAccessAdminArea(userProfile: UserProfile | null | undefined):
 }
 
 /**
+ * White-label partner operators act like sub-admins for their organization clients.
+ * Platform sub_admin/admin keep existing global (or assigned) scope.
+ */
+export function canManageClientsLikeSubAdmin(
+  userProfile: UserProfile | null | undefined
+): boolean {
+  if (!userProfile) return false;
+  if (isPlatformStaff(userProfile)) return true;
+  return (
+    isPartnerOrganizationOperator(userProfile) && canAccessAdminArea(userProfile)
+  );
+}
+
+/**
  * Host tenancy check after login.
  * Master hosts: platform staff + PrepCorex/legacy users only.
  * Partner hosts: matching organizationId (platform staff may sign in for support).

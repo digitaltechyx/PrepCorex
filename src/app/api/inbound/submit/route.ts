@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminDb, adminFieldValue } from "@/lib/firebase-admin";
-import { assertCanSubmitInboundForUser } from "@/lib/inbound-submit-auth";
+import { assertCanManageClientUser } from "@/lib/partner-client-auth";
 import { isAdminLikeUserDoc, isPartnerOrgOperatorDoc } from "@/lib/api-admin-auth";
 import { MASTER_ORGANIZATION_ID } from "@/lib/organization-constants";
 
@@ -59,7 +59,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const auth = await assertCanSubmitInboundForUser(request, userId);
+    const auth = await assertCanManageClientUser(request, userId);
     if (!auth.ok) {
       return NextResponse.json({ error: auth.error }, { status: auth.status });
     }
@@ -70,16 +70,21 @@ export async function POST(request: NextRequest) {
     }
     const target = targetSnap.data() || {};
     const organizationId =
-      String(target.organizationId || "").trim() || MASTER_ORGANIZATION_ID;
+      auth.organizationId ||
+      String(target.organizationId || "").trim() ||
+      MASTER_ORGANIZATION_ID;
 
     const actorSnap = await adminDb().collection("users").doc(auth.uid).get();
     const actor = actorSnap.exists ? actorSnap.data() || {} : {};
     // Quick Add putaway flow creates pending then approves+stocks in a follow-up step.
     const deferApproval = body.deferApproval === true;
-    // Agency / platform operators control their own inbound — no PrepCorex approval gate.
+    // Partner ≈ sub-admin for their org; platform staff keep full control.
     const autoApprove =
       !deferApproval &&
-      (isAdminLikeUserDoc(actor) || isPartnerOrgOperatorDoc(actor));
+      (auth.scope === "platform" ||
+        auth.scope === "partner" ||
+        isAdminLikeUserDoc(actor) ||
+        isPartnerOrgOperatorDoc(actor));
 
     const FieldValue = adminFieldValue();
     const payload: Record<string, unknown> = {

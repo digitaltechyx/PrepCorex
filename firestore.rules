@@ -41,7 +41,7 @@ service cloud.firestore {
     }
 
     function canPartnerManageUser(userId) {
-      // Partner operators may always manage their own account, plus same-org clients.
+      // White-label operators ≈ sub-admins for their org (self + same-org clients).
       return isPartnerOrgOperator() && (
         request.auth.uid == userId ||
         userDocBelongsToPartnerOrg(userId)
@@ -162,6 +162,12 @@ service cloud.firestore {
       return signedIn() && request.auth.uid == userId;
     }
 
+    // Unified client-data access (PrepCorex staff + partner org operators ≈ sub-admin).
+    function canActOnUserData(userId) {
+      return isSelf(userId) || isAdminOrSubAdmin() || isWarehouseOperator() ||
+        canPartnerManageUser(userId);
+    }
+
     // Exact PrepCorex helper — partners use separate allow lines, not this function.
     function isSelfOrAdmin(userId) {
       return isSelf(userId) || isAdminOrSubAdmin();
@@ -187,10 +193,8 @@ service cloud.firestore {
     }
 
     match /users/{userId}/inventoryRequests/{requestId} {
-      allow read: if isSelf(userId) || isAdminOrSubAdmin() || isWarehouseOperator();
-      allow read: if canPartnerManageUser(userId);
-      allow create: if isSelf(userId) || isAdminOrSubAdmin() || isWarehouseOperator();
-      allow create: if canPartnerManageUser(userId);
+      allow read: if canActOnUserData(userId);
+      allow create: if canActOnUserData(userId);
       allow update: if isAdminOrSubAdmin() || isWarehouseOperator() || (
         isSelf(userId) &&
         resource.data.status == 'pending' &&
@@ -255,19 +259,15 @@ service cloud.firestore {
     }
 
     match /users/{userId}/productReturns/{returnId} {
-      allow read: if isSelf(userId) || isAdminOrSubAdmin() || isWarehouseOperator();
-      allow create: if isSelf(userId);
-      allow create: if canPartnerManageUser(userId);
-      allow update: if isAdminOrSubAdmin() || isWarehouseOperator() || isSelf(userId);
-      allow update: if canPartnerManageUser(userId);
-      allow delete: if isAdminOrSubAdmin();
-      allow delete: if canPartnerManageUser(userId);
+      allow read: if canActOnUserData(userId);
+      allow create: if canActOnUserData(userId);
+      allow update: if canActOnUserData(userId);
+      allow delete: if isAdminOrSubAdmin() || canPartnerManageUser(userId);
     }
 
     match /users/{userId}/shipmentRequests/{requestId} {
-      allow read: if isSelf(userId) || isAdminOrSubAdmin() || isWarehouseOperator();
-      allow create: if isSelf(userId);
-      allow create: if canPartnerManageUser(userId);
+      allow read: if canActOnUserData(userId);
+      allow create: if canActOnUserData(userId);
       allow update: if isAdminOrSubAdmin() || isWarehouseOperator() || (
         isSelf(userId) && (
           (

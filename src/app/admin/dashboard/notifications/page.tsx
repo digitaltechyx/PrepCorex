@@ -51,7 +51,7 @@ import {
   startOfYear,
   endOfYear,
 } from "date-fns";
-import { hasRole } from "@/lib/permissions";
+import { canAccessAdminArea, hasRole } from "@/lib/permissions";
 import { DatePicker } from "@/components/ui/date-picker";
 import { useToast } from "@/hooks/use-toast";
 import { Bell, Truck, Package, RotateCcw, Trash2, Eraser, ShieldAlert, User, Calendar, ChevronRight, ChevronLeft, Loader2, Eye, Tag, Wallet, PackageCheck, Plus } from "lucide-react";
@@ -434,11 +434,14 @@ function isProcessComplete(row: NotificationRow): boolean {
 export default function AdminNotificationsPage() {
   const { userProfile } = useAuth();
   const { toast } = useToast();
-  const { managedUsers: users, managedUserIds, loading: usersLoading } = useManagedUsers();
-  const canSeeAdminNotifications =
-    hasRole(userProfile, "admin") ||
-    hasRole(userProfile, "sub_admin") ||
-    (userProfile as any)?.features?.includes?.("admin_dashboard");
+  const {
+    managedUsers: users,
+    managedUserIds,
+    loading: usersLoading,
+    isPartnerOperator,
+  } = useManagedUsers();
+  // Partner operators = org-scoped sub-admins; use same admin shell gate.
+  const canSeeAdminNotifications = canAccessAdminArea(userProfile);
 
   const usersById = useMemo(() => {
     const map = new Map<string, UserProfile>();
@@ -555,6 +558,8 @@ export default function AdminNotificationsPage() {
 
   useEffect(() => {
     if (!canSeeAdminNotifications) return;
+    // Partner org lists load async — wait so per-user fallback has client UIDs.
+    if (usersLoading) return;
 
     const userIds = users
       .map((u: any) => String(u?.uid || u?.id || ""))
@@ -567,10 +572,12 @@ export default function AdminNotificationsPage() {
 
         // Load all notification types in parallel so label refunds aren't stuck
         // behind shipments/inventory/returns (previously sequential, felt very slow).
+        // White-label partners skip unscoped collectionGroups (rules deny) → per-user.
         await Promise.all([
         // Shipment Requests
         (async () => {
           try {
+            if (isPartnerOperator) throw new Error("partner_per_user");
             const base = collectionGroup(db, "shipmentRequests");
             const q = query(base);
             const snap = await getDocs(q);
@@ -635,6 +642,7 @@ export default function AdminNotificationsPage() {
         // Inventory Requests — each batch line is its own notification (Pending / Partial / Closed).
         (async () => {
           try {
+            if (isPartnerOperator) throw new Error("partner_per_user");
             const base = collectionGroup(db, "inventoryRequests");
             const q = query(base);
             const snap = await getDocs(q);
@@ -716,6 +724,7 @@ export default function AdminNotificationsPage() {
         // Product Returns
         (async () => {
           try {
+            if (isPartnerOperator) throw new Error("partner_per_user");
             const base = collectionGroup(db, "productReturns");
             const q = query(base);
             const snap = await getDocs(q);
@@ -1061,7 +1070,15 @@ export default function AdminNotificationsPage() {
 
     run();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userProfile, users, managedUserIds, toast, notificationsRefreshKey]);
+  }, [
+    userProfile,
+    users,
+    managedUserIds,
+    usersLoading,
+    isPartnerOperator,
+    toast,
+    notificationsRefreshKey,
+  ]);
 
   useEffect(() => {
     if (!canSeeAdminNotifications) return;

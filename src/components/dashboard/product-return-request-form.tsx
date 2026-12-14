@@ -404,7 +404,7 @@ export function ProductReturnRequestForm({
   targetUserInventory = [],
   onSuccess,
 }: ProductReturnRequestFormProps = {}) {
-  const { userProfile } = useAuth();
+  const { user, userProfile } = useAuth();
   const { toast } = useToast();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [drafts, setDrafts] = useState<ReturnDraft[]>([createEmptyReturnDraft()]);
@@ -506,7 +506,26 @@ export function ProductReturnRequestForm({
           imageUrls,
         });
 
-        await addDoc(collection(db, `users/${userId}/productReturns`), payload);
+        // Admin / partner-admin on behalf of a client: Admin SDK (org-scoped like sub-admin).
+        if (targetUserId && user) {
+          const token = await user.getIdToken();
+          const res = await fetch("/api/product-returns/submit", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ userId, payload }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(
+              typeof data.error === "string" ? data.error : "Failed to create return request"
+            );
+          }
+        } else {
+          await addDoc(collection(db, `users/${userId}/productReturns`), payload);
+        }
       }
 
       toast({
