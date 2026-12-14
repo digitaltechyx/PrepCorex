@@ -673,6 +673,19 @@ export interface OrganizationFeaturePack {
   warehouseOpsEnabled?: boolean;
 }
 
+/**
+ * Super Admin caps for a white-label partner’s end clients.
+ * `null` / omitted / 0-or-negative treated as unlimited (except seat 0 = block new clients).
+ */
+export interface OrganizationUsageLimits {
+  /** Max end-client users (role user, not partner operators). */
+  maxClientUsers?: number | null;
+  /** Max inbound (inventory) requests created per client user per calendar month. */
+  maxInboundsPerUserPerMonth?: number | null;
+  /** Max outbound (shipment) requests created per client user per calendar month. */
+  maxOutboundsPerUserPerMonth?: number | null;
+}
+
 /** Stripe Connect Express status stored on the organization. */
 export type OrganizationStripeConnectStatus =
   | "not_connected"
@@ -733,6 +746,8 @@ export interface Organization {
   domainVerified?: boolean;
   branding?: OrganizationBranding | null;
   featurePack?: OrganizationFeaturePack | null;
+  /** Super Admin–set usage caps for this white-label partner’s clients. */
+  usageLimits?: OrganizationUsageLimits | null;
   /** Partner Stripe Connect (invoice + Buy Labels card charges). */
   stripeConnect?: OrganizationStripeConnect | null;
   /** Partner SMTP / Google Drive connectors (Phase 6). Secrets encrypted server-side. */

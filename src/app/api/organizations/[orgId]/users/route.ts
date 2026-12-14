@@ -131,6 +131,24 @@ export async function POST(
       );
     }
 
+    const isOperator =
+      organizationRole === "org_owner" ||
+      organizationRole === "org_admin" ||
+      organizationRole === "org_staff";
+
+    if (!isOperator) {
+      try {
+        const { assertClientSeatAvailable } = await import("@/lib/org-usage-limits-server");
+        await assertClientSeatAvailable(organizationId);
+      } catch (e) {
+        const { UsageLimitError } = await import("@/lib/org-usage-limits-server");
+        if (e instanceof UsageLimitError) {
+          return NextResponse.json({ error: e.message }, { status: e.status });
+        }
+        throw e;
+      }
+    }
+
     let authUser;
     try {
       authUser = await adminAuth().createUser({
@@ -155,11 +173,6 @@ export async function POST(
       }
       throw e;
     }
-
-    const isOperator =
-      organizationRole === "org_owner" ||
-      organizationRole === "org_admin" ||
-      organizationRole === "org_staff";
 
     const ceiling = packCeilingFieldsForMember(org, organizationRole);
     const operatorFeatures = isOperator

@@ -12,7 +12,7 @@ import {
   where,
   type WriteBatch,
 } from "firebase/firestore";
-import { db } from "@/lib/firebase";
+import { auth, db } from "@/lib/firebase";
 import { fetchOrganizationIdForUserClient } from "@/lib/organization-tenancy";
 import type { InboundBatch, InboundBatchLine, InboundLoadContents, InboundShipmentType, InventoryRequest } from "@/types";
 import type { InboundBulkValidatedRow } from "@/lib/inbound-bulk-import";
@@ -207,6 +207,31 @@ export async function submitInboundBatch(input: {
 }): Promise<{ batchId: string | null; requestIds: string[] }> {
   if (input.lines.length === 0) {
     throw new Error("Add at least one line before submitting.");
+  }
+
+  const currentUser = auth.currentUser;
+  if (currentUser) {
+    const token = await currentUser.getIdToken();
+    // One create action counts as one inbound toward the monthly cap (batch = one request parent).
+    const limitRes = await fetch("/api/usage-limits/check", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        kind: "inbound",
+        userId: input.userId,
+        additionalCount: input.lines.length,
+      }),
+    });
+    const limitData = (await limitRes.json().catch(() => ({}))) as {
+      error?: string;
+      ok?: boolean;
+    };
+    if (!limitRes.ok || limitData.ok === false) {
+      throw new Error(limitData.error || "Inbound limit reached. Contact admin.");
+    }
   }
 
   // Single line is a normal inventory request — batches are for 2+ items only.

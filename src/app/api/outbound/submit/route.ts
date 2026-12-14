@@ -7,6 +7,10 @@ import {
   createOutboundRequestAdmin,
   prepareOutboundRequestData,
 } from "@/lib/outbound-submit-server";
+import {
+  assertClientMonthlyUsageAllowed,
+  UsageLimitError,
+} from "@/lib/org-usage-limits-server";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -42,6 +46,21 @@ export async function POST(request: NextRequest) {
     const target = targetSnap.data() || {};
     const organizationId =
       auth.organizationId || String(target.organizationId || "").trim() || MASTER_ORGANIZATION_ID;
+
+    try {
+      const actorSnap = await adminDb().collection("users").doc(auth.uid).get();
+      await assertClientMonthlyUsageAllowed({
+        organizationId,
+        clientUserId: userId,
+        kind: "outbound",
+        actor: actorSnap.exists ? actorSnap.data() || {} : {},
+      });
+    } catch (e) {
+      if (e instanceof UsageLimitError) {
+        return NextResponse.json({ error: e.message }, { status: e.status });
+      }
+      throw e;
+    }
 
     const requestData = prepareOutboundRequestData({
       raw: rawRequest as Record<string, unknown>,

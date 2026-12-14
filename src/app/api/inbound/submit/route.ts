@@ -3,6 +3,10 @@ import { adminDb, adminFieldValue } from "@/lib/firebase-admin";
 import { assertCanManageClientUser } from "@/lib/partner-client-auth";
 import { isAdminLikeUserDoc, isPartnerOrgOperatorDoc } from "@/lib/api-admin-auth";
 import { MASTER_ORGANIZATION_ID } from "@/lib/organization-constants";
+import {
+  assertClientMonthlyUsageAllowed,
+  UsageLimitError,
+} from "@/lib/org-usage-limits-server";
 
 export const dynamic = "force-dynamic";
 
@@ -76,6 +80,20 @@ export async function POST(request: NextRequest) {
 
     const actorSnap = await adminDb().collection("users").doc(auth.uid).get();
     const actor = actorSnap.exists ? actorSnap.data() || {} : {};
+
+    try {
+      await assertClientMonthlyUsageAllowed({
+        organizationId,
+        clientUserId: userId,
+        kind: "inbound",
+        actor,
+      });
+    } catch (e) {
+      if (e instanceof UsageLimitError) {
+        return NextResponse.json({ error: e.message }, { status: e.status });
+      }
+      throw e;
+    }
     // Quick Add putaway flow creates pending then approves+stocks in a follow-up step.
     const deferApproval = body.deferApproval === true;
     // Partner ≈ sub-admin for their org; platform staff keep full control.

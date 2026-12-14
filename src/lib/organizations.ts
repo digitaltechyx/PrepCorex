@@ -28,9 +28,11 @@ import type {
   OrganizationStatus,
   OrganizationStripeConnect,
   OrganizationStripeConnectStatus,
+  OrganizationUsageLimits,
   UserFeature,
   UserProfile,
 } from "@/types";
+import { normalizeUsageLimits } from "@/lib/org-usage-limits";
 
 export { MASTER_ORGANIZATION_ID, ORGANIZATIONS_COLLECTION } from "@/lib/organization-constants";
 
@@ -199,6 +201,9 @@ export function parseOrganization(id: string, data: DocumentData | undefined | n
     domainVerified: Boolean(data.domainVerified),
     branding,
     featurePack,
+    usageLimits: normalizeUsageLimits(
+      (data.usageLimits as OrganizationUsageLimits | null | undefined) || null
+    ),
     stripeConnect,
     connectors,
     ownerEmail: asString(data.ownerEmail) || null,
@@ -363,6 +368,7 @@ export async function updateOrganization(
     notes: string | null;
     branding: OrganizationBranding | null;
     featurePack: OrganizationFeaturePack | null;
+    usageLimits: OrganizationUsageLimits | null;
   }>
 ): Promise<void> {
   const id = asString(organizationId);
@@ -389,6 +395,9 @@ export async function updateOrganization(
   if (patch.notes !== undefined) updates.notes = asString(patch.notes) || null;
   if (patch.branding !== undefined) updates.branding = patch.branding;
   if (patch.featurePack !== undefined) updates.featurePack = patch.featurePack;
+  if (patch.usageLimits !== undefined) {
+    updates.usageLimits = normalizeUsageLimits(patch.usageLimits);
+  }
 
   await updateDoc(doc(db, ORGANIZATIONS_COLLECTION, id), updates);
 }

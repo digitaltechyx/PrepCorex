@@ -64,6 +64,18 @@ export type SubmitOutboundResult = { requestId: string; reservedProductIds: stri
  * Create a pending outbound request + reserve client sellable inventory.
  * `viaAdminApi` → `/api/outbound/submit`; otherwise the existing client transaction.
  */
+async function assertOutboundUsageLimit(clientUserId: string): Promise<void> {
+  const res = await fetch("/api/usage-limits/check", {
+    method: "POST",
+    headers: await bearerHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ kind: "outbound", userId: clientUserId }),
+  });
+  const data = (await res.json().catch(() => ({}))) as { error?: string; ok?: boolean };
+  if (!res.ok || data.ok === false) {
+    throw new Error(data.error || "Outbound limit reached. Contact admin.");
+  }
+}
+
 export async function submitOutboundRequest(input: {
   clientUserId: string;
   requestData: Record<string, unknown>;
@@ -72,6 +84,7 @@ export async function submitOutboundRequest(input: {
   allowClientFallback?: boolean;
 }): Promise<SubmitOutboundResult> {
   if (!input.viaAdminApi) {
+    await assertOutboundUsageLimit(input.clientUserId);
     return createOutboundRequestWithClientReserve({
       clientUserId: input.clientUserId,
       requestData: input.requestData,

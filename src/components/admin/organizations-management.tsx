@@ -25,6 +25,7 @@ import type {
   OrganizationMemberRole,
   OrganizationModel,
   OrganizationStatus,
+  OrganizationUsageLimits,
   UserFeature,
 } from "@/types";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -71,6 +72,7 @@ import {
   Ban,
   CirclePause,
   CircleCheck,
+  Gauge,
 } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { OrganizationSetupWizard } from "@/components/admin/organization-setup-wizard";
@@ -115,6 +117,11 @@ export function OrganizationsManagement() {
   const [packOrg, setPackOrg] = useState<Organization | null>(null);
   const [packFeatures, setPackFeatures] = useState<UserFeature[]>([]);
   const [packOpsEnabled, setPackOpsEnabled] = useState(false);
+
+  const [limitsOrg, setLimitsOrg] = useState<Organization | null>(null);
+  const [limitMaxClients, setLimitMaxClients] = useState("");
+  const [limitInbounds, setLimitInbounds] = useState("");
+  const [limitOutbounds, setLimitOutbounds] = useState("");
 
   const [connectorsOrg, setConnectorsOrg] = useState<Organization | null>(null);
   const [smtpEnabled, setSmtpEnabled] = useState(false);
@@ -458,11 +465,58 @@ export function OrganizationsManagement() {
     }
   }
 
+  function openLimitsEditor(org: Organization) {
+    const limits = org.usageLimits || null;
+    setLimitMaxClients(
+      limits?.maxClientUsers != null && limits.maxClientUsers >= 0
+        ? String(limits.maxClientUsers)
+        : ""
+    );
+    setLimitInbounds(
+      limits?.maxInboundsPerUserPerMonth != null && limits.maxInboundsPerUserPerMonth >= 0
+        ? String(limits.maxInboundsPerUserPerMonth)
+        : ""
+    );
+    setLimitOutbounds(
+      limits?.maxOutboundsPerUserPerMonth != null && limits.maxOutboundsPerUserPerMonth >= 0
+        ? String(limits.maxOutboundsPerUserPerMonth)
+        : ""
+    );
+    setLimitsOrg(org);
+  }
+
   function openPackEditor(org: Organization) {
     const pack = org.featurePack || defaultPartnerFeaturePack();
     setPackOrg(org);
     setPackFeatures([...(pack.allowedFeatures || [])]);
     setPackOpsEnabled(Boolean(pack.warehouseOpsEnabled));
+  }
+
+  async function handleSaveLimits() {
+    if (!limitsOrg || saving) return;
+    setSaving(true);
+    try {
+      const usageLimits: OrganizationUsageLimits = {
+        maxClientUsers: limitMaxClients.trim() === "" ? null : Number(limitMaxClients),
+        maxInboundsPerUserPerMonth: limitInbounds.trim() === "" ? null : Number(limitInbounds),
+        maxOutboundsPerUserPerMonth: limitOutbounds.trim() === "" ? null : Number(limitOutbounds),
+      };
+      await updateOrganization(limitsOrg.id, { usageLimits });
+      toast({
+        title: "Usage limits saved",
+        description: `Limits updated for ${limitsOrg.name}. Empty fields mean unlimited.`,
+      });
+      setLimitsOrg(null);
+      await reload();
+    } catch (e) {
+      toast({
+        variant: "destructive",
+        title: "Could not save limits",
+        description: e instanceof Error ? e.message : "Please try again.",
+      });
+    } finally {
+      setSaving(false);
+    }
   }
 
   function openConnectors(org: Organization) {
@@ -888,6 +942,10 @@ export function OrganizationsManagement() {
                                   <DropdownMenuItem onClick={() => openPackEditor(org)}>
                                     <Package className="h-4 w-4 mr-2" />
                                     Feature pack
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem onClick={() => openLimitsEditor(org)}>
+                                    <Gauge className="h-4 w-4 mr-2" />
+                                    Usage limits
                                   </DropdownMenuItem>
                                   <DropdownMenuItem onClick={() => openConnectors(org)}>
                                     <Cable className="h-4 w-4 mr-2" />
@@ -1359,6 +1417,70 @@ export function OrganizationsManagement() {
             <Button type="button" disabled={saving} onClick={() => void handleSaveEdit()}>
               {saving ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null}
               Save
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(limitsOrg)}
+        onOpenChange={(open) => {
+          if (!open) setLimitsOrg(null);
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Usage limits — {limitsOrg?.name}</DialogTitle>
+            <DialogDescription>
+              Super Admin caps for this white-label partner’s end clients. Leave a field empty for
+              unlimited. Calendar month reset (1st of each month).
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-1">
+            <div className="space-y-2">
+              <Label htmlFor="limit-max-clients">Max client users</Label>
+              <Input
+                id="limit-max-clients"
+                type="number"
+                min={0}
+                placeholder="Unlimited"
+                value={limitMaxClients}
+                onChange={(e) => setLimitMaxClients(e.target.value)}
+              />
+              <p className="text-xs text-muted-foreground">
+                End clients only (partner owners/admins/staff not counted).
+              </p>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="limit-inbounds">Max inbounds per user / month</Label>
+              <Input
+                id="limit-inbounds"
+                type="number"
+                min={0}
+                placeholder="Unlimited"
+                value={limitInbounds}
+                onChange={(e) => setLimitInbounds(e.target.value)}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="limit-outbounds">Max outbounds per user / month</Label>
+              <Input
+                id="limit-outbounds"
+                type="number"
+                min={0}
+                placeholder="Unlimited"
+                value={limitOutbounds}
+                onChange={(e) => setLimitOutbounds(e.target.value)}
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setLimitsOrg(null)}>
+              Cancel
+            </Button>
+            <Button type="button" disabled={saving} onClick={() => void handleSaveLimits()}>
+              {saving ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null}
+              Save limits
             </Button>
           </DialogFooter>
         </DialogContent>
