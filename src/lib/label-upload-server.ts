@@ -274,7 +274,27 @@ export async function handleLabelUploadPost(request: NextRequest): Promise<NextR
 
     const fileName = normalizeLabelFileName(file, suggestedFileName);
     const buffer = Buffer.from(await file.arrayBuffer());
-    const media = await resolveOrgMediaStorage({ clientUserId: access.clientUserId });
+    const { resolveOrganizationIdForUser } = await import(
+      "@/lib/organization-connectors-server"
+    );
+    const actorOrganizationId = await resolveOrganizationIdForUser(access.uid);
+    const media = await resolveOrgMediaStorage({
+      clientUserId: access.clientUserId,
+      actorOrganizationId,
+    });
+    if (
+      actorOrganizationId &&
+      (media.backend !== "firebase_storage" || !media.organizationId)
+    ) {
+      // Partner operators never fall through to OneDrive/Drive.
+      return NextResponse.json(
+        {
+          error:
+            "White-label label uploads use Firebase Storage. Assign this client to your organization, then try again.",
+        },
+        { status: 400 }
+      );
+    }
 
     if (media.backend === "firebase_storage" && media.organizationId) {
       try {

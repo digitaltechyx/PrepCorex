@@ -15,14 +15,28 @@ export type ResolvedOrgMediaStorage = {
 /**
  * PrepCorex / master → Google Drive (existing).
  * White-label partner orgs → Firebase Storage (no partner Drive connect).
+ *
+ * Prefer explicit organizationId, then the client's org, then the partner
+ * actor's org (clients missing organizationId must not fall back to Drive).
  */
 export async function resolveOrgMediaStorage(options?: {
   organizationId?: string | null;
   clientUserId?: string | null;
+  /** Partner operator org when the client doc has no organizationId yet. */
+  actorOrganizationId?: string | null;
 }): Promise<ResolvedOrgMediaStorage> {
   let organizationId = String(options?.organizationId || "").trim() || null;
-  if (!organizationId && options?.clientUserId) {
-    organizationId = await resolveOrganizationIdForUser(options.clientUserId);
+  if ((!organizationId || isMasterOrganizationId(organizationId)) && options?.clientUserId) {
+    const fromClient = await resolveOrganizationIdForUser(options.clientUserId);
+    if (fromClient && !isMasterOrganizationId(fromClient)) {
+      organizationId = fromClient;
+    }
+  }
+  if ((!organizationId || isMasterOrganizationId(organizationId)) && options?.actorOrganizationId) {
+    const actorOrg = String(options.actorOrganizationId || "").trim() || null;
+    if (actorOrg && !isMasterOrganizationId(actorOrg)) {
+      organizationId = actorOrg;
+    }
   }
   if (!organizationId || isMasterOrganizationId(organizationId)) {
     return { backend: "google_drive", organizationId: null };

@@ -156,7 +156,7 @@ export function ProofOfDeliveryDialog({
         file,
         onProgress: setProgress,
       });
-      toast({ title: "Uploaded to Google Drive", description: file.name });
+      toast({ title: "Uploaded", description: file.name });
       await refresh();
     } catch (error) {
       toast({
@@ -341,8 +341,8 @@ export function ProofOfDeliveryDialog({
           <DialogDescription>
             {orderLabel ? `Order ${orderLabel}` : "Shipment files"}
             {canUpload
-              ? " — photos, videos, PDFs and other files are compressed then uploaded to Google Drive. Client can view them here."
-              : " — files uploaded by PrepCorex for this shipment."}
+              ? " — photos, videos, PDFs and other files are compressed then uploaded. Client can view them here."
+              : " — files uploaded for this shipment."}
           </DialogDescription>
         </DialogHeader>
 
@@ -433,7 +433,7 @@ export function ProofOfDeliveryDialog({
             {uploading ? (
               <p className="text-xs text-muted-foreground flex items-center gap-2">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                Uploading to Google Drive… {progress}%
+                Uploading… {progress}%
               </p>
             ) : null}
           </div>

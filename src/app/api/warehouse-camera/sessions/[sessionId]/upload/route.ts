@@ -125,7 +125,27 @@ export async function POST(request: NextRequest, context: RouteContext) {
   }
 
   try {
-    const media = await resolveOrgMediaStorage({ clientUserId: session.clientUserId });
+    const sessionOrgId = String(access.snap.data()?.organizationId || "").trim() || null;
+    const actorOrgId = String(access.auth.profile?.organizationId || "").trim() || null;
+    const media = await resolveOrgMediaStorage({
+      clientUserId: session.clientUserId,
+      organizationId: sessionOrgId,
+      actorOrganizationId: actorOrgId,
+    });
+    const { isMasterOrganizationId } = await import("@/lib/organizations");
+    if (
+      actorOrgId &&
+      !isMasterOrganizationId(actorOrgId) &&
+      (media.backend !== "firebase_storage" || !media.organizationId)
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "White-label camera uploads use Firebase Storage. Assign the client to your organization, then try again.",
+        },
+        { status: 400 }
+      );
+    }
     const { requestSummaries, requestDate } = await resolveRequestContext(session);
     const calendar = warehouseCameraCalendarParts(session.startedAt);
     const recordingDate = calendar.date;

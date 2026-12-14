@@ -99,7 +99,25 @@ export async function POST(request: NextRequest) {
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
     const safeBase = fileName.replace(/[^\w.\-()+ ]+/g, "_").slice(0, 100);
     const storedFileName = `${stamp}_${safeBase}`;
-    const media = await resolveOrgMediaStorage({ clientUserId });
+    const media = await resolveOrgMediaStorage({
+      clientUserId,
+      // Partner uploads always stay on Firebase even if the client doc lacks organizationId.
+      actorOrganizationId: access.auth.isPartnerOperator
+        ? access.auth.organizationId
+        : null,
+    });
+    if (
+      access.auth.isPartnerOperator &&
+      (media.backend !== "firebase_storage" || !media.organizationId)
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "White-label uploads use Firebase Storage. Assign this client to your organization, then try again.",
+        },
+        { status: 400 }
+      );
+    }
     const FieldValue = adminFieldValue();
     const ref = adminDb().collection(PROOF_OF_DELIVERY_COLLECTION).doc();
 

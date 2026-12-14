@@ -275,7 +275,7 @@ export function InboundEvidenceDialog({
         file,
         onProgress: setProgress,
       });
-      toast({ title: "Uploaded to Google Drive", description: file.name });
+      toast({ title: "Uploaded", description: file.name });
       await refresh();
     } catch (error) {
       toast({
@@ -581,7 +581,7 @@ export function InboundEvidenceDialog({
         {canUpload && canCapture ? (
           <div className="space-y-3 rounded-md border p-3">
             <p className="text-xs text-muted-foreground">
-              Photo, short video, or file upload (auto-compressed to Drive).
+              Photo, short video, or file upload (auto-compressed).
             </p>
             <video
               ref={photoVideoRef}
@@ -665,7 +665,7 @@ export function InboundEvidenceDialog({
             {uploading ? (
               <p className="text-xs text-muted-foreground flex items-center gap-2">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                Uploading to Google Drive… {progress}%
+                Uploading… {progress}%
               </p>
             ) : null}
           </div>
