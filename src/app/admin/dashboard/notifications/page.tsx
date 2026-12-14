@@ -54,6 +54,8 @@ import {
 import { canAccessAdminArea, hasRole } from "@/lib/permissions";
 import { DatePicker } from "@/components/ui/date-picker";
 import { useToast } from "@/hooks/use-toast";
+import { useOrganizationLabels } from "@/hooks/use-organization-labels";
+import { OrganizationLabelBadge } from "@/components/admin/organization-label-badge";
 import { Bell, Truck, Package, RotateCcw, Trash2, Eraser, ShieldAlert, User, Calendar, ChevronRight, ChevronLeft, Loader2, Eye, Tag, Wallet, PackageCheck, Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
@@ -440,6 +442,7 @@ export default function AdminNotificationsPage() {
     loading: usersLoading,
     isPartnerOperator,
   } = useManagedUsers();
+  const { showOrgBadges, labelForUser } = useOrganizationLabels();
   // Partner operators = org-scoped sub-admins; use same admin shell gate.
   const canSeeAdminNotifications = canAccessAdminArea(userProfile);
   const managedUserIdsKey = useMemo(() => {
@@ -1366,9 +1369,15 @@ export default function AdminNotificationsPage() {
                 </Badge>
               </div>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                <span className="flex items-center gap-1">
+                <span className="flex items-center gap-1.5 min-w-0">
                   <User className="h-3.5 w-3.5 shrink-0" />
-                  {u?.name || "Unknown"}
+                  <span className="truncate">{u?.name || "Unknown"}</span>
+                  {showOrgBadges ? (
+                    <OrganizationLabelBadge
+                      organizationId={u?.organizationId}
+                      label={labelForUser(u)}
+                    />
+                  ) : null}
                 </span>
                 <span className="flex items-center gap-1">
                   <Calendar className="h-3.5 w-3.5 shrink-0" />
@@ -1559,11 +1568,25 @@ export default function AdminNotificationsPage() {
                   <SelectItem value="all">All users</SelectItem>
                   {Array.from(usersById.entries())
                     .sort((a, b) => ((a[1].name || "").toLowerCase()).localeCompare((b[1].name || "").toLowerCase()))
-                    .map(([id, u]) => (
+                    .map(([id, u]) => {
+                      const orgLabel = showOrgBadges ? labelForUser(u) : null;
+                      return (
                       <SelectItem key={id} value={id}>
-                        <span className="truncate">{(u.name || "Unknown")} {u.email ? `(${u.email})` : ""}</span>
+                        <span className="truncate">
+                          {(u.name || "Unknown")}
+                          {u.email ? ` (${u.email})` : ""}
+                          {orgLabel
+                            ? ` · ${
+                                String(u.organizationId || "").trim() &&
+                                String(u.organizationId).trim() !== "prepcorex"
+                                  ? `Org: ${orgLabel}`
+                                  : orgLabel
+                              }`
+                            : ""}
+                        </span>
                       </SelectItem>
-                    ))}
+                      );
+                    })}
                 </SelectContent>
               </Select>
             </div>

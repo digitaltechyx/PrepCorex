@@ -33,6 +33,8 @@ import { DollarSign } from "lucide-react";
 import { Label } from "@/components/ui/label";
 import { hasRole, isPartnerOrganizationOperator, isPlatformStaff } from "@/lib/permissions";
 import { formatUserDisplayName } from "@/lib/format-user-display";
+import { useOrganizationLabels } from "@/hooks/use-organization-labels";
+import { OrganizationLabelBadge } from "@/components/admin/organization-label-badge";
 import { recordDiscountTrailEntry } from "@/lib/discount-trail";
 import { DiscountTrailPanel } from "@/components/invoices/discount-trail-panel";
 import {
@@ -189,6 +191,7 @@ function isFirestorePermissionDenied(error: unknown): boolean {
 export function InvoiceManagement({ users, initialTab }: InvoiceManagementProps) {
   const { user, userProfile: adminUser } = useAuth();
   const { toast } = useToast();
+  const { showOrgBadges, labelForUser } = useOrganizationLabels();
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedUser, setSelectedUser] = useState<UserProfile | null>(null);
   const [selectedUserInvoices, setSelectedUserInvoices] = useState<Invoice[]>([]);
@@ -1590,8 +1593,16 @@ export function InvoiceManagement({ users, initialTab }: InvoiceManagementProps)
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold text-slate-900">
-                          {formatUserDisplayName(user, { showEmail: false })}
+                        <p className="flex flex-wrap items-center gap-1.5 text-sm font-semibold text-slate-900">
+                          <span className="truncate">
+                            {formatUserDisplayName(user, { showEmail: false })}
+                          </span>
+                          {showOrgBadges ? (
+                            <OrganizationLabelBadge
+                              organizationId={user.organizationId}
+                              label={labelForUser(user)}
+                            />
+                          ) : null}
                         </p>
                         <p className="truncate text-[11px] text-muted-foreground">{user.email || "—"}</p>
                       </div>
@@ -1642,7 +1653,15 @@ export function InvoiceManagement({ users, initialTab }: InvoiceManagementProps)
                         onClick={() => handleViewUserInvoices(user)}
                       >
                         <TableCell className="font-semibold text-slate-900">
-                          {formatUserDisplayName(user, { showEmail: false })}
+                          <span className="inline-flex flex-wrap items-center gap-1.5">
+                            {formatUserDisplayName(user, { showEmail: false })}
+                            {showOrgBadges ? (
+                              <OrganizationLabelBadge
+                                organizationId={user.organizationId}
+                                label={labelForUser(user)}
+                              />
+                            ) : null}
+                          </span>
                         </TableCell>
                         <TableCell className="text-muted-foreground">{user.email || "-"}</TableCell>
                         <TableCell className="text-right">
@@ -1768,7 +1787,15 @@ export function InvoiceManagement({ users, initialTab }: InvoiceManagementProps)
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                   <div>
                     <p className="text-xs sm:text-sm text-muted-foreground">Name</p>
-                    <p className="font-semibold text-sm sm:text-base break-words">{selectedUser.name}</p>
+                    <p className="flex flex-wrap items-center gap-1.5 font-semibold text-sm sm:text-base break-words">
+                      <span>{selectedUser.name}</span>
+                      {showOrgBadges ? (
+                        <OrganizationLabelBadge
+                          organizationId={selectedUser.organizationId}
+                          label={labelForUser(selectedUser)}
+                        />
+                      ) : null}
+                    </p>
                   </div>
                   <div>
                     <p className="text-xs sm:text-sm text-muted-foreground">Email</p>

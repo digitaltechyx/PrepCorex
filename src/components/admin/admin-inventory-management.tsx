@@ -22,6 +22,8 @@ import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { db, storage } from "@/lib/firebase";
 import imageCompression from "browser-image-compression";
 import { useToast } from "@/hooks/use-toast";
+import { useOrganizationLabels } from "@/hooks/use-organization-labels";
+import { OrganizationLabelBadge } from "@/components/admin/organization-label-badge";
 import { Textarea } from "@/components/ui/textarea";
 import { Trash2, Edit, Package, Eye, EyeOff, Search, Filter, X, Download, History, RotateCcw, Calendar, Plus, Truck, FileText, List, Bell, ClipboardList, Archive, Boxes, ImageOff, ArrowRight, ChevronsUpDown, Loader2, ImageIcon, Upload, ShieldAlert } from "lucide-react";
 import { AdminQuickInboundForm } from "@/components/admin/admin-quick-inbound-form";
@@ -239,6 +241,7 @@ export function AdminInventoryManagement({
 }: AdminInventoryManagementProps) {
   const { toast } = useToast();
   const { user: authUser, userProfile: adminUser } = useAuth();
+  const { showOrgBadges, labelForUser } = useOrganizationLabels();
 
   const syncShopifyInventoryIfNeeded = async (
     item: InventoryItem & { source?: string; shop?: string; shopifyVariantId?: string; shopifyInventoryItemId?: string },
@@ -2386,8 +2389,14 @@ export function AdminInventoryManagement({
         <CardHeader className="border-b bg-gradient-to-r from-blue-50 to-indigo-50 px-3 py-3 sm:px-6 sm:py-4">
           <div className="flex flex-col gap-3 sm:gap-4">
             <div className="min-w-0">
-              <CardTitle className="truncate text-base font-bold text-gray-900 sm:text-xl">
-                Managing: {selectedUser.name}
+              <CardTitle className="flex flex-wrap items-center gap-2 text-base font-bold text-gray-900 sm:text-xl">
+                <span className="truncate">Managing: {selectedUser.name}</span>
+                {showOrgBadges ? (
+                  <OrganizationLabelBadge
+                    organizationId={selectedUser.organizationId}
+                    label={labelForUser(selectedUser)}
+                  />
+                ) : null}
               </CardTitle>
               <CardDescription className="mt-0.5 line-clamp-2 break-words text-xs text-gray-600 sm:mt-1 sm:text-sm">
                 Email: {selectedUser.email} | Phone: {selectedUser.phone || "Not provided"}

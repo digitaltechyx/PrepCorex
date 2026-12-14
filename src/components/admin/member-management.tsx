@@ -16,7 +16,7 @@ import { CheckCircle, XCircle, User, Calendar, Phone, Mail, Eye, Trash2, UserChe
 import { beginViewAsClient } from "@/lib/admin-impersonation-client";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { format } from "date-fns";
-import type { Organization, UserProfile } from "@/types";
+import type { UserProfile } from "@/types";
 import { EditUserForm } from "./edit-user-form";
 import { RoleFeatureManagement } from "./role-feature-management";
 import { UserAuditTrailPanel } from "./user-audit-trail-panel";
@@ -28,7 +28,9 @@ import {
   getDaysSinceDate,
   isClientPortalAccount,
 } from "@/lib/client-account-status";
-import { MASTER_ORGANIZATION_ID, ORGANIZATIONS_COLLECTION } from "@/lib/organization-constants";
+import { MASTER_ORGANIZATION_ID } from "@/lib/organization-constants";
+import { useOrganizationLabels } from "@/hooks/use-organization-labels";
+import { OrganizationLabelBadge } from "@/components/admin/organization-label-badge";
 
 type MemberTab = "pending" | "approved" | "locked" | "disabled" | "deleted";
 
@@ -84,23 +86,7 @@ export function MemberManagement({
   const { data: usersFromCollection, loading } = useCollection<UserProfile>("users");
   const users = usersOverride ?? usersFromCollection;
   const usersLoading = usersOverride !== undefined ? false : loading;
-  const showOrgBadges = Boolean(adminUser && isPlatformStaff(adminUser));
-  const { data: organizations } = useCollection<Organization>(
-    showOrgBadges ? ORGANIZATIONS_COLLECTION : ""
-  );
-  const orgLabelById = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const org of organizations || []) {
-      const id = String(org.id || "").trim();
-      if (!id) continue;
-      const label =
-        String(org.branding?.appName || "").trim() ||
-        String(org.name || "").trim() ||
-        id;
-      map.set(id, label);
-    }
-    return map;
-  }, [organizations]);
+  const { showOrgBadges, labelForUser, orgLabelById } = useOrganizationLabels();
   const { toast } = useToast();
   const [localSearchQuery, setLocalSearchQuery] = useState("");
   const searchQuery = controlledSearchQuery ?? localSearchQuery;
@@ -555,30 +541,12 @@ export function MemberManagement({
                 {user.clientId && (
                   <span className="shrink-0 font-mono text-[10px] sm:text-[11px]">· {user.clientId}</span>
                 )}
-                {(() => {
-                  const orgId = String(user.organizationId || "").trim();
-                  if (!orgId || orgId === MASTER_ORGANIZATION_ID) {
-                    return showOrgBadges ? (
-                      <Badge
-                        variant="outline"
-                        className="h-5 shrink-0 px-1.5 text-[10px] bg-slate-50 text-slate-700 border-slate-200"
-                        title="PrepCorex / master organization"
-                      >
-                        PrepCorex
-                      </Badge>
-                    ) : null;
-                  }
-                  const label = orgLabelById.get(orgId) || orgId;
-                  return (
-                    <Badge
-                      variant="outline"
-                      className="h-5 shrink-0 px-1.5 text-[10px] bg-violet-50 text-violet-900 border-violet-200"
-                      title={`Partner organization: ${orgId}`}
-                    >
-                      Org: {label}
-                    </Badge>
-                  );
-                })()}
+                {showOrgBadges ? (
+                  <OrganizationLabelBadge
+                    organizationId={user.organizationId}
+                    label={labelForUser(user)}
+                  />
+                ) : null}
               </div>
               {isAdmin && (user.status === "approved" || !user.status) && (
                 <div className="mt-0.5 hidden text-[10px] text-muted-foreground sm:block sm:text-[11px]">
