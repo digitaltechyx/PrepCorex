@@ -18,8 +18,8 @@ import {
 } from "@/lib/feature-restriction";
 
 /**
- * Partner / sub-admin page gate: show Restricted + contact admin when the
- * Super Admin pack (or role features) does not include the page.
+ * Partner / sub-admin page gate: crystal overlay when Super Admin pack
+ * (or role features) does not include the page — UI stays visible underneath.
  */
 export function AdminFeatureGate({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -38,6 +38,15 @@ export function AdminFeatureGate({ children }: { children: React.ReactNode }) {
 
   const isPartner = Boolean(userProfile && isPartnerOrganizationOperator(userProfile));
 
+  const restricted = (
+    <RestrictedFeatureOverlay
+      title={FEATURE_RESTRICTED_TITLE}
+      description={FEATURE_RESTRICTED_DESCRIPTION}
+    >
+      {children}
+    </RestrictedFeatureOverlay>
+  );
+
   // Partners: Super Admin feature pack is the live source of truth.
   if (isPartner && organization && !isMaster && !organization.isMaster) {
     const packAllows = (feature: import("@/types").UserFeature) =>
@@ -45,14 +54,7 @@ export function AdminFeatureGate({ children }: { children: React.ReactNode }) {
     const allowed = required.anyOf?.length
       ? required.anyOf.some((f) => packAllows(f))
       : packAllows(required.feature);
-    if (!allowed) {
-      return (
-        <RestrictedFeatureOverlay
-          title={FEATURE_RESTRICTED_TITLE}
-          description={FEATURE_RESTRICTED_DESCRIPTION}
-        />
-      );
-    }
+    if (!allowed) return restricted;
     return <>{children}</>;
   }
 
@@ -71,10 +73,5 @@ export function AdminFeatureGate({ children }: { children: React.ReactNode }) {
     return <>{children}</>;
   }
 
-  return (
-    <RestrictedFeatureOverlay
-      title={FEATURE_RESTRICTED_TITLE}
-      description={FEATURE_RESTRICTED_DESCRIPTION}
-    />
-  );
+  return restricted;
 }

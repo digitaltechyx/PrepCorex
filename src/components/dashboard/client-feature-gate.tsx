@@ -13,12 +13,18 @@ import {
 } from "@/lib/feature-restriction";
 import { Lock } from "lucide-react";
 
+/**
+ * Crystal / frosted overlay: page UI stays visible underneath but cannot be used.
+ */
 export function RestrictedFeatureOverlay({
   title = FEATURE_RESTRICTED_TITLE,
   description = FEATURE_RESTRICTED_DESCRIPTION,
+  children,
 }: {
   title?: string;
   description?: string;
+  /** When set, rendered under the glass layer so the UI is visible. */
+  children?: React.ReactNode;
 } = {}) {
   const { toast } = useToast();
   const pathname = usePathname();
@@ -34,22 +40,64 @@ export function RestrictedFeatureOverlay({
   }, [pathname, title, description]);
 
   return (
-    <div className="relative flex min-h-[60vh] w-full flex-col items-center justify-center overflow-hidden rounded-xl p-6">
-      <div
-        className="absolute inset-0 rounded-xl"
-        aria-hidden
-        style={{
-          background:
-            "radial-gradient(ellipse 80% 60% at 50% 40%, rgba(120, 119, 198, 0.12), transparent), radial-gradient(ellipse 60% 80% at 80% 20%, rgba(99, 102, 241, 0.08), transparent), radial-gradient(ellipse 50% 50% at 20% 80%, rgba(139, 92, 246, 0.06), transparent)",
-        }}
-      />
-      <div className="relative flex flex-col items-center justify-center gap-5 rounded-2xl border border-white/20 bg-white/70 px-10 py-10 text-center shadow-xl shadow-black/5 backdrop-blur-xl dark:border-white/10 dark:bg-white/10 dark:shadow-none">
-        <div className="flex h-20 w-20 items-center justify-center rounded-full border border-white/30 bg-white/50 shadow-inner backdrop-blur-sm dark:bg-white/5">
-          <Lock className="h-9 w-9 text-muted-foreground" aria-hidden />
+    <div className="relative min-h-[60vh] w-full">
+      {children ? (
+        <div
+          className="pointer-events-none select-none opacity-[0.55] saturate-[0.85]"
+          aria-hidden
+        >
+          {children}
         </div>
-        <div className="space-y-2">
-          <p className="text-xl font-semibold tracking-tight text-foreground">{title}</p>
-          <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">{description}</p>
+      ) : (
+        <div
+          className="absolute inset-0 min-h-[60vh] rounded-xl"
+          aria-hidden
+          style={{
+            background:
+              "radial-gradient(ellipse 80% 60% at 50% 40%, rgba(120, 119, 198, 0.12), transparent), radial-gradient(ellipse 60% 80% at 80% 20%, rgba(99, 102, 241, 0.08), transparent), radial-gradient(ellipse 50% 50% at 20% 80%, rgba(139, 92, 246, 0.06), transparent)",
+          }}
+        />
+      )}
+
+      <div
+        className="absolute inset-0 z-20 flex items-center justify-center rounded-xl p-4 sm:p-6"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="restricted-feature-title"
+        aria-describedby="restricted-feature-desc"
+      >
+        {/* Crystal glass sheet */}
+        <div
+          className="absolute inset-0 rounded-xl border border-white/30 bg-white/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.55)] backdrop-blur-md dark:border-white/10 dark:bg-slate-950/40"
+          aria-hidden
+        />
+        <div
+          className="absolute inset-0 rounded-xl opacity-70"
+          aria-hidden
+          style={{
+            background:
+              "radial-gradient(ellipse 70% 50% at 50% 35%, rgba(255,255,255,0.45), transparent 65%), linear-gradient(180deg, rgba(255,255,255,0.18), rgba(148,163,184,0.08))",
+          }}
+        />
+
+        <div className="relative z-10 flex max-w-md flex-col items-center justify-center gap-5 rounded-2xl border border-white/50 bg-white/55 px-8 py-10 text-center shadow-2xl shadow-slate-900/10 backdrop-blur-xl dark:border-white/15 dark:bg-slate-900/55 dark:shadow-none sm:px-10">
+          <div className="flex h-20 w-20 items-center justify-center rounded-full border border-white/40 bg-white/60 shadow-inner backdrop-blur-sm dark:bg-white/10">
+            <Lock className="h-9 w-9 text-muted-foreground" aria-hidden />
+          </div>
+          <div className="space-y-2">
+            <p
+              id="restricted-feature-title"
+              className="text-xl font-semibold tracking-tight text-foreground"
+            >
+              {title}
+            </p>
+            <p
+              id="restricted-feature-desc"
+              className="max-w-sm text-sm leading-relaxed text-muted-foreground"
+            >
+              {description}
+            </p>
+          </div>
         </div>
       </div>
     </div>
@@ -95,19 +143,19 @@ export function ClientFeatureGate({ children }: { children: React.ReactNode }) {
     if (integrationAccess) {
       return <>{children}</>;
     }
-    return <RestrictedFeatureOverlay />;
+    return <RestrictedFeatureOverlay>{children}</RestrictedFeatureOverlay>;
   }
 
   if (requiredFeature === "affiliate_dashboard") {
     if (userProfile && hasFeature(userProfile, "affiliate_dashboard")) {
       return <>{children}</>;
     }
-    return <RestrictedFeatureOverlay />;
+    return <RestrictedFeatureOverlay>{children}</RestrictedFeatureOverlay>;
   }
 
   if (userProfile && hasFeature(userProfile, requiredFeature)) {
     return <>{children}</>;
   }
 
-  return <RestrictedFeatureOverlay />;
+  return <RestrictedFeatureOverlay>{children}</RestrictedFeatureOverlay>;
 }
