@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from "node:crypto";
 
 const SCRYPT_SALT = "prepcorex-org-connectors-v1";
+const PREFIX = "enc.v1";
 const keyCache = new Map<string, Buffer>();
 
 /** Normalize env secrets (quotes / BOM / newlines from dashboard paste). */
@@ -52,6 +53,27 @@ export function orgConnectorSecretCandidateCount(): number {
   return candidateSecrets().length;
 }
 
+/**
+ * Parse `enc.v1.<iv>.<tag>.<ciphertext>`.
+ * Note: splitting the whole string on "." yields 5 segments because "enc.v1" contains a dot.
+ */
+function parseEncryptedPayload(payload: string): { iv: Buffer; tag: Buffer; data: Buffer } {
+  const raw = String(payload || "").trim();
+  if (!raw.startsWith(`${PREFIX}.`)) {
+    throw new Error("Invalid encrypted secret payload.");
+  }
+  const rest = raw.slice(PREFIX.length + 1);
+  const parts = rest.split(".");
+  if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) {
+    throw new Error("Invalid encrypted secret payload.");
+  }
+  return {
+    iv: Buffer.from(parts[0], "base64url"),
+    tag: Buffer.from(parts[1], "base64url"),
+    data: Buffer.from(parts[2], "base64url"),
+  };
+}
+
 /** Returns `enc.v1.<iv>.<tag>.<ciphertext>` base64url parts. */
 export function encryptOrgSecret(plain: string): string {
   const text = String(plain || "");
@@ -61,7 +83,7 @@ export function encryptOrgSecret(plain: string): string {
   const encrypted = Buffer.concat([cipher.update(text, "utf8"), cipher.final()]);
   const tag = cipher.getAuthTag();
   return [
-    "enc.v1",
+    PREFIX,
     iv.toString("base64url"),
     tag.toString("base64url"),
     encrypted.toString("base64url"),
@@ -69,14 +91,7 @@ export function encryptOrgSecret(plain: string): string {
 }
 
 export function decryptOrgSecret(payload: string): string {
-  const raw = String(payload || "").trim();
-  const parts = raw.split(".");
-  if (parts.length !== 4 || parts[0] !== "enc.v1") {
-    throw new Error("Invalid encrypted secret payload.");
-  }
-  const iv = Buffer.from(parts[1]!, "base64url");
-  const tag = Buffer.from(parts[2]!, "base64url");
-  const data = Buffer.from(parts[3]!, "base64url");
+  const { iv, tag, data } = parseEncryptedPayload(payload);
 
   const secrets = candidateSecrets();
   if (secrets.length === 0) {
@@ -127,5 +142,5 @@ export function tryDecryptOrgSecret(payload: string): string | null {
 }
 
 export function isEncryptedOrgSecret(value: unknown): boolean {
-  return typeof value === "string" && value.startsWith("enc.v1.");
+  return typeof value === "string" && value.startsWith(`${PREFIX}.`);
 }
