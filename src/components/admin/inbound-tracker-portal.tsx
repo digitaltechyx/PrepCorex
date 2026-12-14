@@ -2,7 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/hooks/use-auth";
-import { hasRole } from "@/lib/permissions";
+import {
+  hasFeature,
+  hasRole,
+  isPartnerOrganizationOperator,
+} from "@/lib/permissions";
 import { useRouter } from "next/navigation";
 import type { InboundTrackerEntry, TrackerLabelPhoto } from "@/types";
 import {
@@ -138,7 +142,10 @@ export function InboundTrackerPortal({ mode = "admin" }: InboundTrackerPortalPro
     getInboundTrackerDefaultFilters()
   );
 
-  const isAdmin = hasRole(userProfile, "admin");
+  const isAdmin =
+    hasRole(userProfile, "admin") ||
+    (isPartnerOrganizationOperator(userProfile) &&
+      hasFeature(userProfile, "manage_inventory_admin"));
 
   const setFilter = useCallback(
     <K extends keyof InboundTrackerFilters>(key: K, value: InboundTrackerFilters[K]) => {

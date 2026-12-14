@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminAuth, adminDb } from "@/lib/firebase-admin";
-import { isFullAdminToken, isFullAdminUserDoc } from "@/lib/api-admin-auth";
+import {
+  isFullAdminToken,
+  isFullAdminUserDoc,
+  isPartnerOrgOperatorDoc,
+} from "@/lib/api-admin-auth";
 import {
   isPublicTrackersPinConfigured,
   loadPublicTrackersSettings,
@@ -19,7 +23,10 @@ export async function isFullAdminRequest(request: NextRequest): Promise<boolean>
     if (!uid) return false;
     if (isFullAdminToken(decoded as Record<string, unknown>)) return true;
     const snap = await adminDb().collection("users").doc(uid).get();
-    return snap.exists && isFullAdminUserDoc(snap.data());
+    if (!snap.exists) return false;
+    const data = snap.data();
+    // Platform admin or agency partner operator (admin dashboard trackers).
+    return isFullAdminUserDoc(data) || isPartnerOrgOperatorDoc(data);
   } catch {
     return false;
   }

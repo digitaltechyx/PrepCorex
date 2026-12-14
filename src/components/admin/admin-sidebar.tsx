@@ -123,6 +123,7 @@ const MORE_CHILD_PATHS = [
   "/admin/dashboard/gofo-sandbox",
   "/admin/dashboard/documents",
   "/admin/dashboard/integrations",
+  "/admin/dashboard/quotes",
   "/admin/dashboard/reports",
 ];
 
@@ -311,16 +312,14 @@ export function AdminSidebar() {
       url: "/admin/dashboard/inbound-tracker",
       icon: ArrowDownToLine,
       color: "text-sky-600",
-      requiredFeature: "admin_dashboard" as const,
-      adminOnly: true,
+      requiredFeature: "manage_inventory_admin" as const,
     },
     {
       title: "Outbound Tracker",
       url: "/admin/dashboard/outbound-tracker",
       icon: PackageSearch,
       color: "text-orange-600",
-      requiredFeature: "admin_dashboard" as const,
-      adminOnly: true,
+      requiredFeature: "manage_inventory_admin" as const,
     },
     {
       title: "Public trackers PIN",
@@ -411,7 +410,6 @@ export function AdminSidebar() {
       color: "text-purple-600",
       badge: pendingCommissionAgentsCount > 0 ? pendingCommissionAgentsCount : null,
       requiredFeature: "manage_users" as const,
-      adminOnly: true,
     },
     {
       title: "Reports",
@@ -449,7 +447,24 @@ export function AdminSidebar() {
       url: "/admin/dashboard/integrations",
       icon: Plug,
       color: "text-green-600",
-      requiredFeaturesAnyOf: ["manage_shopify_orders", "manage_ebay_orders", "manage_shipstation_orders", "manage_veeqo_orders", "manage_woocommerce_orders", "manage_tiktok_orders", "manage_etsy_orders", "manage_amazon_orders"] as const satisfies readonly UserFeature[],
+      requiredFeaturesAnyOf: [
+        "integrations",
+        "manage_shopify_orders",
+        "manage_ebay_orders",
+        "manage_shipstation_orders",
+        "manage_veeqo_orders",
+        "manage_woocommerce_orders",
+        "manage_tiktok_orders",
+        "manage_etsy_orders",
+        "manage_amazon_orders",
+      ] as const satisfies readonly UserFeature[],
+    },
+    {
+      title: "Quotes",
+      url: "/admin/dashboard/quotes",
+      icon: FileText,
+      color: "text-lime-700",
+      requiredFeature: "manage_quotes" as const,
     },
     {
       title: "Shopify Orders",

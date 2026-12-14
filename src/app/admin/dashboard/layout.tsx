@@ -10,7 +10,7 @@ import {
   SidebarProvider,
   SidebarInset,
 } from "@/components/ui/sidebar";
-import { canAccessAdminArea, isPlatformStaff } from "@/lib/permissions";
+import { canAccessAdminArea, hasFeature, isPlatformStaff } from "@/lib/permissions";
 import { UserAuditActivityTracker } from "@/components/audit/user-audit-activity-tracker";
 import { LexiFloatingChat } from "@/components/admin/lexi/lexi-floating-chat";
 import { loginPathWithNext } from "@/lib/safe-redirect";
@@ -72,7 +72,9 @@ export default function AdminDashboardLayout({
           </main>
         </SidebarInset>
       </div>
-      {isPlatformStaff(userProfile) ? <LexiFloatingChat /> : null}
+      {isPlatformStaff(userProfile) || hasFeature(userProfile, "lexi_assistant") ? (
+        <LexiFloatingChat />
+      ) : null}
     </SidebarProvider>
   );
 }

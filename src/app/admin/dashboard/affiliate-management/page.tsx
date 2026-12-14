@@ -1,29 +1,42 @@
 "use client";
 
+import { useEffect, useMemo } from "react";
+import { useRouter } from "next/navigation";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Handshake } from "lucide-react";
+import { Handshake, Loader2 } from "lucide-react";
 import { AffiliateManagementDashboard } from "@/components/admin/affiliate-management-dashboard";
 import { useCollection } from "@/hooks/use-collection";
 import { useAuth } from "@/hooks/use-auth";
 import type { UserProfile } from "@/types";
-import { hasRole } from "@/lib/permissions";
-import { useRouter } from "next/navigation";
-import { useEffect } from "react";
-import { Loader2 } from "lucide-react";
+import {
+  hasFeature,
+  hasRole,
+  isPartnerOrganizationOperator,
+} from "@/lib/permissions";
 
 export default function AdminAffiliateManagementPage() {
   const { userProfile, loading } = useAuth();
   const router = useRouter();
   const { data: users, loading: usersLoading } = useCollection<UserProfile>("users");
   const isFullAdmin = hasRole(userProfile, "admin");
+  const isPartnerAdmin =
+    isPartnerOrganizationOperator(userProfile) && hasFeature(userProfile, "manage_users");
+  const canAccess = isFullAdmin || isPartnerAdmin;
+
+  const scopedUsers = useMemo(() => {
+    if (isFullAdmin || !isPartnerAdmin) return users;
+    const orgId = String(userProfile?.organizationId || "").trim();
+    if (!orgId) return [];
+    return users.filter((u) => String(u.organizationId || "").trim() === orgId);
+  }, [users, isFullAdmin, isPartnerAdmin, userProfile?.organizationId]);
 
   useEffect(() => {
-    if (!loading && userProfile && !isFullAdmin) {
+    if (!loading && userProfile && !canAccess) {
       router.replace("/admin/dashboard");
     }
-  }, [loading, userProfile, isFullAdmin, router]);
+  }, [loading, userProfile, canAccess, router]);
 
-  if (loading || usersLoading || !isFullAdmin) {
+  if (loading || usersLoading || !canAccess) {
     return (
       <div className="flex items-center justify-center py-20">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
@@ -51,7 +64,7 @@ export default function AdminAffiliateManagementPage() {
           </div>
         </CardHeader>
         <CardContent className="p-3 sm:p-6">
-          <AffiliateManagementDashboard users={users} />
+          <AffiliateManagementDashboard users={scopedUsers} />
         </CardContent>
       </Card>
     </div>

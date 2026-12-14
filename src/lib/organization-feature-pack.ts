@@ -139,6 +139,16 @@ export function getPartnerOperatorFeaturesForPack(
   if (allowed.has("view_reports")) {
     // Reports UI is client-facing; partner admins inherit via manage_users / inventory.
   }
+  if (allowed.has("manage_quotes")) out.add("manage_quotes");
+  if (allowed.has("integrations")) out.add("integrations");
+  if (allowed.has("lexi_assistant")) out.add("lexi_assistant");
+
+  // Warehouse Ops floor features must land on partner `features` (role=user checks the array).
+  if (pack?.warehouseOpsEnabled !== false) {
+    for (const f of OPS_FEATURES_CONFIG) {
+      if (allowed.has(f.value)) out.add(f.value);
+    }
+  }
 
   for (const [integrationFeature, manageFeature] of Object.entries(INTEGRATION_TO_MANAGE_ORDERS)) {
     if (allowed.has(integrationFeature as UserFeature) || allowed.has(manageFeature)) {

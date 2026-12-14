@@ -1,5 +1,10 @@
 import type { UserFeature, UserProfile, WarehouseDoc } from "@/types";
-import { hasAnyFeature, hasFeature, hasRole } from "@/lib/permissions";
+import {
+  hasAnyFeature,
+  hasFeature,
+  hasRole,
+  isPartnerOrganizationOperator,
+} from "@/lib/permissions";
 
 export const OPS_FEATURES_CONFIG: { value: UserFeature; label: string; description: string }[] = [
   { value: "ops_dashboard", label: "Ops home", description: "Access Warehouse Ops app" },
@@ -77,6 +82,13 @@ export function hasWarehouseOpsAccess(userProfile: UserProfile | null | undefine
   if (hasRole(userProfile, "warehouse_operator") && hasFeature(userProfile, "ops_dashboard")) {
     return true;
   }
+  // Agency partner admins with Warehouse Ops in their pack.
+  if (
+    isPartnerOrganizationOperator(userProfile) &&
+    userProfile.organizationWarehouseOpsEnabled === false
+  ) {
+    return false;
+  }
   return hasAnyFeature(userProfile, "ops_dashboard", ...OPS_MENU_FEATURES);
 }
 
@@ -96,6 +108,13 @@ export function filterWarehousesForOpsUser(
   const active = warehouses.filter((w) => w.active !== false);
   if (!userProfile) return [];
   if (hasRole(userProfile, "admin") || hasRole(userProfile, "sub_admin")) return active;
+  // Partner operators with Ops access can use all active warehouses (org tenancy is host-scoped).
+  if (
+    isPartnerOrganizationOperator(userProfile) &&
+    hasWarehouseOpsAccess(userProfile)
+  ) {
+    return active;
+  }
 
   const allowed = new Set(getAssignedWarehouseIds(userProfile));
   // Supervisors without an explicit list can work any active warehouse (e.g. admin testing floor).
