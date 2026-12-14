@@ -597,7 +597,7 @@ export function DisposeRequestsManagement({
         rejectedAt: Timestamp.now(),
       };
       if (rejectFeedback.trim()) updateData.adminFeedback = rejectFeedback.trim();
-      await updateDoc(requestRef, updateData as Parameters<typeof updateDoc>[1]);
+      await updateDoc(requestRef, updateData as { [key: string]: unknown });
       }
       toast({ title: "Request rejected", description: rejectFeedback.trim() ? "Feedback saved for the user." : "Request rejected." });
       closeDialog();

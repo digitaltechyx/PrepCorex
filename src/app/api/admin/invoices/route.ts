@@ -72,7 +72,7 @@ export async function GET(request: NextRequest) {
       .where("organizationId", "==", orgId)
       .limit(ORG_USER_LIMIT)
       .get();
-    const userIds = usersSnap.docs.map((d) => d.id);
+    const userIds: string[] = usersSnap.docs.map((d) => String(d.id));
     // Partner operators always see their own account too (matches the client user list).
     if (auth.scope === "partner" && !userIds.includes(auth.uid)) userIds.push(auth.uid);
 
@@ -83,7 +83,7 @@ export async function GET(request: NextRequest) {
     for (let i = 0; i < userIds.length; i += 10) {
       const group = userIds.slice(i, i + 10);
       await Promise.all(
-        group.map(async (userId) => {
+        group.map(async (userId: string) => {
           // Same ordering the Invoices page uses for its direct Firestore read.
           const snap = await db
             .collection("users")
