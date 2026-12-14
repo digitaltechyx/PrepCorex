@@ -216,11 +216,27 @@ export function ActivateAccountWizard() {
   };
 
   const validateServices = () => {
-    if (servicesNeeded.length === 0 || !salesVolume) {
+    if (servicesNeeded.length === 0 && !salesVolume.trim()) {
       toast({
         variant: "destructive",
         title: "Services information required",
         description: "Select at least one service and your sales volume.",
+      });
+      return false;
+    }
+    if (servicesNeeded.length === 0) {
+      toast({
+        variant: "destructive",
+        title: "Services information required",
+        description: "Select at least one service.",
+      });
+      return false;
+    }
+    if (!salesVolume.trim()) {
+      toast({
+        variant: "destructive",
+        title: "Sales volume required",
+        description: "Choose your estimated monthly sales volume to continue.",
       });
       return false;
     }
@@ -504,7 +520,9 @@ export function ActivateAccountWizard() {
           <Card className="rounded-2xl border-2 shadow-sm">
             <CardHeader>
               <CardTitle>Services needed</CardTitle>
-              <CardDescription>Select the services you plan to use with Prep Services FBA.</CardDescription>
+              <CardDescription>
+                Select the services you plan to use with {brandName}.
+              </CardDescription>
             </CardHeader>
             <CardContent className="space-y-6">
               <div className="space-y-3">

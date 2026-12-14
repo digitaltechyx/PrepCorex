@@ -115,17 +115,27 @@ export function applyDocumentFavicon(url: string | null | undefined): void {
     "link[rel='apple-touch-icon']",
   ];
   const existing = document.querySelectorAll(selectors.join(","));
-  if (existing.length > 0) {
-    existing.forEach((node) => {
-      (node as HTMLLinkElement).href = href;
-    });
-    return;
+  existing.forEach((node) => {
+    const el = node as HTMLLinkElement;
+    // Drop Next's baked-in /favicon.ico hint so the partner URL wins.
+    if ((el.getAttribute("href") || "").includes("favicon.ico")) {
+      el.remove();
+      return;
+    }
+    el.href = href;
+    el.removeAttribute("sizes");
+  });
+
+  const stillHasIcon = document.querySelector("link[rel='icon'], link[rel='shortcut icon']");
+  if (!stillHasIcon) {
+    const link = document.createElement("link");
+    link.rel = "icon";
+    link.href = href;
+    document.head.appendChild(link);
   }
 
-  const link = document.createElement("link");
-  link.rel = "icon";
-  link.href = href;
-  document.head.appendChild(link);
+  const apple = document.querySelector("link[rel='apple-touch-icon']") as HTMLLinkElement | null;
+  if (apple) apple.href = href;
 }
 
 export function resolveEmailFromName(branding: OrganizationBranding | null | undefined, fallbackName?: string | null): string {
