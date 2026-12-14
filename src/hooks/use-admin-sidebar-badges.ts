@@ -131,6 +131,9 @@ export function useAdminSidebarBadges(
   const [pendingLabelsCount, setPendingLabelsCount] = useState(0);
   const [unfulfilledShopifyOrdersCount, setUnfulfilledShopifyOrdersCount] = useState(0);
   const [unfulfilledEbayOrdersCount, setUnfulfilledEbayOrdersCount] = useState(0);
+  /** Partner API overrides when client `users` list is empty / denied. */
+  const [partnerPendingUsersCount, setPartnerPendingUsersCount] = useState<number | null>(null);
+  const [partnerPendingAgentsCount, setPartnerPendingAgentsCount] = useState<number | null>(null);
 
   const managedUidSet = useMemo(
     () => new Set(managedUsers.map((user) => user.uid).filter((uid): uid is string => Boolean(uid))),
@@ -171,18 +174,17 @@ export function useAdminSidebarBadges(
     return () => document.removeEventListener("visibilitychange", onVis);
   }, []);
 
-  const pendingUsersCount = useMemo(
-    () => managedUsers.filter((user) => user.status === "pending").length,
-    [managedUsers]
-  );
+  const pendingUsersCount = useMemo(() => {
+    if (partnerOrgId && partnerPendingUsersCount != null) return partnerPendingUsersCount;
+    return managedUsers.filter((user) => user.status === "pending").length;
+  }, [managedUsers, partnerOrgId, partnerPendingUsersCount]);
 
-  const pendingCommissionAgentsCount = useMemo(
-    () =>
-      managedUsers.filter(
-        (user) => getUserRoles(user).includes("commission_agent") && user.status === "pending"
-      ).length,
-    [managedUsers]
-  );
+  const pendingCommissionAgentsCount = useMemo(() => {
+    if (partnerOrgId && partnerPendingAgentsCount != null) return partnerPendingAgentsCount;
+    return managedUsers.filter(
+      (user) => getUserRoles(user).includes("commission_agent") && user.status === "pending"
+    ).length;
+  }, [managedUsers, partnerOrgId, partnerPendingAgentsCount]);
 
   const inventoryActionCount = useMemo(
     () => shipmentPendingCount + inventoryPendingCount,
@@ -205,8 +207,71 @@ export function useAdminSidebarBadges(
     ]
   );
 
+  // White-label partners: client collectionGroup listeners fail or return empty when
+  // request docs lack organizationId. Use Admin SDK badge API instead (tab-visible poll).
   useEffect(() => {
-    if (!enabled || !tabVisible) return;
+    if (!enabled || !partnerOrgId || !tabVisible) return;
+
+    let cancelled = false;
+    const PARTNER_BADGE_POLL_MS = 90_000;
+
+    const loadPartnerBadges = async () => {
+      try {
+        const { auth } = await import("@/lib/firebase");
+        const user = auth.currentUser;
+        if (!user) return;
+        const token = await user.getIdToken();
+        const res = await fetch(`/api/admin/sidebar-badges?t=${Date.now()}`, {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: "no-store",
+        });
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as {
+          pendingRequestsCount?: number;
+          pendingInvoicesCount?: number;
+          pendingDocumentRequestsCount?: number;
+          pendingUsersCount?: number;
+          pendingCommissionAgentsCount?: number;
+          unfulfilledShopifyOrdersCount?: number;
+          unfulfilledEbayOrdersCount?: number;
+          pendingLabelsCount?: number;
+        };
+        if (cancelled) return;
+        setPendingRequestsCount(Number(data.pendingRequestsCount) || 0);
+        setPendingInvoicesCount(Number(data.pendingInvoicesCount) || 0);
+        setPendingDocumentRequestsCount(Number(data.pendingDocumentRequestsCount) || 0);
+        setPartnerPendingUsersCount(Number(data.pendingUsersCount) || 0);
+        setPartnerPendingAgentsCount(Number(data.pendingCommissionAgentsCount) || 0);
+        setUnfulfilledShopifyOrdersCount(Number(data.unfulfilledShopifyOrdersCount) || 0);
+        setUnfulfilledEbayOrdersCount(Number(data.unfulfilledEbayOrdersCount) || 0);
+        setPendingLabelsCount(Number(data.pendingLabelsCount) || 0);
+        // Keep shipment/inventory breakdowns aligned for any UI that still reads them.
+        setShipmentPendingCount(0);
+        setInventoryPendingCount(0);
+        setProductReturnsPendingCount(0);
+        setDisposePendingCount(0);
+        setDeletePendingCount(0);
+        setQuarantinePendingCount(0);
+        setLabelRefundPendingCount(0);
+      } catch (e) {
+        console.warn("[AdminSidebarBadges] partner API poll failed", e);
+      }
+    };
+
+    void loadPartnerBadges();
+    const timer = window.setInterval(() => {
+      void loadPartnerBadges();
+    }, PARTNER_BADGE_POLL_MS);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [enabled, tabVisible, partnerOrgId]);
+
+  useEffect(() => {
+    // Platform staff keep realtime collectionGroup listeners.
+    if (!enabled || !tabVisible || partnerOrgId) return;
 
     let cancelled = false;
 
@@ -220,10 +285,7 @@ export function useAdminSidebarBadges(
     };
     recomputePendingRequestsCountRef.current = recomputePendingRequestsCount;
 
-    // Partner admins must constrain collectionGroups by organizationId or rules deny the query.
-    const orgEq = partnerOrgId
-      ? ([where("organizationId", "==", partnerOrgId)] as const)
-      : ([] as const);
+    const orgEq = [] as const;
 
     const shipmentQ = query(
       collectionGroup(db, "shipmentRequests"),
