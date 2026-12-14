@@ -173,8 +173,8 @@ function notificationTabStatus(row: NotificationRow): string {
   if (row.type === "inventory_request") {
     // Partial receive workflow still open.
     if (row.isInboundPartialReceive) return "partial";
-    // Approved, waiting on dock receive.
-    if (row.inboundDisplayStatus === "pending_receive") return "approved";
+    // Approved, waiting on dock receive — keep under Pending so partners see actionable work.
+    if (row.inboundDisplayStatus === "pending_receive") return "pending";
     // Normal/partial receive finished (or legacy complete).
     if (row.inboundDisplayStatus === "complete") return "closed";
     if (row.inboundDisplayStatus === "pending") return "pending";
@@ -432,7 +432,7 @@ function isProcessComplete(row: NotificationRow): boolean {
 }
 
 export default function AdminNotificationsPage() {
-  const { userProfile } = useAuth();
+  const { user, userProfile } = useAuth();
   const { toast } = useToast();
   const {
     managedUsers: users,
@@ -442,6 +442,13 @@ export default function AdminNotificationsPage() {
   } = useManagedUsers();
   // Partner operators = org-scoped sub-admins; use same admin shell gate.
   const canSeeAdminNotifications = canAccessAdminArea(userProfile);
+  const managedUserIdsKey = useMemo(() => {
+    const ids = users
+      .map((u: any) => String(u?.uid || u?.id || "").trim())
+      .filter(Boolean)
+      .sort();
+    return ids.join(",");
+  }, [users]);
 
   const usersById = useMemo(() => {
     const map = new Map<string, UserProfile>();
@@ -561,23 +568,99 @@ export default function AdminNotificationsPage() {
     // Partner org lists load async — wait so per-user fallback has client UIDs.
     if (usersLoading) return;
 
-    const userIds = users
-      .map((u: any) => String(u?.uid || u?.id || ""))
-      .filter((id) => id && id.trim() !== "");
+    const userIds = managedUserIdsKey
+      ? managedUserIdsKey.split(",").filter(Boolean)
+      : users
+          .map((u: any) => String(u?.uid || u?.id || ""))
+          .filter((id) => id && id.trim() !== "");
+
+    let cancelled = false;
 
     const run = async () => {
       setLoading(true);
       try {
+        // White-label partners: Admin SDK list (collectionGroup is blocked by org rules).
+        if (isPartnerOperator) {
+          if (!user) {
+            if (!cancelled) setLoading(false);
+            return;
+          }
+          const token = await user.getIdToken();
+          const res = await fetch("/api/admin/notifications", {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          const data = await res.json().catch(() => ({}));
+          if (cancelled) return;
+          if (!res.ok) {
+            throw new Error(
+              typeof data.error === "string" ? data.error : "Failed to load notifications."
+            );
+          }
+          const apiRows = Array.isArray(data.rows) ? data.rows : [];
+          const ship: NotificationRow[] = [];
+          const inv: NotificationRow[] = [];
+          const ret: NotificationRow[] = [];
+          const dispose: NotificationRow[] = [];
+          for (const raw of apiRows) {
+            const type = String(raw.type || "");
+            const base: NotificationRow = {
+              type: type as NotificationType,
+              id: String(raw.id || ""),
+              userId: String(raw.userId || ""),
+              status: String(raw.status || ""),
+              createdAtMs: Number(raw.createdAtMs || 0),
+              title: String(raw.title || ""),
+              subtitle: raw.subtitle ? String(raw.subtitle) : undefined,
+              inboundLineRequestIds:
+                type === "inventory_request" ? [String(raw.id || "")] : undefined,
+            };
+            if (type === "inventory_request") {
+              const fakeReq = {
+                status: raw.status,
+                fulfillmentStatus: raw.fulfillmentStatus,
+                inventoryType: raw.inventoryType || "product",
+                inboundWorkflowVersion: raw.inboundWorkflowVersion || 2,
+                productName: raw.productName,
+                quantity: raw.quantity,
+                requestedQuantity: raw.quantity,
+              } as InventoryRequest;
+              inv.push(
+                enrichInventoryNotificationRow(
+                  base,
+                  base.userId,
+                  base.id,
+                  fakeReq,
+                  base.createdAtMs
+                )
+              );
+            } else if (type === "shipment_request") {
+              ship.push(base);
+            } else if (type === "product_return") {
+              ret.push(base);
+            } else if (type === "dispose_request") {
+              dispose.push(base);
+            }
+          }
+          setShipmentRequests(ship);
+          setInventoryRequests(inv);
+          setProductReturns(ret);
+          setDisposeRequests(dispose);
+          setDeleteRequests([]);
+          setQuarantineRequests([]);
+          setLabelRefundRequests([]);
+          setLabelWalletTopups([]);
+          setLabelApiFeePayments([]);
+          return;
+        }
+
         let anyFailed = false;
 
         // Load all notification types in parallel so label refunds aren't stuck
         // behind shipments/inventory/returns (previously sequential, felt very slow).
-        // White-label partners skip unscoped collectionGroups (rules deny) → per-user.
         await Promise.all([
         // Shipment Requests
         (async () => {
           try {
-            if (isPartnerOperator) throw new Error("partner_per_user");
             const base = collectionGroup(db, "shipmentRequests");
             const q = query(base);
             const snap = await getDocs(q);
@@ -642,7 +725,6 @@ export default function AdminNotificationsPage() {
         // Inventory Requests — each batch line is its own notification (Pending / Partial / Closed).
         (async () => {
           try {
-            if (isPartnerOperator) throw new Error("partner_per_user");
             const base = collectionGroup(db, "inventoryRequests");
             const q = query(base);
             const snap = await getDocs(q);
@@ -724,7 +806,6 @@ export default function AdminNotificationsPage() {
         // Product Returns
         (async () => {
           try {
-            if (isPartnerOperator) throw new Error("partner_per_user");
             const base = collectionGroup(db, "productReturns");
             const q = query(base);
             const snap = await getDocs(q);
@@ -1055,28 +1136,37 @@ export default function AdminNotificationsPage() {
         }
       } catch (err) {
         console.error("Notifications: Error loading notifications.", err);
-        setShipmentRequests((prev) => prev.length ? prev : []);
-        setInventoryRequests((prev) => prev.length ? prev : []);
-        setProductReturns((prev) => prev.length ? prev : []);
-        setDisposeRequests([]);
-        setDeleteRequests([]);
-        setQuarantineRequests([]);
-        setLabelRefundRequests([]);
-        setLabelWalletTopups([]);
+        if (!cancelled) {
+          setShipmentRequests((prev) => (prev.length ? prev : []));
+          setInventoryRequests((prev) => (prev.length ? prev : []));
+          setProductReturns((prev) => (prev.length ? prev : []));
+          setDisposeRequests([]);
+          setDeleteRequests([]);
+          setQuarantineRequests([]);
+          setLabelRefundRequests([]);
+          setLabelWalletTopups([]);
+          toast({
+            variant: "destructive",
+            title: "Notifications",
+            description: err instanceof Error ? err.message : "Failed to load notifications.",
+          });
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
 
-    run();
+    void run();
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    userProfile,
-    users,
-    managedUserIds,
+    user,
+    managedUserIdsKey,
     usersLoading,
     isPartnerOperator,
-    toast,
+    canSeeAdminNotifications,
     notificationsRefreshKey,
   ]);
 

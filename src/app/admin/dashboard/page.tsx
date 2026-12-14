@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useManagedUsers } from "@/hooks/use-managed-users";
 import type { UserProfile } from "@/types";
 import { useAuth } from "@/hooks/use-auth";
+import { useOrganization } from "@/hooks/use-organization";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Users,
@@ -237,6 +238,9 @@ const initialChartData = { trend: [] as Array<{ label: string; shipped: number; 
 
 export default function AdminDashboardPage() {
   const { user: firebaseUser, userProfile: adminUser } = useAuth();
+  const { isMaster } = useOrganization();
+  // White-label partners use Firebase Storage (not OneDrive / Google Drive connectors).
+  const showExternalDriveConnectors = isMaster;
   const { managedUsers: users, managedUserIds, loading: usersLoading } = useManagedUsers();
 
   const [dateRangeFrom, setDateRangeFrom] = useState<Date | undefined>();
@@ -322,7 +326,11 @@ export default function AdminDashboardPage() {
   }, []);
 
   useEffect(() => {
-    if (!firebaseUser) return;
+    if (!showExternalDriveConnectors || !firebaseUser) {
+      setGoogleDriveChecking(false);
+      setGoogleDriveConnected(false);
+      return;
+    }
     let cancelled = false;
     const check = async () => {
       try {
@@ -353,9 +361,14 @@ export default function AdminDashboardPage() {
       cancelled = true;
       window.removeEventListener("message", onMessage);
     };
-  }, [firebaseUser]);
+  }, [firebaseUser, showExternalDriveConnectors]);
 
   useEffect(() => {
+    if (!showExternalDriveConnectors) {
+      setOneDriveChecking(false);
+      setOneDriveConnected(false);
+      return;
+    }
     let cancelled = false;
     fetch("/api/onedrive/token")
       .then((res) => {
@@ -369,7 +382,7 @@ export default function AdminDashboardPage() {
         if (!cancelled) setOneDriveChecking(false);
       });
     return () => { cancelled = true; };
-  }, []);
+  }, [showExternalDriveConnectors]);
 
   const [chartData, setChartData] = useState<{
     trend: Array<{ label: string; shipped: number; added: number; returns: number; disposed: number }>;
@@ -801,7 +814,12 @@ export default function AdminDashboardPage() {
             </div>
           </CardHeader>
             <CardContent className={cn(cardPad, "pt-0")}>
-              <div className="grid gap-3 sm:gap-4 md:grid-cols-3">
+              <div
+                className={cn(
+                  "grid gap-3 sm:gap-4",
+                  showExternalDriveConnectors ? "md:grid-cols-3" : "md:grid-cols-2"
+                )}
+              >
                 <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3 sm:p-4">
                   <p className="text-xs uppercase tracking-wide text-slate-500">Order Integrations</p>
                   {integrationLoading ? (
@@ -822,6 +840,8 @@ export default function AdminDashboardPage() {
                     </>
                   )}
                 </div>
+                {showExternalDriveConnectors ? (
+                  <>
                 <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3 sm:p-4">
                   <p className="text-xs uppercase tracking-wide text-slate-500">Label Storage (OneDrive)</p>
                   <p className="text-xs text-slate-500">Labels uploaded in Outbound Shipment are stored here</p>
@@ -969,6 +989,22 @@ export default function AdminDashboardPage() {
                     </div>
                   )}
                 </div>
+                  </>
+                ) : (
+                  <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3 sm:p-4">
+                    <p className="flex items-center gap-1.5 text-xs uppercase tracking-wide text-slate-500">
+                      <Cloud className="h-3.5 w-3.5" />
+                      Media Storage (Firebase)
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      Labels, warehouse camera clips, and inbound evidence use Firebase Storage for this white-label org — no OneDrive or Google Drive connect needed.
+                    </p>
+                    <p className="flex items-center gap-2 text-sm font-medium text-emerald-600">
+                      <CheckCircle className="h-4 w-4" />
+                      Active
+                    </p>
+                  </div>
+                )}
               </div>
           </CardContent>
         </Card>

@@ -312,12 +312,9 @@ service cloud.firestore {
     }
 
     match /users/{userId}/inventory/{itemId} {
-      allow read: if isSelf(userId) || isAdminOrSubAdmin() || isWarehouseOperator();
-      allow read: if canPartnerManageUser(userId);
-      allow create, update: if isSelf(userId) || isAdminOrSubAdmin() || isWarehouseOperator();
-      allow create, update: if canPartnerManageUser(userId);
-      allow delete: if isSelf(userId) || isAdminOrSubAdmin();
-      allow delete: if canPartnerManageUser(userId);
+      allow read: if canActOnUserData(userId);
+      allow create, update: if canActOnUserData(userId);
+      allow delete: if canActOnUserData(userId);
     }
 
     // ---- ALL USER SUBCOLLECTIONS ----
