@@ -48,6 +48,7 @@ import {
   ChevronDown,
   MoreHorizontal,
   LockKeyhole,
+  Lock,
   FlaskConical,
   Building2,
 } from "lucide-react";
@@ -142,6 +143,8 @@ type AdminMenuItem = {
   isInventoryRoot?: boolean;
   isMarketplaceOrdersRoot?: boolean;
   isMoreRoot?: boolean;
+  /** Pack / feature not granted — show lock; page gate shows Restricted. */
+  restricted?: boolean;
 };
 
 function isOperationsChildPath(pathname: string | null): boolean {
@@ -537,39 +540,75 @@ export function AdminSidebar() {
     },
   ];
 
-  // Filter menu items based on user's role and features
-  const menuItems = allMenuItems.filter((item) => {
-    if ((item as { warehouseOpsEntry?: boolean }).warehouseOpsEntry) {
-      return isPlatformStaff(userProfile) || hasWarehouseOpsAccess(userProfile);
-    }
-    // Not part of white-label: trackers, affiliate management, quotes stay PrepCorex-only.
-    const platformStaffOnly = (item as { platformStaffOnly?: boolean }).platformStaffOnly;
-    if (platformStaffOnly && isPartnerOp && !isPlatformStaff(userProfile)) return false;
+  // Filter menu items based on user's role and features.
+  // Partners: keep pack-toggleable pages visible (locked) when Super Admin unchecks them.
+  const menuItems = allMenuItems
+    .filter((item) => {
+      if ((item as { warehouseOpsEntry?: boolean }).warehouseOpsEntry) {
+        if (isPartnerOp && !isPlatformStaff(userProfile)) return true;
+        return isPlatformStaff(userProfile) || hasWarehouseOpsAccess(userProfile);
+      }
+      // Not part of white-label: trackers, affiliate management, quotes stay PrepCorex-only.
+      const platformStaffOnly = (item as { platformStaffOnly?: boolean }).platformStaffOnly;
+      if (platformStaffOnly && isPartnerOp && !isPlatformStaff(userProfile)) return false;
 
-    const adminOnly = (item as { adminOnly?: boolean }).adminOnly;
-    // Platform-only surfaces stay on PrepCorex staff (not partner operators).
-    if (adminOnly) return hasRole(userProfile, "admin");
+      const adminOnly = (item as { adminOnly?: boolean }).adminOnly;
+      // Platform-only surfaces stay on PrepCorex staff (not partner operators).
+      if (adminOnly) return hasRole(userProfile, "admin");
 
-    const partnerOnly = (item as { partnerOnly?: boolean }).partnerOnly;
-    // Partner owners/admins/staff always see Organization settings (SMTP, branding, Stripe).
-    if (partnerOnly) return isPartnerOp;
+      const partnerOnly = (item as { partnerOnly?: boolean }).partnerOnly;
+      // Partner owners/admins/staff always see Organization settings (SMTP, branding, Stripe).
+      if (partnerOnly) return isPartnerOp;
 
-    const anyOf = (item as { requiredFeaturesAnyOf?: readonly UserFeature[] }).requiredFeaturesAnyOf;
-    const passesFeature = () => {
-      if (anyOf?.length) return anyOf.some((f) => hasFeature(userProfile, f));
-      return hasFeature(userProfile, (item as { requiredFeature: UserFeature }).requiredFeature);
-    };
+      const anyOf = (item as { requiredFeaturesAnyOf?: readonly UserFeature[] }).requiredFeaturesAnyOf;
+      const passesFeature = () => {
+        if (anyOf?.length) return anyOf.some((f) => hasFeature(userProfile, f));
+        const rf = (item as { requiredFeature?: UserFeature }).requiredFeature;
+        if (!rf) return true;
+        return hasFeature(userProfile, rf);
+      };
 
-    // Full platform admin sees everything (non-adminOnly already passed).
-    if (hasRole(userProfile, "admin")) return true;
+      // Full platform admin sees everything (non-adminOnly already passed).
+      if (hasRole(userProfile, "admin")) return true;
 
-    // Sub-admins, partner operators, and feature-gated staff: require explicit features.
-    if (hasRole(userProfile, "sub_admin") || isPartnerOp) {
+      // Partners: show the page in the sidebar even when the pack feature is off.
+      if (isPartnerOp) return true;
+
+      // Sub-admins and feature-gated staff: require explicit features.
+      if (hasRole(userProfile, "sub_admin")) {
+        return passesFeature();
+      }
+
       return passesFeature();
-    }
-
-    return passesFeature();
-  });
+    })
+    .map((item) => {
+      if (!isPartnerOp) return { ...item, restricted: false };
+      if ((item as { partnerOnly?: boolean }).partnerOnly) {
+        return { ...item, restricted: false };
+      }
+      if ((item as { warehouseOpsEntry?: boolean }).warehouseOpsEntry) {
+        return {
+          ...item,
+          restricted: !(isPlatformStaff(userProfile) || hasWarehouseOpsAccess(userProfile)),
+        };
+      }
+      const anyOf = (item as { requiredFeaturesAnyOf?: readonly UserFeature[] }).requiredFeaturesAnyOf;
+      let allowed = true;
+      if (anyOf?.length) {
+        allowed = anyOf.some((f) => hasFeature(userProfile, f));
+      } else if ((item as { requiredFeature?: UserFeature }).requiredFeature) {
+        allowed = hasFeature(
+          userProfile,
+          (item as { requiredFeature: UserFeature }).requiredFeature
+        );
+      }
+      return {
+        ...item,
+        restricted: !allowed,
+        // Hide count badges on locked items so they do not look actionable.
+        badge: !allowed ? null : item.badge,
+      };
+    });
 
   // Partner operators stay in admin shell — hide client/affiliate cross-links.
   const hasUserRole = hasRole(userProfile, "user") && !isPartnerOp;
@@ -686,6 +725,9 @@ export function AdminSidebar() {
     );
     const byUrl = new Map(flatItems.map((item) => [item.url, item]));
 
+    const allRestricted = (items: AdminMenuItem[]) =>
+      items.length > 0 && items.every((c) => Boolean(c.restricted));
+
     const inventoryRootItem: AdminMenuItem | null =
       inventoryNestedItems.length > 0
         ? {
@@ -695,6 +737,7 @@ export function AdminSidebar() {
             color: "text-violet-600",
             badge: inventoryCombinedBadge,
             isInventoryRoot: true,
+            restricted: allRestricted(inventoryNestedItems),
           }
         : null;
 
@@ -707,6 +750,7 @@ export function AdminSidebar() {
             color: "text-emerald-600",
             badge: marketplaceOrdersCombinedBadge,
             isMarketplaceOrdersRoot: true,
+            restricted: allRestricted(marketplaceOrdersNestedItems),
           }
         : null;
 
@@ -718,6 +762,7 @@ export function AdminSidebar() {
             icon: Warehouse,
             color: "text-orange-600",
             isOperationsRoot: true,
+            restricted: allRestricted(operationsNestedItems),
           }
         : null;
 
@@ -730,6 +775,7 @@ export function AdminSidebar() {
             color: "text-green-600",
             badge: usersAccessCombinedBadge,
             isUsersAccessRoot: true,
+            restricted: allRestricted(usersAccessNestedItems),
           }
         : null;
 
@@ -742,6 +788,7 @@ export function AdminSidebar() {
             color: "text-slate-700",
             badge: moreCombinedBadge,
             isMoreRoot: true,
+            restricted: allRestricted(moreNestedItems),
           }
         : null;
 
@@ -963,6 +1010,12 @@ export function AdminSidebar() {
                                   inventoryActive && "font-semibold"
                                 )}
                               />
+                              {item.restricted ? (
+                                <Lock
+                                  className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70"
+                                  aria-label="Restricted"
+                                />
+                              ) : null}
                               {item.badge !== null && item.badge !== undefined && (
                                 <NavMenuCountBadge
                                   count={item.badge}
@@ -1012,6 +1065,12 @@ export function AdminSidebar() {
                                         )}
                                       />
                                       <NavMenuTruncatedLabel label={nestedItem.title} />
+                                      {nestedItem.restricted ? (
+                                        <Lock
+                                          className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70"
+                                          aria-label="Restricted"
+                                        />
+                                      ) : null}
                                       {nestedItem.badge !== null &&
                                         nestedItem.badge !== undefined && (
                                           <NavMenuCountBadge
@@ -1071,6 +1130,12 @@ export function AdminSidebar() {
                                   marketplaceOrdersActive && "font-semibold"
                                 )}
                               />
+                              {item.restricted ? (
+                                <Lock
+                                  className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70"
+                                  aria-label="Restricted"
+                                />
+                              ) : null}
                               {item.badge !== null && item.badge !== undefined && (
                                 <NavMenuCountBadge
                                   count={item.badge}
@@ -1120,6 +1185,12 @@ export function AdminSidebar() {
                                         )}
                                       />
                                       <NavMenuTruncatedLabel label={nestedItem.title} />
+                                      {nestedItem.restricted ? (
+                                        <Lock
+                                          className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70"
+                                          aria-label="Restricted"
+                                        />
+                                      ) : null}
                                       {nestedItem.badge !== null &&
                                         nestedItem.badge !== undefined && (
                                           <NavMenuCountBadge
@@ -1179,6 +1250,12 @@ export function AdminSidebar() {
                                   moreActive && "font-semibold"
                                 )}
                               />
+                              {item.restricted ? (
+                                <Lock
+                                  className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70"
+                                  aria-label="Restricted"
+                                />
+                              ) : null}
                               {item.badge !== null && item.badge !== undefined && (
                                 <NavMenuCountBadge
                                   count={item.badge}
@@ -1230,6 +1307,12 @@ export function AdminSidebar() {
                                         )}
                                       />
                                       <NavMenuTruncatedLabel label={nestedItem.title} />
+                                      {nestedItem.restricted ? (
+                                        <Lock
+                                          className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70"
+                                          aria-label="Restricted"
+                                        />
+                                      ) : null}
                                       {nestedItem.badge !== null &&
                                         nestedItem.badge !== undefined && (
                                           <NavMenuCountBadge
@@ -1289,6 +1372,12 @@ export function AdminSidebar() {
                                   usersAccessActive && "font-semibold"
                                 )}
                               />
+                              {item.restricted ? (
+                                <Lock
+                                  className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70"
+                                  aria-label="Restricted"
+                                />
+                              ) : null}
                               {item.badge !== null && item.badge !== undefined && (
                                 <NavMenuCountBadge
                                   count={item.badge}
@@ -1338,6 +1427,12 @@ export function AdminSidebar() {
                                         )}
                                       />
                                       <NavMenuTruncatedLabel label={nestedItem.title} />
+                                      {nestedItem.restricted ? (
+                                        <Lock
+                                          className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70"
+                                          aria-label="Restricted"
+                                        />
+                                      ) : null}
                                       {nestedItem.badge !== null &&
                                         nestedItem.badge !== undefined && (
                                           <NavMenuCountBadge
@@ -1399,6 +1494,15 @@ export function AdminSidebar() {
                                   operationsActive ? "text-white" : "text-orange-900 dark:text-orange-100"
                                 )}
                               />
+                              {item.restricted ? (
+                                <Lock
+                                  className={cn(
+                                    "h-3.5 w-3.5 shrink-0",
+                                    operationsActive ? "text-white/80" : "text-muted-foreground/70"
+                                  )}
+                                  aria-label="Restricted"
+                                />
+                              ) : null}
                               <ChevronDown
                                 className={cn(
                                   "h-4 w-4 shrink-0 transition-transform",
@@ -1458,6 +1562,12 @@ export function AdminSidebar() {
                                         )}
                                       />
                                       <NavMenuTruncatedLabel label={nestedItem.title} />
+                                      {nestedItem.restricted ? (
+                                        <Lock
+                                          className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70"
+                                          aria-label="Restricted"
+                                        />
+                                      ) : null}
                                       {nestedWarehouseOps ? (
                                         <span
                                           className={cn(
@@ -1513,6 +1623,12 @@ export function AdminSidebar() {
                             isActive && "font-semibold"
                             )}
                           />
+                          {item.restricted ? (
+                            <Lock
+                              className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70"
+                              aria-label="Restricted"
+                            />
+                          ) : null}
                           {item.badge !== null && item.badge !== undefined && (
                             <NavMenuCountBadge
                               count={item.badge}

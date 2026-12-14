@@ -137,9 +137,8 @@ export function isPlatformStaff(userProfile: UserProfile | null | undefined): bo
 export function canAccessAdminArea(userProfile: UserProfile | null | undefined): boolean {
   if (!userProfile) return false;
   if (isPlatformStaff(userProfile)) return true;
-  if (isPartnerOrganizationOperator(userProfile) && hasFeature(userProfile, "admin_dashboard")) {
-    return true;
-  }
+  // Partner operators enter the admin shell by org role; pack features gate pages inside.
+  if (isPartnerOrganizationOperator(userProfile)) return true;
   return hasFeature(userProfile, "admin_dashboard");
 }
 
@@ -226,17 +225,12 @@ export function hasFeature(userProfile: UserProfile | null | undefined, feature:
   const features = userProfile.features;
   const hasExplicitFeatures = Array.isArray(features) && features.length > 0;
 
-  // Partner operators: pack ceiling is source of truth when features[] lags behind Save & sync.
+  // Partner operators: pack / features[] only — no silent always-on admin menus.
   if (isPartnerOrganizationOperator(userProfile)) {
     if (hasExplicitFeatures && features.includes(feature)) return true;
     const ceiling = userProfile.organizationAllowedFeatures;
     if (Array.isArray(ceiling) && ceiling.includes(feature)) return true;
-    return (
-      feature === "admin_dashboard" ||
-      feature === "manage_users" ||
-      feature === "manage_notifications" ||
-      feature === "manage_inventory_admin"
-    );
+    return false;
   }
 
   if (hasRole(userProfile, "user")) {

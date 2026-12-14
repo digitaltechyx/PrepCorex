@@ -33,12 +33,14 @@ import type {
   UserProfile,
 } from "@/types";
 
-/** Always granted to partner owners/admins/staff (still scoped by Firestore org rules). */
+/**
+ * Minimal shell features for partner operators when the sold pack is empty.
+ * Super Admin pack checkboxes still control Dashboard / Notifications / Inventory etc.;
+ * these are only a last-resort seed so owners can open Organization settings + Users.
+ * Prefer pack-granted features when the pack is non-empty.
+ */
 export const PARTNER_OPERATOR_CORE_FEATURES: UserFeature[] = [
-  "admin_dashboard",
   "manage_users",
-  "manage_notifications",
-  "manage_inventory_admin",
 ];
 
 const ADMIN_FEATURE_SET = new Set<UserFeature>(
@@ -111,7 +113,11 @@ export function getPartnerOperatorFeaturesForPack(
   const allowed = new Set<UserFeature>(
     expandImpliedPackFeatures(pack?.allowedFeatures || [])
   );
-  const out = new Set<UserFeature>(PARTNER_OPERATOR_CORE_FEATURES);
+  // Respect Super Admin pack toggles — do not force Dashboard/Notifications/etc.
+  const out = new Set<UserFeature>();
+  if (allowed.size === 0) {
+    for (const f of PARTNER_OPERATOR_CORE_FEATURES) out.add(f);
+  }
 
   for (const f of ADMIN_FEATURE_SET) {
     if (allowed.has(f)) out.add(f);
@@ -283,11 +289,12 @@ export function clampFeaturesToPack(
   if (pack.warehouseOpsEnabled === false) {
     for (const f of OPS_FEATURE_SET) allowed.delete(f);
   }
-  // Keep partner owner/admin shell features even when the sold pack is client-focused.
-  const core = new Set<UserFeature>(PARTNER_OPERATOR_CORE_FEATURES);
-  const preservedCore = list.filter((f) => core.has(f));
-  if (allowed.size === 0) return uniqueFeatures(preservedCore);
-  return uniqueFeatures([...list.filter((f) => allowed.has(f)), ...preservedCore]);
+  // Empty pack: keep minimal Users access so partners are not locked out of the shell.
+  if (allowed.size === 0) {
+    const core = new Set<UserFeature>(PARTNER_OPERATOR_CORE_FEATURES);
+    return uniqueFeatures(list.filter((f) => core.has(f)));
+  }
+  return uniqueFeatures(list.filter((f) => allowed.has(f)));
 }
 
 export function packCeilingFieldsFromOrganization(org: Organization): {

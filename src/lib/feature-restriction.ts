@@ -9,8 +9,8 @@ export const FEATURE_RESTRICTED_DESCRIPTION =
 
 /**
  * Whether a client nav item should appear.
- * Partner pack ceiling still hides modules that were never sold;
- * ungranted-but-pack-allowed modules stay visible (locked on use).
+ * Pack ceiling: modules Super Admin sold stay visible (locked until partner grants).
+ * Modules never in the pack stay hidden.
  */
 export function isClientNavFeatureVisible(
   user: Pick<

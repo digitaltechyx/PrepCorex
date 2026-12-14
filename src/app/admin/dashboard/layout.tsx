@@ -14,6 +14,7 @@ import { canAccessAdminArea, hasFeature, isPlatformStaff } from "@/lib/permissio
 import { UserAuditActivityTracker } from "@/components/audit/user-audit-activity-tracker";
 import { LexiFloatingChat } from "@/components/admin/lexi/lexi-floating-chat";
 import { PartnerSetupGate } from "@/components/admin/partner-setup-gate";
+import { AdminFeatureGate } from "@/components/admin/admin-feature-gate";
 import { loginPathWithNext } from "@/lib/safe-redirect";
 
 export default function AdminDashboardLayout({
@@ -69,7 +70,7 @@ export default function AdminDashboardLayout({
             <AdminHeader onProfileClick={handleProfileClick} />
             <main className="flex flex-1 flex-col gap-4 sm:gap-6 p-4 sm:p-6 lg:p-8 overflow-auto overflow-x-hidden w-full min-w-0 max-w-full">
               <div className="w-full min-w-0 max-w-full">
-                {children}
+                <AdminFeatureGate>{children}</AdminFeatureGate>
               </div>
             </main>
           </SidebarInset>
