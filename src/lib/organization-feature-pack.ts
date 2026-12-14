@@ -21,7 +21,10 @@ import {
 } from "@/lib/roles-permissions-config";
 import { OPS_FEATURES_CONFIG } from "@/lib/warehouse-ops-permissions";
 import { CSV_IMPORT_FEATURES_CONFIG } from "@/lib/csv-import-permissions";
-import { INTEGRATION_FEATURES_CONFIG } from "@/lib/integration-permissions";
+import {
+  INTEGRATION_FEATURES_CONFIG,
+  INTEGRATION_PLATFORMS,
+} from "@/lib/integration-permissions";
 import type {
   Organization,
   OrganizationFeaturePack,
@@ -35,14 +38,51 @@ export const PARTNER_OPERATOR_CORE_FEATURES: UserFeature[] = [
   "admin_dashboard",
   "manage_users",
   "manage_notifications",
+  "manage_inventory_admin",
 ];
 
 const ADMIN_FEATURE_SET = new Set<UserFeature>(
   ADMIN_FEATURES_CONFIG.map((f) => f.value)
 );
 
+const INTEGRATION_TO_MANAGE_ORDERS: Partial<Record<UserFeature, UserFeature>> = {
+  integration_shopify: "manage_shopify_orders",
+  integration_ebay: "manage_ebay_orders",
+  integration_amazon: "manage_amazon_orders",
+  integration_tiktok: "manage_tiktok_orders",
+  integration_etsy: "manage_etsy_orders",
+  integration_woocommerce: "manage_woocommerce_orders",
+  integration_shipstation: "manage_shipstation_orders",
+  integration_veeqo: "manage_veeqo_orders",
+};
+
 function uniqueFeatures(list: UserFeature[]): UserFeature[] {
   return Array.from(new Set(list));
+}
+
+/**
+ * Expand pack keys so Integrations checkboxes also unlock order pages / admin modules.
+ * Selecting integration_shopify implies view_shopify_orders (+ manage for operators).
+ */
+export function expandImpliedPackFeatures(
+  features: UserFeature[] | null | undefined
+): UserFeature[] {
+  const out = new Set<UserFeature>(Array.isArray(features) ? features : []);
+  let hasAnyIntegration = false;
+  for (const platform of INTEGRATION_PLATFORMS) {
+    if (out.has(platform.integrationFeature) || out.has(platform.ordersFeature)) {
+      hasAnyIntegration = true;
+      out.add(platform.integrationFeature);
+      out.add(platform.ordersFeature);
+    }
+  }
+  if (hasAnyIntegration || out.has("integrations")) {
+    out.add("integrations");
+  }
+  if (out.has("buy_labels") || out.has("upload_labels") || out.has("track_shipment")) {
+    out.add("manage_labels");
+  }
+  return uniqueFeatures(Array.from(out));
 }
 
 /**
@@ -52,7 +92,9 @@ function uniqueFeatures(list: UserFeature[]): UserFeature[] {
 export function getPartnerOperatorFeaturesForPack(
   pack: OrganizationFeaturePack | null | undefined
 ): UserFeature[] {
-  const allowed = new Set<UserFeature>(pack?.allowedFeatures || []);
+  const allowed = new Set<UserFeature>(
+    expandImpliedPackFeatures(pack?.allowedFeatures || [])
+  );
   const out = new Set<UserFeature>(PARTNER_OPERATOR_CORE_FEATURES);
 
   for (const f of ADMIN_FEATURE_SET) {
@@ -74,6 +116,18 @@ export function getPartnerOperatorFeaturesForPack(
   }
   if (allowed.has("disposed_inventory")) {
     out.add("manage_dispose_requests");
+  }
+  if (allowed.has("buy_labels") || allowed.has("upload_labels") || allowed.has("track_shipment")) {
+    out.add("manage_labels");
+  }
+  if (allowed.has("view_reports")) {
+    // Reports UI is client-facing; partner admins inherit via manage_users / inventory.
+  }
+
+  for (const [integrationFeature, manageFeature] of Object.entries(INTEGRATION_TO_MANAGE_ORDERS)) {
+    if (allowed.has(integrationFeature as UserFeature) || allowed.has(manageFeature)) {
+      out.add(manageFeature);
+    }
   }
   if (allowed.has("manage_shopify_orders")) out.add("manage_shopify_orders");
   if (allowed.has("manage_ebay_orders")) out.add("manage_ebay_orders");
@@ -190,7 +244,7 @@ export function clampFeaturesToPack(
 ): UserFeature[] {
   const list = Array.isArray(features) ? features : [];
   if (opts?.isMaster || !pack) return list;
-  const allowed = new Set(pack.allowedFeatures || []);
+  const allowed = new Set(expandImpliedPackFeatures(pack.allowedFeatures || []));
   if (pack.warehouseOpsEnabled === false) {
     for (const f of OPS_FEATURE_SET) allowed.delete(f);
   }
@@ -212,7 +266,7 @@ export function packCeilingFieldsFromOrganization(org: Organization): {
     };
   }
   const pack = org.featurePack || defaultPartnerFeaturePack();
-  let allowed = [...(pack.allowedFeatures || [])];
+  let allowed = expandImpliedPackFeatures(pack.allowedFeatures || []);
   if (pack.warehouseOpsEnabled === false) {
     allowed = allowed.filter((f) => !OPS_FEATURE_SET.has(f));
   }

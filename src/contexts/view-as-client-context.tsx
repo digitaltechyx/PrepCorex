@@ -59,7 +59,7 @@ function buildTargetProfile(uid: string, data: Record<string, unknown>): UserPro
   } as UserProfile;
 }
 
-function isAdminLikeProfile(data: Record<string, unknown> | null | undefined): boolean {
+function isPlatformAdminProfile(data: Record<string, unknown> | null | undefined): boolean {
   if (!data) return false;
   if (data.isAdmin === true || data.admin === true || data.is_admin === true) return true;
   if (data.isSubAdmin === true || data.is_sub_admin === true) return true;
@@ -77,6 +77,12 @@ function isAdminLikeProfile(data: Record<string, unknown> | null | undefined): b
       )
     : [];
   return roles.includes("admin") || roles.includes("sub_admin") || roles.includes("subadmin");
+}
+
+/** Platform staff OR white-label partner owner/admin (can open View as client). */
+function isAdminLikeProfile(data: Record<string, unknown> | null | undefined): boolean {
+  if (isPlatformAdminProfile(data)) return true;
+  return partnerOrgIdFromProfile(data) != null;
 }
 
 function readSessionViewAs(): string {
@@ -98,9 +104,24 @@ function writeSessionViewAs(uid: string | null) {
   }
 }
 
+function partnerOrgIdFromProfile(data: Record<string, unknown> | null | undefined): string | null {
+  if (!data) return null;
+  const orgId = String(data.organizationId || "").trim();
+  const orgRole = String(data.organizationRole || "").trim();
+  if (
+    orgId &&
+    orgId !== "prepcorex" &&
+    (orgRole === "org_owner" || orgRole === "org_admin")
+  ) {
+    return orgId;
+  }
+  return null;
+}
+
 export function ViewAsClientProvider({ children }: { children: ReactNode }) {
   const [adminUser, setAdminUser] = useState<User | null>(null);
   const [adminIsStaff, setAdminIsStaff] = useState(false);
+  const [adminPartnerOrgId, setAdminPartnerOrgId] = useState<string | null>(null);
   const [staffResolved, setStaffResolved] = useState(false);
   const [authReady, setAuthReady] = useState(false);
 
@@ -137,11 +158,14 @@ export function ViewAsClientProvider({ children }: { children: ReactNode }) {
     const unsub = onSnapshot(
       doc(db, "users", adminUser.uid),
       (snap) => {
-        setAdminIsStaff(snap.exists() && isAdminLikeProfile(snap.data() as Record<string, unknown>));
+        const data = snap.exists() ? (snap.data() as Record<string, unknown>) : null;
+        setAdminIsStaff(Boolean(data && isAdminLikeProfile(data)));
+        setAdminPartnerOrgId(partnerOrgIdFromProfile(data));
         setStaffResolved(true);
       },
       () => {
         setAdminIsStaff(false);
+        setAdminPartnerOrgId(null);
         setStaffResolved(true);
       }
     );
@@ -223,11 +247,28 @@ export function ViewAsClientProvider({ children }: { children: ReactNode }) {
           return;
         }
         const data = snap.data() as Record<string, unknown>;
-        if (isAdminLikeProfile(data)) {
+        // Never view-as platform staff or partner operators — clients only.
+        const targetOrgRole = String(data.organizationRole || "").trim();
+        if (
+          isPlatformAdminProfile(data) ||
+          targetOrgRole === "org_owner" ||
+          targetOrgRole === "org_admin" ||
+          targetOrgRole === "org_staff"
+        ) {
           setTargetProfile(null);
           writeSessionViewAs(null);
           setViewAsUid("");
           return;
+        }
+        if (adminPartnerOrgId) {
+          const targetOrg = String(data.organizationId || "").trim();
+          if (!targetOrg || targetOrg !== adminPartnerOrgId) {
+            console.warn("[view-as] target client is not in partner organization");
+            setTargetProfile(null);
+            writeSessionViewAs(null);
+            setViewAsUid("");
+            return;
+          }
         }
         setTargetProfile(buildTargetProfile(viewAsUid, data));
       } catch (e) {
@@ -241,7 +282,7 @@ export function ViewAsClientProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [viewAsUid, canViewAs, staffResolved, adminUser?.uid]);
+  }, [viewAsUid, canViewAs, staffResolved, adminUser?.uid, adminPartnerOrgId]);
 
   const clearViewAs = useCallback(() => {
     writeSessionViewAs(null);

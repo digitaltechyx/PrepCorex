@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireAdmin } from "@/lib/api-admin-auth";
+import { requireAdminOrSameOrgOperator } from "@/lib/api-admin-auth";
 import { getUserAuditTrailForAdmin } from "@/lib/user-audit-trail-server";
 
 export const dynamic = "force-dynamic";
@@ -7,14 +7,13 @@ export const dynamic = "force-dynamic";
 type RouteContext = { params: Promise<{ uid: string }> };
 
 export async function GET(request: NextRequest, context: RouteContext) {
-  const auth = await requireAdmin(request);
-  if (!auth.ok) {
-    return NextResponse.json({ error: auth.error }, { status: auth.status });
-  }
-
   const { uid } = await context.params;
   if (!uid?.trim()) {
     return NextResponse.json({ error: "User id is required." }, { status: 400 });
+  }
+  const auth = await requireAdminOrSameOrgOperator(request, uid.trim());
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
 
   const limitParam = request.nextUrl.searchParams.get("limit");

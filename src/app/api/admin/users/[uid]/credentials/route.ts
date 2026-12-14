@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { FieldValue } from "firebase-admin/firestore";
-import { requireAdmin } from "@/lib/api-admin-auth";
+import { requireAdminOrSameOrgOperator } from "@/lib/api-admin-auth";
 import { adminAuth, adminDb } from "@/lib/firebase-admin";
 import { getAuditRequestMeta } from "@/lib/user-audit-request-meta";
 import { appendUserAuditEvent } from "@/lib/user-audit-trail-server";
@@ -10,15 +10,14 @@ export const dynamic = "force-dynamic";
 type RouteContext = { params: Promise<{ uid: string }> };
 
 export async function POST(request: NextRequest, context: RouteContext) {
-  const auth = await requireAdmin(request);
-  if (!auth.ok) {
-    return NextResponse.json({ error: auth.error }, { status: auth.status });
-  }
-
   const { uid } = await context.params;
   const targetUid = uid?.trim();
   if (!targetUid) {
     return NextResponse.json({ error: "User id is required." }, { status: 400 });
+  }
+  const auth = await requireAdminOrSameOrgOperator(request, targetUid);
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
 
   let body: { email?: string; password?: string };

@@ -860,6 +860,33 @@ export function AddInventoryRequestForm({
       });
       return;
     }
+    // Partner operators can only create under same-organization clients.
+    const actorOrg = String(userProfile?.organizationId || "").trim();
+    const actorOrgRole = String(userProfile?.organizationRole || "").trim();
+    const isPartnerOp =
+      actorOrg.length > 0 &&
+      actorOrg !== "prepcorex" &&
+      (actorOrgRole === "org_owner" ||
+        actorOrgRole === "org_admin" ||
+        actorOrgRole === "org_staff");
+    if (isPartnerOp && targetUserId && targetUserId !== userProfile?.uid) {
+      try {
+        const { getDoc, doc: fsDoc } = await import("firebase/firestore");
+        const targetSnap = await getDoc(fsDoc(db, "users", ownerId));
+        const targetOrg = String(targetSnap.data()?.organizationId || "").trim();
+        if (!targetOrg || targetOrg !== actorOrg) {
+          toast({
+            variant: "destructive",
+            title: "Client not in your organization",
+            description:
+              "Assign this client to your organization (Users → Organizations / assign), then add inventory again.",
+          });
+          return;
+        }
+      } catch {
+        // Fall through — Firestore rules will enforce.
+      }
+    }
     if (isQuickStock) {
       if (values.inventoryType !== "product") {
         toast({
@@ -1270,7 +1297,7 @@ export function AddInventoryRequestForm({
           "Could not upload this photo (storage permission). Try another image or skip the photo.";
       } else if (/permission-denied|Missing or insufficient permissions/i.test(raw)) {
         description =
-          "You do not have permission to create this inventory request for this account. If you are a partner admin, confirm the client belongs to your organization.";
+          "You do not have permission to create this inventory request for this account. If you are a partner admin, open Users → assign this client to your organization (same organizationId), then try again.";
       }
       toast({
         variant: "destructive",

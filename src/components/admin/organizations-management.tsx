@@ -13,6 +13,7 @@ import {
   updateOrganization,
 } from "@/lib/organizations";
 import {
+  expandImpliedPackFeatures,
   PACK_FEATURE_OPTIONS,
   syncOrganizationPackToMembers,
 } from "@/lib/organization-feature-pack";

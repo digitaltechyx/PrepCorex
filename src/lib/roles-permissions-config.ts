@@ -61,6 +61,15 @@ export const CLIENT_FEATURES_CONFIG: { value: UserFeature; label: string; descri
   { value: "quarantine_inventory", label: "Quarantine", description: "Request quarantine, release, or dispose of stock and view quarantined qty" },
   { value: "client_documents", label: "Documents", description: "Access to document requests" },
   { value: "affiliate_dashboard", label: "Affiliate Dashboard", description: "Access affiliate/commission dashboard" },
+  { value: "integrations", label: "Integrations", description: "Client Integrations hub (connect stores)" },
+  { value: "view_shopify_orders", label: "Shopify Orders", description: "Client Shopify orders page" },
+  { value: "view_ebay_orders", label: "eBay Orders", description: "Client eBay orders page" },
+  { value: "view_tiktok_orders", label: "TikTok Shop Orders", description: "Client TikTok Shop orders page" },
+  { value: "view_etsy_orders", label: "Etsy Orders", description: "Client Etsy orders page" },
+  { value: "view_amazon_orders", label: "Amazon Orders", description: "Client Amazon orders page" },
+  { value: "view_shipstation_orders", label: "ShipStation Orders", description: "Client ShipStation orders page" },
+  { value: "view_veeqo_orders", label: "Veeqo Orders", description: "Client Veeqo orders page" },
+  { value: "view_woocommerce_orders", label: "WooCommerce Orders", description: "Client WooCommerce orders page" },
 ];
 
 export const ADMIN_FEATURES_CONFIG: { value: UserFeature; label: string; description: string }[] = [
