@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireAdmin } from "@/lib/api-admin-auth";
+import { requireAdminOrPartnerOperator } from "@/lib/api-admin-auth";
 import { buildAdminDashboardSummary } from "@/lib/admin-dashboard-summary-server";
 
 export const dynamic = "force-dynamic";
@@ -39,7 +39,7 @@ function parseDateParam(value: string | null): Date | undefined {
 }
 
 export async function GET(request: NextRequest) {
-  const auth = await requireAdmin(request);
+  const auth = await requireAdminOrPartnerOperator(request);
   if (!auth.ok) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
@@ -58,6 +58,7 @@ export async function GET(request: NextRequest) {
       topClientsDays: Number.isFinite(topClientsDays) ? topClientsDays : 30,
     };
     const cacheKey = [
+      auth.scope === "partner" ? `partner:${auth.organizationId}` : "platform",
       auth.uid,
       input.from?.toISOString() ?? "all",
       input.to?.toISOString() ?? "all",

@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireAdmin } from "@/lib/api-admin-auth";
+import { requireAdminOrPartnerOperator } from "@/lib/api-admin-auth";
 import { buildAdminDashboardFinanceMetrics } from "@/lib/admin-dashboard-finance-server";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: NextRequest) {
-  const auth = await requireAdmin(request);
+  const auth = await requireAdminOrPartnerOperator(request);
   if (!auth.ok) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
   }

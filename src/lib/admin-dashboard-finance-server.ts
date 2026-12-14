@@ -1,5 +1,6 @@
 import { adminDb } from "@/lib/firebase-admin";
 import { pickInvoiceDateMs } from "@/lib/admin-reports-utils";
+import { isPartnerOrgOperatorDoc } from "@/lib/api-admin-auth";
 import { getSubAdminManagedUserIds } from "@/lib/permissions";
 import type { Invoice, UserProfile } from "@/types";
 
@@ -54,9 +55,45 @@ export async function resolveClientUserIdsForDashboard(callerUid: string): Promi
   userIds: string[];
   nameByUid: Map<string, string>;
 }> {
-  const usersSnap = await adminDb().collection("users").get();
+  const db = adminDb();
+  const callerSnap = await db.collection("users").doc(callerUid).get();
+  const callerData = callerSnap.exists ? callerSnap.data() || null : null;
+  const caller = callerData
+    ? ({ ...(callerData as UserProfile), uid: callerUid } as UserProfile)
+    : undefined;
+
+  // White-label partners: only users in their organization (never whole platform).
+  if (isPartnerOrgOperatorDoc(callerData)) {
+    const orgId = String(callerData?.organizationId || "").trim();
+    const orgSnap = await db
+      .collection("users")
+      .where("organizationId", "==", orgId)
+      .limit(500)
+      .get();
+    const users = orgSnap.docs.map((d) => ({ ...(d.data() as UserProfile), uid: d.id }));
+    const nameByUid = new Map<string, string>();
+    const userIds: string[] = [];
+    for (const u of users) {
+      if (!u.uid) continue;
+      nameByUid.set(u.uid, String(u.name || u.email || "User"));
+      if (u.status === "deleted") continue;
+      const role = String(u.role || "").toLowerCase();
+      if (role === "admin" || role === "sub_admin") continue;
+      // Include org clients + the partner account (own inbound/shipped activity).
+      userIds.push(u.uid);
+    }
+    if (!userIds.includes(callerUid)) userIds.push(callerUid);
+    if (!nameByUid.has(callerUid)) {
+      nameByUid.set(
+        callerUid,
+        String(caller?.name || caller?.email || "User")
+      );
+    }
+    return { userIds, nameByUid };
+  }
+
+  const usersSnap = await db.collection("users").get();
   const users = usersSnap.docs.map((d) => ({ ...(d.data() as UserProfile), uid: d.id }));
-  const caller = users.find((u) => u.uid === callerUid);
   const managedIds = getSubAdminManagedUserIds(caller, users);
 
   const nameByUid = new Map<string, string>();
