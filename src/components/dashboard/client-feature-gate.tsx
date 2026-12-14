@@ -42,10 +42,7 @@ export function RestrictedFeatureOverlay({
   return (
     <div className="relative min-h-[60vh] w-full">
       {children ? (
-        <div
-          className="pointer-events-none select-none opacity-[0.55] saturate-[0.85]"
-          aria-hidden
-        >
+        <div className="pointer-events-none select-none opacity-[0.98]" aria-hidden>
           {children}
         </div>
       ) : (
@@ -54,7 +51,7 @@ export function RestrictedFeatureOverlay({
           aria-hidden
           style={{
             background:
-              "radial-gradient(ellipse 80% 60% at 50% 40%, rgba(120, 119, 198, 0.12), transparent), radial-gradient(ellipse 60% 80% at 80% 20%, rgba(99, 102, 241, 0.08), transparent), radial-gradient(ellipse 50% 50% at 20% 80%, rgba(139, 92, 246, 0.06), transparent)",
+              "radial-gradient(ellipse 80% 60% at 50% 40%, rgba(120, 119, 198, 0.08), transparent), radial-gradient(ellipse 60% 80% at 80% 20%, rgba(99, 102, 241, 0.05), transparent)",
           }}
         />
       )}
@@ -66,22 +63,14 @@ export function RestrictedFeatureOverlay({
         aria-labelledby="restricted-feature-title"
         aria-describedby="restricted-feature-desc"
       >
-        {/* Crystal glass sheet */}
+        {/* Very light veil — page stays ~98% readable; clicks still blocked */}
         <div
-          className="absolute inset-0 rounded-xl border border-white/30 bg-white/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.55)] backdrop-blur-md dark:border-white/10 dark:bg-slate-950/40"
+          className="absolute inset-0 rounded-xl bg-white/[0.02] backdrop-blur-[1px] dark:bg-slate-950/[0.04]"
           aria-hidden
-        />
-        <div
-          className="absolute inset-0 rounded-xl opacity-70"
-          aria-hidden
-          style={{
-            background:
-              "radial-gradient(ellipse 70% 50% at 50% 35%, rgba(255,255,255,0.45), transparent 65%), linear-gradient(180deg, rgba(255,255,255,0.18), rgba(148,163,184,0.08))",
-          }}
         />
 
-        <div className="relative z-10 flex max-w-md flex-col items-center justify-center gap-5 rounded-2xl border border-white/50 bg-white/55 px-8 py-10 text-center shadow-2xl shadow-slate-900/10 backdrop-blur-xl dark:border-white/15 dark:bg-slate-900/55 dark:shadow-none sm:px-10">
-          <div className="flex h-20 w-20 items-center justify-center rounded-full border border-white/40 bg-white/60 shadow-inner backdrop-blur-sm dark:bg-white/10">
+        <div className="relative z-10 flex max-w-md flex-col items-center justify-center gap-5 rounded-2xl border border-white/60 bg-white/80 px-8 py-10 text-center shadow-2xl shadow-slate-900/15 backdrop-blur-md dark:border-white/15 dark:bg-slate-900/80 dark:shadow-none sm:px-10">
+          <div className="flex h-20 w-20 items-center justify-center rounded-full border border-white/50 bg-white/70 shadow-inner dark:bg-white/10">
             <Lock className="h-9 w-9 text-muted-foreground" aria-hidden />
           </div>
           <div className="space-y-2">
