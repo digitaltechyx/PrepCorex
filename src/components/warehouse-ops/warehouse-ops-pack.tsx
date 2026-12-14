@@ -18,6 +18,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useWarehouseOpsLive } from "@/components/warehouse-ops/warehouse-ops-live-provider";
 import { WarehouseMobileCameraRecorder } from "@/components/warehouse-ops/warehouse-mobile-camera-recorder";
 import { linesToWarehouseCameraSummaries } from "@/lib/warehouse-camera-types";
+import { uploadLabelViaApi } from "@/lib/label-upload-client";
 import { useSearchParams } from "next/navigation";
 import { useWarehouseOpsClients } from "@/hooks/use-warehouse-ops-clients";
 import { ScanCameraButton } from "@/components/warehouse-ops/scan-camera-button";
@@ -922,26 +923,15 @@ export function WarehouseOpsPack({ warehouse }: Props) {
 
                                 const urls: string[] = [];
                                 for (const file of files) {
-                                  const formData = new FormData();
-                                  formData.append("file", file);
-                                  formData.append("clientName", safeClientName);
-                                  formData.append("folderPath", folderPath);
-                                  if (file.name) formData.append("fileName", file.name);
-                                  const response = await fetch("/api/onedrive/upload", {
-                                    method: "POST",
-                                    body: formData,
+                                  // Partner orgs → Firebase Storage; PrepCorex master → OneDrive.
+                                  const uploaded = await uploadLabelViaApi({
+                                    file,
+                                    clientName: safeClientName,
+                                    folderPath,
+                                    fileName: file.name,
+                                    clientUserId: order.clientUserId,
                                   });
-                                  const result = await response.json().catch(() => ({}));
-                                  if (!response.ok) {
-                                    throw new Error(
-                                      (result as { error?: string }).error || "Label upload failed."
-                                    );
-                                  }
-                                  const url =
-                                    (result as { webUrl?: string; downloadURL?: string }).webUrl ||
-                                    (result as { downloadURL?: string }).downloadURL;
-                                  if (!url) throw new Error("Label upload failed.");
-                                  urls.push(url);
+                                  urls.push(uploaded.url);
                                 }
                                 await recordFbaLabelUpload({
                                   clientUserId: order.clientUserId,

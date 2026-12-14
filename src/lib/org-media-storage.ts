@@ -91,6 +91,39 @@ export function buildPartnerProofOfDeliveryStoragePath(input: {
   ].join("/");
 }
 
+/** File name safe for Storage object paths; keeps a short extension (unlike safePathSegment). */
+function safeStorageFileName(value: string, fallback = "label"): string {
+  const raw = String(value || "").trim();
+  const dot = raw.lastIndexOf(".");
+  const ext =
+    dot > 0 ? raw.slice(dot + 1).replace(/[^a-z0-9]/gi, "").slice(0, 8).toLowerCase() : "";
+  const base = safePathSegment(dot > 0 ? raw.slice(0, dot) : raw, fallback).slice(0, 60);
+  return ext ? `${base}.${ext}` : base;
+}
+
+/**
+ * Outbound shipping label path (partner orgs only; PrepCorex master keeps OneDrive).
+ * `shipping-labels/{orgId}/{client}/{yyyy}/{mm}/{dd}/{fileName}`
+ */
+export function buildPartnerShippingLabelStoragePath(input: {
+  organizationId: string;
+  clientLabel: string;
+  year: string;
+  month: string;
+  day: string;
+  fileName: string;
+}): string {
+  return [
+    "shipping-labels",
+    safePathSegment(input.organizationId, "org"),
+    safePathSegment(input.clientLabel, "Client"),
+    input.year,
+    input.month,
+    input.day,
+    safeStorageFileName(input.fileName, "label"),
+  ].join("/");
+}
+
 export async function createFirebaseStorageReadStream(
   storagePath: string,
   rangeHeader?: string | null
@@ -141,7 +174,8 @@ export function isPartnerFirebaseStoragePath(path: string | null | undefined): b
   return (
     p.startsWith("warehouse-camera/") ||
     p.startsWith("proof-of-delivery/") ||
-    p.startsWith("inbound-evidence/")
+    p.startsWith("inbound-evidence/") ||
+    p.startsWith("shipping-labels/")
   );
 }
 

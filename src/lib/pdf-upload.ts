@@ -1,4 +1,5 @@
 import { buildGoogleDrivePath, getFolderInfo as getDriveFolderInfo } from "./google-drive";
+import { uploadLabelViaApi } from "./label-upload-client";
 
 /**
  * Get month name from date
@@ -46,17 +47,19 @@ export interface UploadResult {
 }
 
 /**
- * Upload PDF to Google Drive with the specified folder structure
+ * Upload PDF (OneDrive for PrepCorex master, Firebase Storage for white-label partners)
  * 
  * @param file - The PDF file to upload
  * @param clientName - Name of the client/user uploading the file
  * @param onProgress - Optional callback for upload progress
+ * @param options.clientUserId - Owner of the file; lets the server pick partner Firebase Storage vs OneDrive
  * @returns Promise with upload result
  */
 export async function uploadPDF(
   file: File,
   clientName: string,
-  onProgress?: (progress: UploadProgress) => void
+  onProgress?: (progress: UploadProgress) => void,
+  options?: { clientUserId?: string | null }
 ): Promise<UploadResult> {
   try {
     // Validate file type
@@ -79,64 +82,14 @@ export async function uploadPDF(
       });
     }
 
-    const formData = new FormData();
-    formData.append('file', file);
-    formData.append('clientName', clientName);
-    formData.append('folderPath', folderPath);
-
-    const response = await fetch('/api/onedrive/upload', {
-      method: 'POST',
-      body: formData,
+    // Partner orgs → Firebase Storage; PrepCorex master → OneDrive (resolved server-side).
+    const result = await uploadLabelViaApi({
+      file,
+      clientName,
+      folderPath,
+      fileName: file.name,
+      clientUserId: options?.clientUserId,
     });
-
-    if (onProgress) {
-      onProgress({
-        progress: 50,
-        state: "running",
-      });
-    }
-
-    if (!response.ok) {
-      let errorMessage = "Label upload failed.";
-      let errorDetails = '';
-      try {
-        const errorData = await response.json();
-        errorMessage = errorData.error || errorData.details || errorMessage;
-        errorDetails = errorData.details || '';
-        
-        // Combine error message with hint if available
-        if (errorData.hint) {
-          errorMessage = `${errorMessage}\n\n${errorData.hint}`;
-        }
-        
-        // Include details if available and different from error message
-        if (errorDetails && !errorMessage.includes(errorDetails)) {
-          errorDetails = `\n\nDetails: ${errorDetails}`;
-        } else {
-          errorDetails = '';
-        }
-        
-        console.error('Upload error details:', errorData);
-      } catch (e) {
-        const errorText = await response.text();
-        errorMessage = errorText || errorMessage;
-        console.error('Upload error:', errorText);
-      }
-      
-      if (onProgress) {
-        onProgress({
-          progress: 0,
-          state: "error",
-        });
-      }
-      
-      return {
-        success: false,
-        error: errorMessage + errorDetails,
-      };
-    }
-
-    const result = await response.json();
 
     if (onProgress) {
       onProgress({

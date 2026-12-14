@@ -34,6 +34,7 @@ import {
 import { doc, updateDoc, Timestamp, runTransaction } from "firebase/firestore";
 import { restoreClientInventoryForOutboundRequest } from "@/lib/client-inventory-outbound-sync";
 import { db } from "@/lib/firebase";
+import { uploadLabelViaApi } from "@/lib/label-upload-client";
 import {
   Card,
   CardContent,
@@ -730,26 +731,19 @@ export function ShippedTable({
       String(userProfile.name || userProfile.email || userProfile.uid || "client")
         .replace(/[\\/:*?"<>|]/g, "_")
         .trim() || "client";
-    const formData = new FormData();
-    formData.append("file", file);
-    formData.append("clientName", clientName);
-    if (file.name) {
-      formData.append("fileName", file.name);
-    }
     const year = currentDate.getFullYear().toString();
     const month = currentDate.toLocaleString("en-US", { month: "long" });
     const dateStr = currentDate.toISOString().split("T")[0];
-    formData.append("folderPath", `${year}/${month}/${clientName}/${dateStr}`);
 
-    const response = await fetch("/api/onedrive/upload", { method: "POST", body: formData });
-    if (!response.ok) {
-      const errorData = await response.json().catch(() => ({}));
-      throw new Error(errorData.error || "Label upload failed.");
-    }
-    const result = await response.json();
-    const urlToStore = result.webUrl || result.downloadURL;
-    if (!urlToStore) throw new Error("Label upload failed.");
-    return urlToStore;
+    // Partner orgs → Firebase Storage; PrepCorex master → OneDrive (resolved server-side).
+    const uploaded = await uploadLabelViaApi({
+      file,
+      clientName,
+      folderPath: `${year}/${month}/${clientName}/${dateStr}`,
+      fileName: file.name,
+      clientUserId: userProfile.uid,
+    });
+    return uploaded.url;
   };
 
   const handleDirectLabelUpload = async () => {

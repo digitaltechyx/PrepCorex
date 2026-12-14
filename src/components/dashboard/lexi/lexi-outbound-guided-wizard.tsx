@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/hooks/use-auth";
 import { db } from "@/lib/firebase";
+import { uploadLabelViaApi } from "@/lib/label-upload-client";
 import { isIntegrationInventorySource } from "@/lib/integration-inventory-sources";
 import {
   scoreInventoryHintMatch,
@@ -370,20 +371,24 @@ export function LexiOutboundGuidedWizard({
     setUploadingLabels(true);
     try {
       for (const file of labelFiles) {
-        const formData = new FormData();
-        formData.append("file", file);
-        formData.append("clientName", clientName);
-        if (file.name) formData.append("fileName", file.name);
-        formData.append("folderPath", folderPath);
-        const response = await fetch("/api/onedrive/upload", { method: "POST", body: formData });
-        if (!response.ok) {
-          const errorData = (await response.json().catch(() => ({}))) as { error?: string };
-          throw new Error(errorData.error || `Label upload failed for ${file.name}.`);
+        try {
+          // Partner orgs → Firebase Storage; PrepCorex master → OneDrive (resolved server-side).
+          const uploaded = await uploadLabelViaApi({
+            file,
+            clientName,
+            folderPath,
+            fileName: file.name,
+            clientUserId: userId,
+          });
+          urls.push(uploaded.url);
+        } catch (uploadError) {
+          const reason = uploadError instanceof Error ? uploadError.message : "";
+          throw new Error(
+            reason && reason !== "Label upload failed."
+              ? reason
+              : `Label upload failed for ${file.name}.`
+          );
         }
-        const result = (await response.json()) as { webUrl?: string; downloadURL?: string };
-        const url = result.webUrl || result.downloadURL;
-        if (!url) throw new Error(`Label upload failed for ${file.name}.`);
-        urls.push(url);
       }
     } finally {
       setUploadingLabels(false);

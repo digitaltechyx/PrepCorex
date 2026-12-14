@@ -327,7 +327,8 @@ export function PDFUpload({ userId, userName, inventory = [], onUploadSuccess }:
               updated[index] = { ...updated[index], progress: progress.progress };
               return updated;
             });
-          }
+          },
+          { clientUserId: userId }
         );
 
         if (!result.success || !result.storagePath || !result.downloadURL) {

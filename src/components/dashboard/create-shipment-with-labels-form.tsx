@@ -56,7 +56,6 @@ import { OutboundBulkImportDialog } from "@/components/dashboard/outbound-bulk-i
 import { canUseCsvImport, canUseCsvImportOnBehalf } from "@/lib/csv-import-permissions";
 import { Badge } from "@/components/ui/badge";
 import {
-  getCommittedPrepUnitsAgainstInbound,
   isPrepOutboundProductId,
   isSelectablePrepInbound,
   inboundUnitsAvailableForPrep,
@@ -64,7 +63,12 @@ import {
   prepInboundIdsFromShipments,
   prepOutboundProductId,
 } from "@/lib/prep-outbound";
-import { createOutboundRequestWithClientReserve } from "@/lib/client-inventory-outbound-sync";
+import { uploadLabelViaApi } from "@/lib/label-upload-client";
+import {
+  getCommittedPrepUnitsResilient,
+  shouldUseAdminOutboundApi,
+  submitOutboundRequest,
+} from "@/lib/outbound-submit-client";
 import {
   buildClientFefoStockRows,
   fefoLotsForProduct,
@@ -81,7 +85,7 @@ import {
   type BoxSuggestionLine,
 } from "@/lib/box-suggestion";
 import { useRouter } from "next/navigation";
-import { hasFeature } from "@/lib/permissions";
+import { hasFeature, isPartnerOrganizationOperator } from "@/lib/permissions";
 import {
   buildBuyLabelParcelPrefillFromSource,
   saveBuyLabelParcelPrefill,
@@ -295,6 +299,11 @@ export function CreateShipmentWithLabelsForm({
   const ownerDisplayName =
     (targetUserName ?? userProfile?.name ?? "").trim() || "Unknown User";
   const isAdminCreatingForClient = Boolean(targetUserId);
+  const useAdminOutboundApi = shouldUseAdminOutboundApi({
+    actorProfile: userProfile,
+    actorUid: user?.uid,
+    targetUserId,
+  });
   const adminManualUnitPriceKeysRef = useRef<Set<string>>(new Set());
   const [adminPriceOverrideVersion, setAdminPriceOverrideVersion] = useState(0);
 
@@ -859,26 +868,20 @@ export function CreateShipmentWithLabelsForm({
     }
     const currentDate = new Date();
     const clientName = ownerDisplayName;
-    const formData = new FormData();
-    formData.append('file', fileToUpload);
-    formData.append('clientName', clientName);
     const originalName = file.name || fileToUpload.name;
-    if (originalName && originalName !== 'blob') {
-      formData.append('fileName', originalName);
-    }
     const year = currentDate.getFullYear().toString();
     const month = currentDate.toLocaleString('en-US', { month: 'long' });
     const dateStr = currentDate.toISOString().split('T')[0];
-    formData.append('folderPath', `${year}/${month}/${clientName}/${dateStr}`);
 
-    const response = await fetch('/api/onedrive/upload', { method: 'POST', body: formData });
-    if (!response.ok) {
-      const errorData = await response.json().catch(() => ({}));
-      throw new Error(errorData.error || 'Label upload failed.');
-    }
-    const result = await response.json();
-    const urlToStore = result.webUrl || result.downloadURL;
-    if (!urlToStore) throw new Error('Label upload failed.');
+    // Partner orgs → Firebase Storage; PrepCorex master → OneDrive (resolved server-side from ownerId).
+    const uploaded = await uploadLabelViaApi({
+      file: fileToUpload,
+      clientName,
+      folderPath: `${year}/${month}/${clientName}/${dateStr}`,
+      fileName: originalName,
+      clientUserId: ownerId,
+    });
+    const urlToStore = uploaded.url;
 
     setLabelStates(prev => {
       const items = [...(prev[lineKey]?.items ?? [])];
@@ -1141,7 +1144,12 @@ export function CreateShipmentWithLabelsForm({
           const req = inboundById.get(inboundId);
           if (!req) continue;
           const remaining = inboundUnitsAvailableForPrep(req);
-          const alreadyCommitted = await getCommittedPrepUnitsAgainstInbound(ownerId, inboundId);
+          // Partner operators read committed prep units via Admin SDK (browser rules can reject).
+          const alreadyCommitted = await getCommittedPrepUnitsResilient({
+            clientUserId: ownerId,
+            inboundRequestId: inboundId,
+            viaAdminApi: useAdminOutboundApi,
+          });
           const available = Math.max(0, remaining - alreadyCommitted);
           if (entry.units > available) {
             stockErrors.push(
@@ -1336,9 +1344,14 @@ export function CreateShipmentWithLabelsForm({
           if (isQuickShip) {
             requestData.approvalSource = "admin_quick_ship";
           }
-          const created = await createOutboundRequestWithClientReserve({
+          // Partner operators (and non-platform delegates acting for a client) create via
+          // /api/outbound/submit (Admin SDK) so client-side Firestore rules cannot block the
+          // inventory reserve + shipmentRequests transaction.
+          const created = await submitOutboundRequest({
             clientUserId: ownerId,
             requestData: removeUndefined(requestData) as Record<string, unknown>,
+            viaAdminApi: useAdminOutboundApi,
+            allowClientFallback: !isPartnerOrganizationOperator(userProfile),
           });
           createdRequestIds.push(created.requestId);
           totalRequestsCreated += 1;
