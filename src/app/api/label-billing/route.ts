@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { FieldValue } from "firebase-admin/firestore";
 import { adminDb } from "@/lib/firebase-admin";
-import { requireAdmin, verifyBearerToken } from "@/lib/api-admin-auth";
+import {
+  requireAdminOrSameOrgOperator,
+  verifyBearerToken,
+} from "@/lib/api-admin-auth";
 import {
   ensureLabelBillingPeriodRolled,
   adminUpdateLabelBilling,
@@ -32,7 +35,7 @@ export async function GET(request: NextRequest) {
 
     const userId = String(request.nextUrl.searchParams.get("userId") || decoded.uid).trim();
     if (userId !== decoded.uid) {
-      const admin = await requireAdmin(request);
+      const admin = await requireAdminOrSameOrgOperator(request, userId);
       if (!admin.ok) {
         return NextResponse.json({ error: admin.error }, { status: admin.status });
       }
@@ -65,14 +68,9 @@ export async function GET(request: NextRequest) {
   }
 }
 
-/** PATCH — admin update mode/limit/period/reset/adjust/reissue */
+/** PATCH — admin or same-org partner operator update mode/limit/period/reset/adjust/reissue */
 export async function PATCH(request: NextRequest) {
   try {
-    const admin = await requireAdmin(request);
-    if (!admin.ok) {
-      return NextResponse.json({ error: admin.error }, { status: admin.status });
-    }
-
     const body = (await request.json()) as {
       userId?: string;
       mode?: "limit" | "wallet" | "both";
@@ -105,6 +103,11 @@ export async function PATCH(request: NextRequest) {
     const userId = String(body.userId || "").trim();
     if (!userId) {
       return NextResponse.json({ error: "userId is required." }, { status: 400 });
+    }
+
+    const admin = await requireAdminOrSameOrgOperator(request, userId);
+    if (!admin.ok) {
+      return NextResponse.json({ error: admin.error }, { status: admin.status });
     }
 
     const limitAmountCents =

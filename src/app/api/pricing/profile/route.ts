@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminAuth, adminDb } from "@/lib/firebase-admin";
 import {
+  isAdminLikeUserDoc,
+  isPartnerOrgOperatorDoc,
+} from "@/lib/api-admin-auth";
+import {
   DEFAULT_PRICING_PROFILE_ID,
   getPricingProfileCollectionPath,
   getPricingProfileLabel,
@@ -19,20 +23,6 @@ const CATEGORIES: PricingDataCategory[] = [
   "additionalServices",
   "productPrepRates",
 ];
-
-function isAdminUser(data: Record<string, unknown> | undefined): boolean {
-  if (!data) return false;
-  const role = String(data.role || "").trim().toLowerCase();
-  const roles = Array.isArray(data.roles)
-    ? data.roles.map((r) => String(r).trim().toLowerCase())
-    : [];
-  return (
-    role === "admin" ||
-    role === "sub_admin" ||
-    roles.includes("admin") ||
-    roles.includes("sub_admin")
-  );
-}
 
 /** Make Firestore values JSON-safe (Timestamps → ISO, rates → number). */
 function serializeValue(value: unknown): unknown {
@@ -104,20 +94,37 @@ export async function GET(request: NextRequest) {
   }
 
   let callerUid: string;
-  let callerIsAdmin = false;
+  let callerCanManageOthers = false;
+  let callerOrgId = "";
   try {
     const decoded = await adminAuth().verifyIdToken(token);
     callerUid = decoded.uid;
     const callerDoc = await adminDb().collection("users").doc(callerUid).get();
-    callerIsAdmin = isAdminUser(callerDoc.data() as Record<string, unknown> | undefined);
+    const callerData = callerDoc.data() || null;
+    callerOrgId = String(callerData?.organizationId || "").trim();
+    callerCanManageOthers =
+      isAdminLikeUserDoc(callerData) || isPartnerOrgOperatorDoc(callerData);
   } catch {
     return NextResponse.json({ error: "Invalid or expired token" }, { status: 401 });
   }
 
   const requestedUserId =
     request.nextUrl.searchParams.get("userId")?.trim() || callerUid;
-  if (requestedUserId !== callerUid && !callerIsAdmin) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  if (requestedUserId !== callerUid) {
+    if (!callerCanManageOthers) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+    // Partner operators may only load pricing for same-org clients (or self).
+    if (callerOrgId && callerOrgId !== "prepcorex") {
+      const targetSnap = await adminDb().collection("users").doc(requestedUserId).get();
+      const targetOrg = String(targetSnap.data()?.organizationId || "").trim();
+      if (targetOrg !== callerOrgId) {
+        return NextResponse.json(
+          { error: "This client is not in your organization." },
+          { status: 403 }
+        );
+      }
+    }
   }
 
   try {

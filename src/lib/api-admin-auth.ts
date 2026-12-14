@@ -246,6 +246,66 @@ export async function requireAdminOrSameOrgOperator(
   }
 }
 
+/**
+ * Platform admin/sub_admin, or any white-label partner owner/admin/staff.
+ * Use for org-scoped admin APIs that do not take a target userId
+ * (email send, reports, dashboards). Still never elevates partners to platform scope.
+ */
+export async function requireAdminOrPartnerOperator(request: NextRequest) {
+  const header = request.headers.get("authorization") || "";
+  if (!header.startsWith("Bearer ")) {
+    return { ok: false as const, status: 401, error: "Unauthorized" };
+  }
+  const token = header.slice("Bearer ".length).trim();
+  if (!token) {
+    return { ok: false as const, status: 401, error: "Unauthorized" };
+  }
+
+  try {
+    const decoded = await adminAuth().verifyIdToken(token);
+    const uid = decoded?.uid;
+    if (!uid) {
+      return { ok: false as const, status: 401, error: "Unauthorized" };
+    }
+
+    const actorSnap = await adminDb().collection("users").doc(uid).get();
+    const actor = actorSnap.exists ? actorSnap.data() || null : null;
+    const actorName = String(actor?.name || actor?.email || decoded.name || decoded.email || "");
+
+    if (
+      isAdminLikeToken(decoded as Record<string, unknown>) ||
+      isAdminLikeUserDoc(actor)
+    ) {
+      return {
+        ok: true as const,
+        uid,
+        name: actorName,
+        scope: "platform" as const,
+        organizationId: String(actor?.organizationId || "").trim() || null,
+      };
+    }
+
+    if (!isPartnerOrgOperatorDoc(actor)) {
+      return { ok: false as const, status: 403, error: "Forbidden" };
+    }
+
+    const organizationId = String(actor?.organizationId || "").trim();
+    if (!organizationId || organizationId === "prepcorex") {
+      return { ok: false as const, status: 403, error: "Forbidden" };
+    }
+
+    return {
+      ok: true as const,
+      uid,
+      name: actorName,
+      scope: "partner" as const,
+      organizationId,
+    };
+  } catch {
+    return { ok: false as const, status: 401, error: "Unauthorized" };
+  }
+}
+
 export async function verifyBearerToken(request: NextRequest) {
   const header = request.headers.get("authorization") || "";
   if (!header.startsWith("Bearer ")) return null;

@@ -226,6 +226,19 @@ export function hasFeature(userProfile: UserProfile | null | undefined, feature:
   const features = userProfile.features;
   const hasExplicitFeatures = Array.isArray(features) && features.length > 0;
 
+  // Partner operators: pack ceiling is source of truth when features[] lags behind Save & sync.
+  if (isPartnerOrganizationOperator(userProfile)) {
+    if (hasExplicitFeatures && features.includes(feature)) return true;
+    const ceiling = userProfile.organizationAllowedFeatures;
+    if (Array.isArray(ceiling) && ceiling.includes(feature)) return true;
+    return (
+      feature === "admin_dashboard" ||
+      feature === "manage_users" ||
+      feature === "manage_notifications" ||
+      feature === "manage_inventory_admin"
+    );
+  }
+
   if (hasRole(userProfile, "user")) {
     if (!isAccountActivated(userProfile)) return false;
     if (hasExplicitFeatures) {

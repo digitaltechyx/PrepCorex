@@ -136,12 +136,16 @@ export function getPartnerOperatorFeaturesForPack(
   if (allowed.has("buy_labels") || allowed.has("upload_labels") || allowed.has("track_shipment")) {
     out.add("manage_labels");
   }
+  if (allowed.has("buy_labels")) out.add("buy_labels");
+  if (allowed.has("upload_labels")) out.add("upload_labels");
+  if (allowed.has("track_shipment")) out.add("track_shipment");
   if (allowed.has("view_reports")) {
     // Reports UI is client-facing; partner admins inherit via manage_users / inventory.
   }
   if (allowed.has("manage_quotes")) out.add("manage_quotes");
   if (allowed.has("integrations")) out.add("integrations");
   if (allowed.has("lexi_assistant")) out.add("lexi_assistant");
+  if (allowed.has("affiliate_dashboard")) out.add("affiliate_dashboard");
 
   // Warehouse Ops floor features must land on partner `features` (role=user checks the array).
   if (pack?.warehouseOpsEnabled !== false) {
@@ -152,6 +156,7 @@ export function getPartnerOperatorFeaturesForPack(
 
   for (const [integrationFeature, manageFeature] of Object.entries(INTEGRATION_TO_MANAGE_ORDERS)) {
     if (allowed.has(integrationFeature as UserFeature) || allowed.has(manageFeature)) {
+      out.add(integrationFeature as UserFeature);
       out.add(manageFeature);
     }
   }
@@ -164,6 +169,10 @@ export function getPartnerOperatorFeaturesForPack(
   if (allowed.has("manage_etsy_orders")) out.add("manage_etsy_orders");
   if (allowed.has("manage_amazon_orders")) out.add("manage_amazon_orders");
   if (allowed.has("manage_labels")) out.add("manage_labels");
+
+  for (const f of CSV_IMPORT_FEATURES_CONFIG) {
+    if (allowed.has(f.value)) out.add(f.value);
+  }
 
   return uniqueFeatures(Array.from(out));
 }
