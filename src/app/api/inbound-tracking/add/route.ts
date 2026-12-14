@@ -1,33 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { adminAuth } from "@/lib/firebase-admin";
 import { addInboundTracking } from "@/lib/inbound-tracking-service";
+import { assertCanSubmitInboundForUser } from "@/lib/inbound-submit-auth";
 
 export const dynamic = "force-dynamic";
-
-async function verifyCaller(request: NextRequest, targetUserId: string) {
-  const authHeader = request.headers.get("authorization");
-  if (!authHeader?.startsWith("Bearer ")) {
-    return { ok: false as const, status: 401, error: "Unauthorized" };
-  }
-  const token = authHeader.slice(7).trim();
-  try {
-    const decoded = await adminAuth().verifyIdToken(token);
-    if (decoded.uid !== targetUserId) {
-      const { adminDb } = await import("@/lib/firebase-admin");
-      const snap = await adminDb().collection("users").doc(decoded.uid).get();
-      const role = snap.data()?.role;
-      const roles = snap.data()?.roles;
-      const isAdmin =
-        role === "admin" ||
-        role === "sub_admin" ||
-        (Array.isArray(roles) && roles.includes("admin"));
-      if (!isAdmin) return { ok: false as const, status: 403, error: "Forbidden" };
-    }
-    return { ok: true as const, uid: decoded.uid };
-  } catch {
-    return { ok: false as const, status: 401, error: "Invalid token" };
-  }
-}
 
 export async function POST(request: NextRequest) {
   try {
@@ -45,7 +20,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const auth = await verifyCaller(request, userId);
+    const auth = await assertCanSubmitInboundForUser(request, userId);
     if (!auth.ok) {
       return NextResponse.json({ error: auth.error }, { status: auth.status });
     }

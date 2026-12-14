@@ -18,7 +18,10 @@ export function isAdminLikeToken(claims: Record<string, unknown> | undefined): b
   return roles.includes("admin") || roles.includes("sub_admin") || roles.includes("subadmin");
 }
 
-function isPartnerOrgOperatorDoc(data: FirebaseFirestore.DocumentData): boolean {
+export function isPartnerOrgOperatorDoc(
+  data: FirebaseFirestore.DocumentData | null | undefined
+): boolean {
+  if (!data) return false;
   const orgId = String(data.organizationId || "").trim();
   const orgRole = String(data.organizationRole || "").trim();
   return (
@@ -220,12 +223,20 @@ export async function requireAdminOrSameOrgOperator(
     }
     const target = targetSnap.data() || {};
     const targetOrg = String(target.organizationId || "").trim();
-    if (!targetOrg || targetOrg !== actorOrg) {
-      return { ok: false as const, status: 403, error: "Forbidden" };
+    // Always allow partner managers to act on their own account.
+    if (targetId !== uid) {
+      if (!targetOrg || targetOrg !== actorOrg) {
+        return {
+          ok: false as const,
+          status: 403,
+          error:
+            "This client is not in your organization. Assign them to your org, then try again.",
+        };
+      }
     }
 
     // Partners must not manage platform staff accounts even if org ids matched somehow.
-    if (isAdminLikeUserDoc(target)) {
+    if (isAdminLikeUserDoc(target) && targetId !== uid) {
       return { ok: false as const, status: 403, error: "Forbidden" };
     }
 

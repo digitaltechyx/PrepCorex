@@ -1202,14 +1202,49 @@ export function AddInventoryRequestForm({
 
       const isContainerBatch = batchLines.every((line) => line.inventoryType === "container");
 
-      const submitted = await submitInboundBatch({
-        userId: ownerId,
-        userName: ownerName,
-        shipmentType: shipmentType || undefined,
-        loadContents: isContainerBatch ? loadContents || undefined : undefined,
-        productNotes: isContainerBatch ? productNotes.trim() || undefined : undefined,
-        lines: batchLines,
-      });
+      // Admin / partner-admin managing a selected account: write via Admin SDK API
+      // (avoids client Firestore rule edge cases, including managing own account).
+      let submitted: { batchId: string | null; requestIds: string[] };
+      if (targetUserId && user) {
+        const token = await user.getIdToken();
+        const requestIds: string[] = [];
+        for (const line of batchLines) {
+          const res = await fetch("/api/inbound/submit", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              userId: ownerId,
+              userName: ownerName,
+              shipmentType: shipmentType || undefined,
+              loadContents: isContainerBatch ? loadContents || undefined : undefined,
+              productNotes: isContainerBatch ? productNotes.trim() || undefined : undefined,
+              line,
+            }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(
+              typeof data.error === "string" ? data.error : "Failed to submit inventory request."
+            );
+          }
+          if (Array.isArray(data.requestIds)) {
+            requestIds.push(...data.requestIds.map(String));
+          }
+        }
+        submitted = { batchId: null, requestIds };
+      } else {
+        submitted = await submitInboundBatch({
+          userId: ownerId,
+          userName: ownerName,
+          shipmentType: shipmentType || undefined,
+          loadContents: isContainerBatch ? loadContents || undefined : undefined,
+          productNotes: isContainerBatch ? productNotes.trim() || undefined : undefined,
+          lines: batchLines,
+        });
+      }
 
       if (user && submitted.requestIds.length > 0) {
         try {
@@ -1295,9 +1330,11 @@ export function AddInventoryRequestForm({
       } else if (/storage\/unauthorized/i.test(raw)) {
         description =
           "Could not upload this photo (storage permission). Try another image or skip the photo.";
-      } else if (/permission-denied|Missing or insufficient permissions/i.test(raw)) {
+      } else if (/not in your organization|missing organizationId/i.test(raw)) {
+        description = raw;
+      } else if (/permission-denied|Missing or insufficient permissions|Forbidden/i.test(raw)) {
         description =
-          "You do not have permission to create this inventory request for this account. If you are a partner admin, open Users → assign this client to your organization (same organizationId), then try again.";
+          "Could not save this inventory request. If you are a partner admin, make sure this account is in your organization (or select your own user), then try again.";
       }
       toast({
         variant: "destructive",

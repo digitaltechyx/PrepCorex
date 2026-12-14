@@ -54,10 +54,11 @@ export function useManagedUsers() {
   }, [userProfile, users, partnerScoped]);
 
   const managedUsers = useMemo(() => {
+    // Partner admins may manage their own inventory account as well as org clients.
+    if (partnerScoped) return users;
     const excludeSelf = userProfile?.uid
       ? users.filter((u) => u.uid !== userProfile.uid)
       : users;
-    if (partnerScoped) return excludeSelf;
     if (managedUserIds === null) return excludeSelf;
     return excludeSelf.filter((u) => u.uid && managedUserIds.includes(u.uid));
   }, [users, managedUserIds, userProfile?.uid, partnerScoped]);

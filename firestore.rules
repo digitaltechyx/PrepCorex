@@ -41,7 +41,11 @@ service cloud.firestore {
     }
 
     function canPartnerManageUser(userId) {
-      return isPartnerOrgOperator() && userDocBelongsToPartnerOrg(userId);
+      // Partner operators may always manage their own account, plus same-org clients.
+      return isPartnerOrgOperator() && (
+        request.auth.uid == userId ||
+        userDocBelongsToPartnerOrg(userId)
+      );
     }
 
     function partnerUserUpdateKeepsBounds() {
