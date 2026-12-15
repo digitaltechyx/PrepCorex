@@ -41,6 +41,12 @@ function coerceNumber(value: unknown, fallback = 0): number {
 }
 
 export function normalizeShipmentItems(shipment: ShippedItem): NormalizedShipmentItem[] {
+  if (
+    (shipment as { adminClearedLines?: boolean }).adminClearedLines === true &&
+    (!shipment.items || shipment.items.length === 0)
+  ) {
+    return [];
+  }
   if (shipment.items && shipment.items.length > 0) {
     return shipment.items.map((item) => ({
       productId: item.productId,

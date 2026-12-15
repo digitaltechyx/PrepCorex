@@ -10,8 +10,9 @@ export const dynamic = "force-dynamic";
 
 /**
  * POST: Admin correction of a shipped outbound line after dispatch.
- * Body: { userId, shippedId, lineIndex, newInventoryId?, newQuantity?, reason? }
+ * Body: { userId, shippedId, lineIndex, newInventoryId?, newQuantity?, removeLine?, reason? }
  * Adjusts client inventory and shipped (and linked request) metadata.
+ * A quantity change logs only the difference. Removing a line restores those units.
  * Does not change carrier tracking / marketplace fulfillment.
  */
 export async function POST(request: NextRequest) {
@@ -21,18 +22,19 @@ export async function POST(request: NextRequest) {
   const newInventoryId = String(body.newInventoryId || body.inventoryId || "").trim() || null;
   const reason = String(body.reason || "").trim() || null;
   const lineIndex = Math.floor(Number(body.lineIndex ?? 0));
+  const removeLine = body.removeLine === true;
   const newQuantityRaw = body.newQuantity ?? body.shippedQty ?? null;
   const newQuantity =
-    newQuantityRaw == null || newQuantityRaw === ""
+    removeLine || newQuantityRaw == null || newQuantityRaw === ""
       ? null
       : Math.floor(Number(newQuantityRaw));
 
   if (!userId || !shippedId) {
     return NextResponse.json({ error: "userId and shippedId are required." }, { status: 400 });
   }
-  if (!newInventoryId && (newQuantity == null || !Number.isFinite(newQuantity))) {
+  if (!removeLine && !newInventoryId && (newQuantity == null || !Number.isFinite(newQuantity))) {
     return NextResponse.json(
-      { error: "Provide newInventoryId and/or newQuantity." },
+      { error: "Provide newInventoryId and/or newQuantity, or set removeLine." },
       { status: 400 }
     );
   }
@@ -53,8 +55,9 @@ export async function POST(request: NextRequest) {
       ownerUserId: userId,
       shippedId,
       lineIndex,
-      newInventoryId,
+      newInventoryId: removeLine ? null : newInventoryId,
       newQuantity,
+      removeLine,
       actorUid: auth.uid,
       actorName: auth.name || null,
       reason,

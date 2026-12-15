@@ -140,6 +140,145 @@ function isOutboundInventoryChangeLog(log: InventoryChangeLog): boolean {
   );
 }
 
+type AdminShippedCorrectionView = {
+  event: string;
+  qtyChange: number;
+  details: string;
+};
+
+/** Post-dispatch admin edits. Same-product undo+redo pairs fold into one net restore or deduct. */
+function isAdminShippedCorrectionType(eventType: string): boolean {
+  return (
+    eventType === "admin_shipped_correct_credit" ||
+    eventType === "admin_shipped_correct_debit" ||
+    eventType === "admin_shipped_line_removed"
+  );
+}
+
+function adminShippedCorrectionView(log: InventoryChangeLog): AdminShippedCorrectionView | null {
+  const type = String(log.eventType ?? "");
+  if (!isAdminShippedCorrectionType(type)) return null;
+  const change = changeLogQtyDelta(log);
+  const stored = String(log.details ?? "").trim();
+  if (type === "admin_shipped_line_removed") {
+    const units = Math.abs(change);
+    return {
+      event: "Line removed — qty restored",
+      qtyChange: change || units,
+      details:
+        stored ||
+        `Line removed after dispatch. ${units} units restored to inventory.`,
+    };
+  }
+  if (type === "admin_shipped_correct_credit") {
+    const units = Math.abs(change);
+    return {
+      event: "Qty restored",
+      qtyChange: change || units,
+      details: stored || `${units} units restored to inventory.`,
+    };
+  }
+  if (type === "admin_shipped_correct_debit") {
+    const units = Math.abs(change);
+    return {
+      event: "Qty deducted",
+      qtyChange: change || -units,
+      details: stored || `${units} units deducted from inventory.`,
+    };
+  }
+  return null;
+}
+
+/**
+ * Older corrections wrote a full restore and a full deduct for one qty edit.
+ * Fold that pair into the net change so history shows one restore or one deduct.
+ */
+function foldAdminShippedCorrectionPairs(logs: InventoryChangeLog[]): {
+  skipIds: Set<string>;
+  viewById: Map<string, AdminShippedCorrectionView>;
+} {
+  const skipIds = new Set<string>();
+  const viewById = new Map<string, AdminShippedCorrectionView>();
+  const groups = new Map<string, InventoryChangeLog[]>();
+
+  for (const log of logs) {
+    const type = String(log.eventType ?? "");
+    if (type !== "admin_shipped_correct_credit" && type !== "admin_shipped_correct_debit") continue;
+    const id = String(log.id ?? "").trim();
+    if (!id) continue;
+    const shippedId = String(log.shippedId ?? "").trim();
+    const inventoryId = String(log.inventoryId ?? "").trim();
+    if (!shippedId || !inventoryId) continue;
+    const key = `${shippedId}::${inventoryId}`;
+    const list = groups.get(key) ?? [];
+    list.push(log);
+    groups.set(key, list);
+  }
+
+  for (const group of groups.values()) {
+    const credits = group
+      .filter((l) => l.eventType === "admin_shipped_correct_credit")
+      .slice()
+      .sort((a, b) => toTimestamp(a.at) - toTimestamp(b.at));
+    const debits = group
+      .filter((l) => l.eventType === "admin_shipped_correct_debit")
+      .slice()
+      .sort((a, b) => toTimestamp(a.at) - toTimestamp(b.at));
+    const usedDebits = new Set<string>();
+    for (const credit of credits) {
+      const creditId = String(credit.id ?? "");
+      const creditAt = toTimestamp(credit.at);
+      const debit = debits.find((d) => {
+        const debitId = String(d.id ?? "");
+        if (!debitId || usedDebits.has(debitId)) return false;
+        return Math.abs(toTimestamp(d.at) - creditAt) <= 15_000;
+      });
+      if (!debit) continue;
+      const debitId = String(debit.id ?? "");
+      usedDebits.add(debitId);
+      const restored = Math.abs(changeLogQtyDelta(credit));
+      const deducted = Math.abs(changeLogQtyDelta(debit));
+      const net = restored - deducted;
+      skipIds.add(debitId);
+      if (net === 0) {
+        skipIds.add(creditId);
+        continue;
+      }
+      viewById.set(
+        creditId,
+        net > 0
+          ? {
+              event: "Qty restored",
+              qtyChange: net,
+              details: `Shipped units ${restored} → ${deducted}. ${net} units restored to inventory.`,
+            }
+          : {
+              event: "Qty deducted",
+              qtyChange: net,
+              details: `Shipped units ${restored} → ${deducted}. ${Math.abs(net)} units deducted from inventory.`,
+            }
+      );
+    }
+  }
+
+  return { skipIds, viewById };
+}
+
+function adminCorrectionStockDelta(
+  logs: InventoryChangeLog[] | undefined,
+  shippedId: string,
+  item: InventoryItem
+): number {
+  let sum = 0;
+  for (const log of logs ?? []) {
+    if (!isAdminShippedCorrectionType(String(log.eventType ?? ""))) continue;
+    if (String(log.shippedId ?? "").trim() !== shippedId) continue;
+    if (!inventoryChangeLogMatchesItem(log, item)) continue;
+    sum += changeLogQtyDelta(log);
+  }
+  return sum;
+}
+
 function productIdsOnShippedRecord(record: ShippedItem): string[] {
   const ids = new Set<string>();
   if (record.items?.length) {
@@ -1442,11 +1581,16 @@ export function buildInventoryHistory(
     }
   );
 
+  const adminCorrectionPlan = foldAdminShippedCorrectionPairs(sources.inventoryChangeLogs ?? []);
+
   for (const log of sources.inventoryChangeLogs ?? []) {
     if (!inventoryChangeLogMatchesItem(log, item)) {
       continue;
     }
     const logId = log.id ? String(log.id) : "";
+    if (logId && adminCorrectionPlan.skipIds.has(logId)) {
+      continue;
+    }
     if (logId && outboundLifecycle.skipIds.has(logId)) {
       continue;
     }
@@ -1472,7 +1616,13 @@ export function buildInventoryHistory(
       Boolean(reqIdForLabel) && cancelledOutboundRequestIds.has(reqIdForLabel);
     const lifecycleDispatched = Boolean(lifecycleFold) && requestAlreadyDispatched;
 
-    const eventLabel = packDetailsChange
+    const adminCorrection =
+      (logId ? adminCorrectionPlan.viewById.get(logId) : undefined) ??
+      adminShippedCorrectionView(log);
+
+    const eventLabel = adminCorrection
+      ? adminCorrection.event
+      : packDetailsChange
       ? "Pack details change"
       : lifecycleFold
         ? lifecycleFold.cancelled
@@ -1538,6 +1688,7 @@ export function buildInventoryHistory(
     const isProductMerge = log.eventType === "inventory_product_merge";
 
     const details = (() => {
+      if (adminCorrection) return adminCorrection.details;
       if (isProductMerge) {
         return formatProductMergeDetails(log, sources);
       }
@@ -1597,7 +1748,9 @@ export function buildInventoryHistory(
 
     const isPackLayoutOnly = packDetailsChange;
 
-    const historyEventType = lifecycleFold
+    const historyEventType = adminCorrection
+      ? ("edited" as const)
+      : lifecycleFold
       ? lifecycleFold.cancelled
         ? ("restock" as const)
         : lifecycleDispatched
@@ -1627,11 +1780,12 @@ export function buildInventoryHistory(
     }
 
     const isLineEditEvent =
-      !lifecycleFold &&
-      (log.eventType === "outbound_line_reserved" ||
-        log.eventType === "outbound_line_restored" ||
-        log.eventType === "outbound_line_pack_updated" ||
-        log.eventType === "outbound_restored");
+      Boolean(adminCorrection) ||
+      (!lifecycleFold &&
+        (log.eventType === "outbound_line_reserved" ||
+          log.eventType === "outbound_line_restored" ||
+          log.eventType === "outbound_line_pack_updated" ||
+          log.eventType === "outbound_restored"));
     const linkedShipped =
       !isLineEditEvent && log.shippedId != null
         ? sources.shipped.find((s) => s.id === String(log.shippedId).trim())
@@ -1657,8 +1811,9 @@ export function buildInventoryHistory(
             (sources.shipmentRequests ?? []).find((r) => r.id === reqIdForLabel)?.date
           )
         : 0;
-    const changeLogTimestamp =
-      (lifecycleFold?.displayTimestamp && lifecycleFold.displayTimestamp > 0
+    const changeLogTimestamp = adminCorrection
+      ? toTimestamp(log.at)
+      : (lifecycleFold?.displayTimestamp && lifecycleFold.displayTimestamp > 0
         ? lifecycleFold.displayTimestamp
         : 0) ||
       (lifecycleDispatched
@@ -1681,19 +1836,27 @@ export function buildInventoryHistory(
       timestamp: changeLogTimestamp,
       event: eventLabel,
       eventType: historyEventType,
-      qtyBefore: isPackLayoutOnly || lifecycleFold ? null : log.qtyBefore,
-      qtyAfter: isPackLayoutOnly || lifecycleFold ? null : log.qtyAfter,
+      qtyBefore: adminCorrection || isPackLayoutOnly || lifecycleFold ? null : log.qtyBefore,
+      qtyAfter: adminCorrection || isPackLayoutOnly || lifecycleFold ? null : log.qtyAfter,
       qtyChange: isPackLayoutOnly
         ? null
-        : lifecycleFold
-          ? lifecycleFold.netQty
-          : log.qtyChange,
+        : adminCorrection
+          ? adminCorrection.qtyChange
+          : lifecycleFold
+            ? lifecycleFold.netQty
+            : log.qtyChange,
       details,
-      user: isProductMerge
-        ? "System"
-        : isQuarantineChangeLog(log)
-          ? actedBy || "Quarantine"
-          : "Fulfillment",
+      user: adminCorrection
+        ? actedBy ||
+          String(
+            (log as InventoryChangeLog & { correctedByName?: string | null }).correctedByName ?? ""
+          ).trim() ||
+          "Admin"
+        : isProductMerge
+          ? "System"
+          : isQuarantineChangeLog(log)
+            ? actedBy || "Quarantine"
+            : "Fulfillment",
       shipmentRequestId: log.shipmentRequestId ?? null,
       sourceId: log.id ? String(log.id) : undefined,
       outboundLinkKind: lifecycleFold
@@ -1717,6 +1880,7 @@ export function buildInventoryHistory(
     (sources.inventoryChangeLogs ?? [])
       .filter((log) => inventoryChangeLogMatchesItem(log, item))
       .filter((log) => {
+        if (isAdminShippedCorrectionType(String(log.eventType ?? ""))) return false;
         if (
           !isPackDetailsChangeLog(log) &&
           isZeroStockChangeLog(log) &&
@@ -1763,6 +1927,10 @@ export function buildInventoryHistory(
       qtyBefore?: number | null;
       qtyAfter?: number | null;
     }> = [];
+    const correctionDelta = s.id
+      ? adminCorrectionStockDelta(sources.inventoryChangeLogs, String(s.id), item)
+      : 0;
+    let appliedCorrection = false;
     if (s.items?.length) {
       for (const line of s.items) {
         const matchesLine =
@@ -1770,7 +1938,11 @@ export function buildInventoryHistory(
           namesMatch(item, line.productName) ||
           skusMatch(item, line.sku);
         if (!matchesLine) continue;
-        const units = unitsShippedFromLine(line);
+        let units = unitsShippedFromLine(line);
+        if (!appliedCorrection) {
+          units += correctionDelta;
+          appliedCorrection = true;
+        }
         if (units <= 0) continue;
         const snapshot = stockSnapshotFromRemaining(line.remainingQty, units);
         lines.push({
@@ -1782,12 +1954,14 @@ export function buildInventoryHistory(
           qtyAfter: snapshot?.qtyAfter ?? null,
         });
       }
-    } else if (namesMatch(item, s.productName)) {
-      const units = unitsShippedFromLine({
+    } else if (namesMatch(item, s.productName) || productIdsMatch(item, (s as ShippedItem & { productId?: string }).productId)) {
+      let units = unitsShippedFromLine({
         shippedQty: s.shippedQty ?? s.totalUnits,
         boxesShipped: s.boxesShipped ?? s.totalBoxes,
         packOf: s.packOf,
       });
+      units += correctionDelta;
+      appliedCorrection = true;
       if (units > 0) {
         const snapshot = stockSnapshotFromRemaining(s.remainingQty, units);
         lines.push({
@@ -1799,6 +1973,12 @@ export function buildInventoryHistory(
           qtyAfter: snapshot?.qtyAfter ?? null,
         });
       }
+    }
+    if (!appliedCorrection && correctionDelta > 0) {
+      lines.push({
+        name: item.productName,
+        units: correctionDelta,
+      });
     }
 
     const returnDirectShip =

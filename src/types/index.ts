@@ -1418,6 +1418,9 @@ export interface InventoryChangeLog {
     | "shopify_quick_fulfill"
     | "shopify_qf_product_correct_credit"
     | "shopify_qf_product_correct_debit"
+    | "admin_shipped_correct_credit"
+    | "admin_shipped_correct_debit"
+    | "admin_shipped_line_removed"
     | "ebay_quick_fulfill"
     | "inventory_product_merge";
   qtyBefore: number;

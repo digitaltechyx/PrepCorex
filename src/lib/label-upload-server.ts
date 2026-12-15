@@ -10,6 +10,7 @@ import {
 } from "@/lib/org-media-storage";
 import { hasFeature, hasRole } from "@/lib/permissions";
 import type { UserProfile } from "@/types";
+import { uploadLabelToGoogleDrive } from "@/lib/google-drive-label-upload";
 
 const GRAPH_BASE = "https://graph.microsoft.com/v1.0";
 /** OneDrive simple upload (master PrepCorex) — unchanged. */
@@ -19,7 +20,7 @@ export const PARTNER_LABEL_MAX_BYTES = 10 * 1024 * 1024;
 
 export type LabelUploadSuccess = {
   success: true;
-  backend: "onedrive" | "firebase_storage";
+  backend: "onedrive" | "google-drive" | "firebase_storage";
   fileId?: string;
   fileName?: string;
   storagePath: string;
@@ -52,7 +53,45 @@ export function normalizeLabelFileName(
   return fileName;
 }
 
-/** PrepCorex master: Microsoft OneDrive (behavior unchanged from the original route). */
+/** When admin OneDrive is not connected, store the label on admin Google Drive. */
+async function uploadLabelViaGoogleDriveFallback(input: {
+  buffer: Buffer;
+  contentType: string;
+  folderPath: string;
+  fileName: string;
+}): Promise<{ status: number; body: LabelUploadSuccess | LabelUploadFailure }> {
+  try {
+    const uploaded = await uploadLabelToGoogleDrive({
+      buffer: input.buffer,
+      mimeType: input.contentType || "application/octet-stream",
+      fileName: input.fileName,
+      folderPath: input.folderPath,
+    });
+    return {
+      status: 200,
+      body: {
+        success: true,
+        backend: "google-drive",
+        fileId: uploaded.fileId,
+        fileName: uploaded.fileName,
+        storagePath: uploaded.storagePath,
+        downloadURL: uploaded.downloadURL,
+        webUrl: uploaded.webUrl,
+      },
+    };
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : "Google Drive upload failed";
+    console.error("Label Google Drive fallback failed:", error);
+    return {
+      status: 500,
+      body: {
+        error: `OneDrive is not connected, and the Google Drive upload failed. ${message}`,
+      },
+    };
+  }
+}
+
+/** PrepCorex master: Microsoft OneDrive, or Google Drive when OneDrive is not connected. */
 export async function uploadLabelToOneDrive(input: {
   origin: string;
   buffer: Buffer;
@@ -60,6 +99,15 @@ export async function uploadLabelToOneDrive(input: {
   folderPath: string;
   fileName: string;
 }): Promise<{ status: number; body: LabelUploadSuccess | LabelUploadFailure }> {
+  const tokenRes = await fetch(`${input.origin}/api/onedrive/token`);
+  const tokenJson = tokenRes.ok
+    ? ((await tokenRes.json()) as { accessToken?: string })
+    : null;
+  const accessToken = tokenJson?.accessToken;
+  if (!accessToken) {
+    return uploadLabelViaGoogleDriveFallback(input);
+  }
+
   if (input.buffer.length > ONEDRIVE_LABEL_MAX_BYTES) {
     return {
       status: 400,
@@ -68,15 +116,6 @@ export async function uploadLabelToOneDrive(input: {
           "File too large for simple upload (max 4 MB). Use smaller file or implement chunked upload.",
       },
     };
-  }
-
-  const tokenRes = await fetch(`${input.origin}/api/onedrive/token`);
-  if (!tokenRes.ok) {
-    return { status: tokenRes.status || 500, body: { error: "Label upload failed." } };
-  }
-  const { accessToken } = (await tokenRes.json()) as { accessToken?: string };
-  if (!accessToken) {
-    return { status: 500, body: { error: "No access token" } };
   }
 
   const pathForGraph = `${input.folderPath}/${input.fileName}`.replace(/\/+/g, "/");

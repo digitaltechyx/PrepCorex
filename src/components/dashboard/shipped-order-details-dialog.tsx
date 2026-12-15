@@ -50,6 +50,7 @@ export function ShippedOrderDetailsDialog({
 }: Props) {
   const { toast } = useToast();
   const [correctingLineIndex, setCorrectingLineIndex] = useState<number | null>(null);
+  const [removingLineIndex, setRemovingLineIndex] = useState<number | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerSearch, setPickerSearch] = useState("");
   const [selectedInventoryId, setSelectedInventoryId] = useState("");
@@ -59,6 +60,7 @@ export function ShippedOrderDetailsDialog({
   useEffect(() => {
     if (!open) {
       setCorrectingLineIndex(null);
+      setRemovingLineIndex(null);
       setPickerOpen(false);
       setPickerSearch("");
       setSelectedInventoryId("");
@@ -70,14 +72,19 @@ export function ShippedOrderDetailsDialog({
   const selectableInventory = useMemo(() => {
     const list = correction?.inventory || [];
     return list
-      .filter((item) => item.status !== "Out of Stock" || item.quantity > 0)
+      .filter(
+        (item) =>
+          item.id === selectedInventoryId ||
+          item.status !== "Out of Stock" ||
+          item.quantity > 0
+      )
       .sort((a, b) => {
         const aShopify = a.source === "shopify" ? 1 : 0;
         const bShopify = b.source === "shopify" ? 1 : 0;
         if (aShopify !== bShopify) return aShopify - bShopify;
         return a.productName.localeCompare(b.productName);
       });
-  }, [correction?.inventory]);
+  }, [correction?.inventory, selectedInventoryId]);
 
   const filteredInventory = useMemo(() => {
     const q = pickerSearch.trim().toLowerCase();
@@ -93,6 +100,66 @@ export function ShippedOrderDetailsDialog({
 
   const canCorrect = Boolean(allowCorrectWarehouseProduct && correction?.userId && correction.shippedId);
 
+  const postCorrection = async (body: Record<string, unknown>) => {
+    if (!correction) return;
+    setSubmitting(true);
+    try {
+      const token = await correction.getAuthToken();
+      const res = await fetch("/api/admin/shipped/correct-line", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          userId: correction.userId,
+          shippedId: correction.shippedId,
+          ...body,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(typeof data.error === "string" ? data.error : "Correction failed");
+      }
+      const effect = String(data.stockEffect || "");
+      const description =
+        effect === "removed"
+          ? "Line removed. Those units were restored to inventory and recorded in stock history."
+          : effect === "restored"
+            ? "Quantity lowered. The difference was restored to inventory and recorded in stock history."
+            : effect === "deducted"
+              ? "Quantity raised. The difference was deducted from inventory and recorded in stock history."
+              : effect === "swapped"
+                ? "Product changed. The old product was restored and the new product was deducted. Both show in stock history."
+                : "Inventory and this shipped entry were updated. Tracking was left unchanged.";
+      toast({
+        title: effect === "removed" ? "Shipped line removed" : "Shipped line updated",
+        description,
+      });
+      if (Array.isArray(data.syncErrors) && data.syncErrors.length) {
+        toast({
+          variant: "destructive",
+          title: "Updated in PrepCorex; Shopify sync had issues",
+          description: data.syncErrors.slice(0, 2).join("; "),
+        });
+      }
+      setCorrectingLineIndex(null);
+      setRemovingLineIndex(null);
+      setSelectedInventoryId("");
+      setQtyDraft("");
+      onOpenChange(false);
+      correction.onCorrected?.();
+    } catch (error) {
+      toast({
+        variant: "destructive",
+        title: "Could not update shipped line",
+        description: error instanceof Error ? error.message : "Try again.",
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const submitCorrection = async (lineProductId: string | undefined, currentUnits: number) => {
     if (!correction || correctingLineIndex == null) return;
 
@@ -101,7 +168,7 @@ export function ShippedOrderDetailsDialog({
       toast({
         variant: "destructive",
         title: "Invalid quantity",
-        description: "Enter a units quantity of at least 1.",
+        description: "Enter a units quantity of at least 1, or use Remove line.",
       });
       return;
     }
@@ -116,10 +183,7 @@ export function ShippedOrderDetailsDialog({
       return;
     }
 
-    if (
-      nextProductId === String(lineProductId || "").trim() &&
-      nextQty === currentUnits
-    ) {
+    if (nextProductId === String(lineProductId || "").trim() && nextQty === currentUnits) {
       toast({
         variant: "destructive",
         title: "No changes",
@@ -128,53 +192,21 @@ export function ShippedOrderDetailsDialog({
       return;
     }
 
-    setSubmitting(true);
-    try {
-      const token = await correction.getAuthToken();
-      const res = await fetch("/api/admin/shipped/correct-line", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          userId: correction.userId,
-          shippedId: correction.shippedId,
-          lineIndex: correctingLineIndex,
-          newInventoryId: nextProductId,
-          newQuantity: nextQty,
-          reason: "Admin post-dispatch correction",
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(typeof data.error === "string" ? data.error : "Correction failed");
-      }
-      toast({
-        title: "Shipped line corrected",
-        description: "Inventory and this shipped entry were updated. Tracking was left unchanged.",
-      });
-      if (Array.isArray(data.syncErrors) && data.syncErrors.length) {
-        toast({
-          variant: "destructive",
-          title: "Corrected in PrepCorex; Shopify sync had issues",
-          description: data.syncErrors.slice(0, 2).join("; "),
-        });
-      }
-      setCorrectingLineIndex(null);
-      setSelectedInventoryId("");
-      setQtyDraft("");
-      onOpenChange(false);
-      correction.onCorrected?.();
-    } catch (error) {
-      toast({
-        variant: "destructive",
-        title: "Could not correct shipped line",
-        description: error instanceof Error ? error.message : "Try again.",
-      });
-    } finally {
-      setSubmitting(false);
-    }
+    await postCorrection({
+      lineIndex: correctingLineIndex,
+      newInventoryId: nextProductId,
+      newQuantity: nextQty,
+      reason: "Admin updated shipped line after dispatch",
+    });
+  };
+
+  const submitRemove = async (lineIndex: number) => {
+    if (!correction) return;
+    await postCorrection({
+      lineIndex,
+      removeLine: true,
+      reason: "Admin removed shipped line after dispatch",
+    });
   };
 
   return (
@@ -257,6 +289,7 @@ export function ShippedOrderDetailsDialog({
               {details.lines.map((line, index) => {
                 const selected = selectableInventory.find((i) => i.id === selectedInventoryId);
                 const isEditing = correctingLineIndex === index;
+                const isRemoving = removingLineIndex === index;
                 const currentUnits = Math.max(
                   1,
                   Math.floor(Number(line.shippedQty) || Number(line.boxesShipped) || 1)
@@ -309,22 +342,71 @@ export function ShippedOrderDetailsDialog({
 
                         {canCorrect && line.productId ? (
                           <div className="pt-2 border-t border-border/60 space-y-2">
-                            {!isEditing ? (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                className="h-8"
-                                disabled={submitting}
-                                onClick={() => {
-                                  setCorrectingLineIndex(index);
-                                  setSelectedInventoryId(String(line.productId || ""));
-                                  setQtyDraft(String(currentUnits));
-                                  setPickerSearch("");
-                                }}
-                              >
-                                Correct product / qty
-                              </Button>
+                            {isRemoving ? (
+                              <div className="space-y-2 rounded-md border border-destructive/30 bg-destructive/5 p-2">
+                                <p className="text-[11px] text-foreground">
+                                  Remove this line and restore {currentUnits} unit
+                                  {currentUnits === 1 ? "" : "s"} to inventory? Stock history will
+                                  show the restore. Tracking is not changed.
+                                </p>
+                                <div className="flex flex-wrap gap-2">
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="destructive"
+                                    disabled={submitting}
+                                    onClick={() => void submitRemove(index)}
+                                  >
+                                    {submitting ? (
+                                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                                    ) : null}
+                                    Remove line
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    disabled={submitting}
+                                    onClick={() => setRemovingLineIndex(null)}
+                                  >
+                                    Cancel
+                                  </Button>
+                                </div>
+                              </div>
+                            ) : !isEditing ? (
+                              <div className="flex flex-wrap gap-2">
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-8"
+                                  disabled={submitting}
+                                  onClick={() => {
+                                    setRemovingLineIndex(null);
+                                    setCorrectingLineIndex(index);
+                                    setSelectedInventoryId(String(line.productId || ""));
+                                    setQtyDraft(String(currentUnits));
+                                    setPickerSearch("");
+                                  }}
+                                >
+                                  Update qty / product
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-8 text-destructive hover:text-destructive"
+                                  disabled={submitting}
+                                  onClick={() => {
+                                    setCorrectingLineIndex(null);
+                                    setSelectedInventoryId("");
+                                    setQtyDraft("");
+                                    setRemovingLineIndex(index);
+                                  }}
+                                >
+                                  Remove line
+                                </Button>
+                              </div>
                             ) : (
                               <div className="space-y-2">
                                 <div className="space-y-1.5">
@@ -460,8 +542,9 @@ export function ShippedOrderDetailsDialog({
                                   </PopoverContent>
                                 </Popover>
                                 <p className="text-[11px] text-muted-foreground">
-                                  Restores stock for the old product/qty and deducts the corrected
-                                  line. Carrier tracking is not changed.
+                                  Lower qty restores the difference. Higher qty deducts the
+                                  difference. Stock history shows that restore or deduct. Carrier
+                                  tracking is not changed.
                                 </p>
                                 <div className="flex flex-wrap gap-2">
                                   <Button
@@ -475,7 +558,7 @@ export function ShippedOrderDetailsDialog({
                                     {submitting ? (
                                       <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                                     ) : null}
-                                    Apply correction
+                                    Apply update
                                   </Button>
                                   <Button
                                     type="button"

@@ -7,6 +7,8 @@ import type { Firestore } from "firebase-admin/firestore";
 import { FieldValue } from "firebase-admin/firestore";
 import type { ShopifyInventorySyncHint } from "@/lib/shopify-quick-fulfill";
 
+export type ShippedLineStockEffect = "restored" | "deducted" | "swapped" | "removed";
+
 export type CorrectShippedLineResult = {
   shippedId: string;
   lineIndex: number;
@@ -14,6 +16,9 @@ export type CorrectShippedLineResult = {
   newInventoryId: string;
   oldQuantity: number;
   newQuantity: number;
+  removed: boolean;
+  /** How client on-hand changed: net restore, net deduct, product swap, or line removal. */
+  stockEffect: ShippedLineStockEffect;
   shopifySyncHints: ShopifyInventorySyncHint[];
 };
 
@@ -37,8 +42,10 @@ function lineUnits(line: Record<string, unknown>, shippedRoot: Record<string, un
 }
 
 /**
- * Correct product and/or unit qty on an already-shipped line.
- * Restores stock to the old product as needed and deducts from the new/current product.
+ * Correct product and/or unit qty on an already-shipped line, or remove the line.
+ * Same-product qty edits log only the difference (restore or deduct).
+ * A product swap restores the old product and deducts the new one.
+ * Removing a line restores every unit on that line.
  */
 export async function correctShippedLineAfterDispatch(input: {
   db: Firestore;
@@ -47,8 +54,10 @@ export async function correctShippedLineAfterDispatch(input: {
   lineIndex: number;
   /** When set, swap warehouse product on this line. */
   newInventoryId?: string | null;
-  /** When set, change units shipped on this line. */
+  /** When set, change units shipped on this line. Ignored when removeLine is true. */
   newQuantity?: number | null;
+  /** Restore this line's units and drop it from the shipped order. */
+  removeLine?: boolean;
   actorUid: string;
   actorName?: string | null;
   reason?: string | null;
@@ -65,16 +74,17 @@ export async function correctShippedLineAfterDispatch(input: {
     throw new Error("Invalid line index.");
   }
 
-  const wantProduct = String(input.newInventoryId || "").trim() || null;
+  const removeLine = input.removeLine === true;
+  const wantProduct = removeLine ? null : String(input.newInventoryId || "").trim() || null;
   const wantQtyRaw =
-    input.newQuantity == null || !Number.isFinite(Number(input.newQuantity))
+    removeLine || input.newQuantity == null || !Number.isFinite(Number(input.newQuantity))
       ? null
-      : Math.max(0, Math.floor(Number(input.newQuantity)));
-  if (wantProduct == null && wantQtyRaw == null) {
-    throw new Error("Provide a new product and/or a new quantity.");
+      : Math.floor(Number(input.newQuantity));
+  if (!removeLine && wantProduct == null && wantQtyRaw == null) {
+    throw new Error("Provide a new product and/or a new quantity, or remove the line.");
   }
-  if (wantQtyRaw != null && wantQtyRaw < 1) {
-    throw new Error("Quantity must be at least 1. To remove a line, set quantity after restoring stock manually or use recycle.");
+  if (!removeLine && wantQtyRaw != null && wantQtyRaw < 1) {
+    throw new Error("Quantity must be at least 1. Use Remove line to take this product off the shipment.");
   }
 
   const shippedRef = input.db.collection("users").doc(ownerUserId).collection("shipped").doc(shippedId);
@@ -84,6 +94,8 @@ export async function correctShippedLineAfterDispatch(input: {
   let newInventoryId = "";
   let oldQuantity = 0;
   let newQuantity = 0;
+  let removed = false;
+  let stockEffect: ShippedLineStockEffect = "restored";
 
   await input.db.runTransaction(async (tx) => {
     const shippedSnap = await tx.get(shippedRef);
@@ -110,13 +122,17 @@ export async function correctShippedLineAfterDispatch(input: {
     if (!oldInventoryId) throw new Error("Shipped line has no warehouse product id.");
 
     oldQuantity = lineUnits(line, shipped);
-    if (oldQuantity < 1) throw new Error("Shipped line quantity is invalid.");
-
-    newInventoryId = wantProduct || oldInventoryId;
-    newQuantity = wantQtyRaw != null ? wantQtyRaw : oldQuantity;
-
-    if (newInventoryId === oldInventoryId && newQuantity === oldQuantity) {
-      throw new Error("No changes to apply.");
+    if (removeLine) {
+      newInventoryId = oldInventoryId;
+      newQuantity = 0;
+      removed = true;
+    } else {
+      if (oldQuantity < 1) throw new Error("Shipped line quantity is invalid.");
+      newInventoryId = wantProduct || oldInventoryId;
+      newQuantity = wantQtyRaw != null ? wantQtyRaw : oldQuantity;
+      if (newInventoryId === oldInventoryId && newQuantity === oldQuantity) {
+        throw new Error("No changes to apply.");
+      }
     }
 
     const oldInvRef = input.db
@@ -150,23 +166,19 @@ export async function correctShippedLineAfterDispatch(input: {
       : null;
     const reqSnap = reqRef ? await tx.get(reqRef) : null;
 
-    // Inventory deltas:
-    // - Always restore oldQuantity to the old product (undo the mistaken ship).
-    // - Always deduct newQuantity from the target product (re-apply correct ship).
-    // Same product qty-only: net = oldStock + oldQty - newQty
-    const restoreToOld = oldQuantity;
-    const deductFromNew = newQuantity;
-
-    if (newInventoryId === oldInventoryId) {
-      const next = oldStock + restoreToOld - deductFromNew;
-      if (next < 0) {
-        throw new Error(
-          `Not enough stock on ${String(oldData.productName || oldInventoryId)}. Available after restore: ${oldStock + restoreToOld}, needed: ${deductFromNew}.`
-        );
-      }
-    } else if (newStock < deductFromNew) {
+    // Same product: move only the difference.
+    // Product swap: restore the full old line, then deduct the new line.
+    // Remove: restore the full line and drop it.
+    const sameProduct = newInventoryId === oldInventoryId;
+    const netDelta = sameProduct ? oldQuantity - newQuantity : 0;
+    if (sameProduct && !removeLine && netDelta < 0 && oldStock + netDelta < 0) {
       throw new Error(
-        `Not enough stock on ${String(newData.productName || newInventoryId)}. Available: ${newStock}, needed: ${deductFromNew}.`
+        `Not enough stock on ${String(oldData.productName || oldInventoryId)}. On hand: ${oldStock}, extra units needed: ${Math.abs(netDelta)}.`
+      );
+    }
+    if (!sameProduct && newStock < newQuantity) {
+      throw new Error(
+        `Not enough stock on ${String(newData.productName || newInventoryId)}. Available: ${newStock}, needed: ${newQuantity}.`
       );
     }
 
@@ -179,28 +191,127 @@ export async function correctShippedLineAfterDispatch(input: {
     const newRetail =
       newData.retailIdentifier != null ? String(newData.retailIdentifier).trim() || null : null;
     const packOf = Math.max(1, Math.floor(Number(line.packOf) || 1));
-    const nextBoxes = Math.max(1, Math.ceil(newQuantity / packOf));
+    const nextBoxes = newQuantity > 0 ? Math.max(1, Math.ceil(newQuantity / packOf)) : 0;
+    const reasonNote =
+      reason && reason !== "Admin post-dispatch correction" ? ` ${reason}` : "";
 
-    if (newInventoryId === oldInventoryId) {
-      const nextQty = oldStock + restoreToOld - deductFromNew;
+    const pushShopify = (
+      data: Record<string, unknown>,
+      quantity: number
+    ) => {
+      if (data.source === "shopify" && data.shop && data.shopifyVariantId) {
+        shopifySyncHints.push({
+          shop: String(data.shop),
+          shopifyVariantId: String(data.shopifyVariantId),
+          shopifyInventoryItemId: data.shopifyInventoryItemId
+            ? String(data.shopifyInventoryItemId)
+            : undefined,
+          newQuantity: quantity,
+        });
+      }
+    };
+
+    const writeStockLog = (entry: {
+      inventoryId: string;
+      productName: string | null;
+      sku: string | null;
+      eventType:
+        | "admin_shipped_correct_credit"
+        | "admin_shipped_correct_debit"
+        | "admin_shipped_line_removed";
+      qtyBefore: number;
+      qtyAfter: number;
+      qtyChange: number;
+      details: string;
+    }) => {
+      if (!entry.qtyChange) return;
+      const logRef = input.db
+        .collection("users")
+        .doc(ownerUserId)
+        .collection("inventoryChangeLogs")
+        .doc();
+      tx.set(logRef, {
+        inventoryId: entry.inventoryId,
+        productName: entry.productName,
+        sku: entry.sku,
+        eventType: entry.eventType,
+        qtyBefore: entry.qtyBefore,
+        qtyAfter: entry.qtyAfter,
+        qtyChange: entry.qtyChange,
+        shippedId,
+        shipmentRequestId: requestId || null,
+        lineIndex,
+        details: entry.details,
+        correctedBy: input.actorUid,
+        correctedByName: input.actorName || null,
+        actedByName: input.actorName || null,
+        at: now,
+      });
+    };
+
+    let lineRemainingQty = oldStock;
+
+    if (removeLine) {
+      stockEffect = "removed";
+      const qtyAfter = oldStock + oldQuantity;
+      lineRemainingQty = qtyAfter;
+      if (oldQuantity > 0) {
+        tx.update(oldInvRef, {
+          quantity: qtyAfter,
+          status: qtyAfter > 0 ? "In Stock" : "Out of Stock",
+          updatedAt: now,
+        });
+        pushShopify(oldData, qtyAfter);
+        writeStockLog({
+          inventoryId: oldInventoryId,
+          productName: oldProductName,
+          sku: oldSku,
+          eventType: "admin_shipped_line_removed",
+          qtyBefore: oldStock,
+          qtyAfter,
+          qtyChange: oldQuantity,
+          details: `Line removed after dispatch. Shipped units ${oldQuantity} → 0. ${oldQuantity} units restored to inventory.${reasonNote}`,
+        });
+      }
+    } else if (sameProduct) {
+      const qtyAfter = oldStock + netDelta;
+      lineRemainingQty = qtyAfter;
       tx.update(oldInvRef, {
-        quantity: nextQty,
-        status: nextQty > 0 ? "In Stock" : "Out of Stock",
+        quantity: qtyAfter,
+        status: qtyAfter > 0 ? "In Stock" : "Out of Stock",
         updatedAt: now,
       });
-      if (oldData.source === "shopify" && oldData.shop && oldData.shopifyVariantId) {
-        shopifySyncHints.push({
-          shop: String(oldData.shop),
-          shopifyVariantId: String(oldData.shopifyVariantId),
-          shopifyInventoryItemId: oldData.shopifyInventoryItemId
-            ? String(oldData.shopifyInventoryItemId)
-            : undefined,
-          newQuantity: nextQty,
+      pushShopify(oldData, qtyAfter);
+      if (netDelta > 0) {
+        stockEffect = "restored";
+        writeStockLog({
+          inventoryId: oldInventoryId,
+          productName: oldProductName,
+          sku: oldSku,
+          eventType: "admin_shipped_correct_credit",
+          qtyBefore: oldStock,
+          qtyAfter,
+          qtyChange: netDelta,
+          details: `Shipped units ${oldQuantity} → ${newQuantity}. ${netDelta} units restored to inventory.${reasonNote}`,
+        });
+      } else if (netDelta < 0) {
+        stockEffect = "deducted";
+        writeStockLog({
+          inventoryId: oldInventoryId,
+          productName: oldProductName,
+          sku: oldSku,
+          eventType: "admin_shipped_correct_debit",
+          qtyBefore: oldStock,
+          qtyAfter,
+          qtyChange: netDelta,
+          details: `Shipped units ${oldQuantity} → ${newQuantity}. ${Math.abs(netDelta)} units deducted from inventory.${reasonNote}`,
         });
       }
     } else {
-      const restoredOld = oldStock + restoreToOld;
-      const nextNew = newStock - deductFromNew;
+      stockEffect = "swapped";
+      const restoredOld = oldStock + oldQuantity;
+      const nextNew = newStock - newQuantity;
+      lineRemainingQty = nextNew;
       tx.update(oldInvRef, {
         quantity: restoredOld,
         status: restoredOld > 0 ? "In Stock" : "Out of Stock",
@@ -211,63 +322,38 @@ export async function correctShippedLineAfterDispatch(input: {
         status: nextNew > 0 ? "In Stock" : "Out of Stock",
         updatedAt: now,
       });
-      if (oldData.source === "shopify" && oldData.shop && oldData.shopifyVariantId) {
-        shopifySyncHints.push({
-          shop: String(oldData.shop),
-          shopifyVariantId: String(oldData.shopifyVariantId),
-          shopifyInventoryItemId: oldData.shopifyInventoryItemId
-            ? String(oldData.shopifyInventoryItemId)
-            : undefined,
-          newQuantity: restoredOld,
-        });
-      }
-      if (newData.source === "shopify" && newData.shop && newData.shopifyVariantId) {
-        shopifySyncHints.push({
-          shop: String(newData.shop),
-          shopifyVariantId: String(newData.shopifyVariantId),
-          shopifyInventoryItemId: newData.shopifyInventoryItemId
-            ? String(newData.shopifyInventoryItemId)
-            : undefined,
-          newQuantity: nextNew,
-        });
-      }
+      pushShopify(oldData, restoredOld);
+      pushShopify(newData, nextNew);
+      writeStockLog({
+        inventoryId: oldInventoryId,
+        productName: oldProductName,
+        sku: oldSku,
+        eventType: "admin_shipped_correct_credit",
+        qtyBefore: oldStock,
+        qtyAfter: restoredOld,
+        qtyChange: oldQuantity,
+        details: `Moved off this shipment (was ${oldQuantity} units). ${oldQuantity} units restored to inventory.${reasonNote}`,
+      });
+      writeStockLog({
+        inventoryId: newInventoryId,
+        productName: newProductName,
+        sku: newSku,
+        eventType: "admin_shipped_correct_debit",
+        qtyBefore: newStock,
+        qtyAfter: nextNew,
+        qtyChange: -newQuantity,
+        details: `Moved onto this shipment. ${newQuantity} units deducted from inventory.${reasonNote}`,
+      });
     }
 
-    const creditLog = input.db
-      .collection("users")
-      .doc(ownerUserId)
-      .collection("inventoryChangeLogs")
-      .doc();
-    tx.set(creditLog, {
-      inventoryId: oldInventoryId,
-      productName: oldProductName,
-      sku: oldSku,
-      eventType: "admin_shipped_correct_credit",
-      qtyChange: restoreToOld,
-      shippedId,
-      details: `${reason} — restored ${restoreToOld} unit(s) from shipped line`,
-      correctedBy: input.actorUid,
-      correctedByName: input.actorName || null,
-      at: now,
-    });
-
-    const debitLog = input.db
-      .collection("users")
-      .doc(ownerUserId)
-      .collection("inventoryChangeLogs")
-      .doc();
-    tx.set(debitLog, {
-      inventoryId: newInventoryId,
-      productName: newProductName,
-      sku: newSku,
-      eventType: "admin_shipped_correct_debit",
-      qtyChange: -deductFromNew,
-      shippedId,
-      details: `${reason} — deducted ${deductFromNew} unit(s) for corrected shipped line`,
-      correctedBy: input.actorUid,
-      correctedByName: input.actorName || null,
-      at: now,
-    });
+    const unitPrice = Number(line.unitPrice);
+    const explicitTotal = Number(line.totalPrice);
+    let nextTotal: number | null = null;
+    if (!removeLine && oldQuantity > 0 && Number.isFinite(explicitTotal) && explicitTotal > 0) {
+      nextTotal = Math.round(explicitTotal * (newQuantity / oldQuantity) * 100) / 100;
+    } else if (!removeLine && Number.isFinite(unitPrice) && unitPrice > 0) {
+      nextTotal = Math.round(unitPrice * nextBoxes * 100) / 100;
+    }
 
     const nextLine = {
       ...line,
@@ -278,12 +364,11 @@ export async function correctShippedLineAfterDispatch(input: {
       packOf,
       boxesShipped: nextBoxes,
       shippedQty: newQuantity,
-      remainingQty:
-        newInventoryId === oldInventoryId
-          ? oldStock + restoreToOld - deductFromNew
-          : newStock - deductFromNew,
+      remainingQty: lineRemainingQty,
+      ...(nextTotal != null ? { totalPrice: nextTotal } : {}),
     };
-    items[lineIndex] = nextLine;
+    if (removeLine) items.splice(lineIndex, 1);
+    else items[lineIndex] = nextLine;
 
     const totalUnits = items.reduce((sum, row) => {
       const r = asRecord(row);
@@ -300,37 +385,65 @@ export async function correctShippedLineAfterDispatch(input: {
       totalUnits,
       boxesShipped: totalBoxes,
       totalBoxes,
+      unitsForPricing: totalBoxes,
       updatedAt: now,
       adminCorrectedAt: now,
       adminCorrectedBy: input.actorUid,
       adminCorrectedByName: input.actorName || null,
       adminCorrectionReason: reason,
+      adminClearedLines: items.length === 0,
     };
-    if (items.length === 1) {
-      rootPatch.productId = newInventoryId;
-      rootPatch.productName = newProductName;
-      rootPatch.sku = newSku;
-      rootPatch.retailIdentifier = newRetail;
-      rootPatch.packOf = packOf;
-      rootPatch.remainingQty = nextLine.remainingQty;
+    if (items.length === 0) {
+      rootPatch.productId = FieldValue.delete();
+      rootPatch.productName = "Removed after dispatch";
+      rootPatch.sku = FieldValue.delete();
+      rootPatch.retailIdentifier = FieldValue.delete();
+      rootPatch.packOf = FieldValue.delete();
+      rootPatch.remainingQty = lineRemainingQty;
+    } else if (items.length === 1) {
+      const only = asRecord(items[0]);
+      rootPatch.productId = only.productId ?? null;
+      rootPatch.productName = only.productName ?? null;
+      rootPatch.sku = only.sku ?? null;
+      rootPatch.retailIdentifier = only.retailIdentifier ?? null;
+      rootPatch.packOf = only.packOf ?? 1;
+      rootPatch.remainingQty = only.remainingQty ?? null;
+    } else {
+      const first = asRecord(items[0]);
+      rootPatch.productName = first.productName || "Multiple Products";
     }
     tx.set(shippedRef, rootPatch, { merge: true });
 
     if (reqRef && reqSnap?.exists) {
       const req = asRecord(reqSnap.data());
       const shipments = Array.isArray(req.shipments) ? [...req.shipments] : [];
-      if (shipments[lineIndex]) {
-        const s = asRecord(shipments[lineIndex]);
-        shipments[lineIndex] = {
-          ...s,
-          productId: newInventoryId,
-          productName: newProductName,
-          sku: newSku,
-          retailIdentifier: newRetail,
-          packOf,
-          quantity: nextBoxes,
-          shippedQty: newQuantity,
-        };
+      let reqIndex = -1;
+      if (lineIndex >= 0 && lineIndex < shipments.length) {
+        const atId = String(asRecord(shipments[lineIndex]).productId || "").trim();
+        if (!atId || atId === oldInventoryId) reqIndex = lineIndex;
+      }
+      if (reqIndex < 0) {
+        reqIndex = shipments.findIndex(
+          (row) => String(asRecord(row).productId || "").trim() === oldInventoryId
+        );
+      }
+      if (reqIndex >= 0) {
+        if (removeLine) {
+          shipments.splice(reqIndex, 1);
+        } else {
+          const s = asRecord(shipments[reqIndex]);
+          shipments[reqIndex] = {
+            ...s,
+            productId: newInventoryId,
+            productName: newProductName,
+            sku: newSku,
+            retailIdentifier: newRetail,
+            packOf,
+            quantity: nextBoxes,
+            shippedQty: newQuantity,
+            ...(nextTotal != null ? { totalPrice: nextTotal } : {}),
+          };
+        }
         tx.set(
           reqRef,
           {
@@ -353,6 +466,8 @@ export async function correctShippedLineAfterDispatch(input: {
     newInventoryId,
     oldQuantity,
     newQuantity,
+    removed,
+    stockEffect,
     shopifySyncHints,
   };
 }
