@@ -2103,11 +2103,7 @@ export function ShippedTable({
           }
         }}
         details={shipmentDetails}
-        allowCorrectWarehouseProduct={Boolean(
-          shipmentDetailsItem &&
-            (shipmentDetailsItem.quickFulfill === true ||
-              String(shipmentDetailsItem.source || "").toLowerCase() === "shopify")
-        )}
+        allowCorrectWarehouseProduct={Boolean(isAdminView && adminCorrection)}
         correction={adminCorrection}
       />
 

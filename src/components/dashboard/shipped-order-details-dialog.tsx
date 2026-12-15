@@ -36,7 +36,7 @@ type Props = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   details: ShippedOrderDetails | null;
-  /** When set, admin can correct warehouse product on Quick Fulfill lines. */
+  /** When set, admin can correct warehouse product / qty after dispatch. */
   correction?: ShippedOrderCorrectionContext | null;
   allowCorrectWarehouseProduct?: boolean;
 };
@@ -53,6 +53,7 @@ export function ShippedOrderDetailsDialog({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerSearch, setPickerSearch] = useState("");
   const [selectedInventoryId, setSelectedInventoryId] = useState("");
+  const [qtyDraft, setQtyDraft] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -61,6 +62,7 @@ export function ShippedOrderDetailsDialog({
       setPickerOpen(false);
       setPickerSearch("");
       setSelectedInventoryId("");
+      setQtyDraft("");
       setSubmitting(false);
     }
   }, [open]);
@@ -91,12 +93,45 @@ export function ShippedOrderDetailsDialog({
 
   const canCorrect = Boolean(allowCorrectWarehouseProduct && correction?.userId && correction.shippedId);
 
-  const submitCorrection = async () => {
-    if (!correction || correctingLineIndex == null || !selectedInventoryId) return;
+  const submitCorrection = async (lineProductId: string | undefined, currentUnits: number) => {
+    if (!correction || correctingLineIndex == null) return;
+
+    const nextQty = Math.floor(Number(qtyDraft));
+    if (!Number.isFinite(nextQty) || nextQty < 1) {
+      toast({
+        variant: "destructive",
+        title: "Invalid quantity",
+        description: "Enter a units quantity of at least 1.",
+      });
+      return;
+    }
+
+    const nextProductId = String(selectedInventoryId || lineProductId || "").trim();
+    if (!nextProductId) {
+      toast({
+        variant: "destructive",
+        title: "Select a product",
+        description: "Choose the warehouse product for this line.",
+      });
+      return;
+    }
+
+    if (
+      nextProductId === String(lineProductId || "").trim() &&
+      nextQty === currentUnits
+    ) {
+      toast({
+        variant: "destructive",
+        title: "No changes",
+        description: "Change the product and/or quantity, then apply.",
+      });
+      return;
+    }
+
     setSubmitting(true);
     try {
       const token = await correction.getAuthToken();
-      const res = await fetch("/api/shopify/correct-quick-fulfill-product", {
+      const res = await fetch("/api/admin/shipped/correct-line", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -106,7 +141,9 @@ export function ShippedOrderDetailsDialog({
           userId: correction.userId,
           shippedId: correction.shippedId,
           lineIndex: correctingLineIndex,
-          newInventoryId: selectedInventoryId,
+          newInventoryId: nextProductId,
+          newQuantity: nextQty,
+          reason: "Admin post-dispatch correction",
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -114,9 +151,8 @@ export function ShippedOrderDetailsDialog({
         throw new Error(typeof data.error === "string" ? data.error : "Correction failed");
       }
       toast({
-        title: "Warehouse product corrected",
-        description:
-          "Stock moved to the correct product. Shopify order fulfillment was left unchanged.",
+        title: "Shipped line corrected",
+        description: "Inventory and this shipped entry were updated. Tracking was left unchanged.",
       });
       if (Array.isArray(data.syncErrors) && data.syncErrors.length) {
         toast({
@@ -125,21 +161,15 @@ export function ShippedOrderDetailsDialog({
           description: data.syncErrors.slice(0, 2).join("; "),
         });
       }
-      if (Number(data.warehouseShortfall) > 0) {
-        toast({
-          variant: "destructive",
-          title: "Client inventory corrected; some bin qty was not found",
-          description: `Could not fully adjust Warehouse Ops bins (${data.warehouseShortfall} unit shortfall).`,
-        });
-      }
       setCorrectingLineIndex(null);
       setSelectedInventoryId("");
+      setQtyDraft("");
       onOpenChange(false);
       correction.onCorrected?.();
     } catch (error) {
       toast({
         variant: "destructive",
-        title: "Could not correct product",
+        title: "Could not correct shipped line",
         description: error instanceof Error ? error.message : "Try again.",
       });
     } finally {
@@ -227,6 +257,10 @@ export function ShippedOrderDetailsDialog({
               {details.lines.map((line, index) => {
                 const selected = selectableInventory.find((i) => i.id === selectedInventoryId);
                 const isEditing = correctingLineIndex === index;
+                const currentUnits = Math.max(
+                  1,
+                  Math.floor(Number(line.shippedQty) || Number(line.boxesShipped) || 1)
+                );
                 return (
                   <div
                     key={`${line.productName}-${index}`}
@@ -284,15 +318,28 @@ export function ShippedOrderDetailsDialog({
                                 disabled={submitting}
                                 onClick={() => {
                                   setCorrectingLineIndex(index);
-                                  setSelectedInventoryId("");
+                                  setSelectedInventoryId(String(line.productId || ""));
+                                  setQtyDraft(String(currentUnits));
                                   setPickerSearch("");
                                 }}
                               >
-                                Correct warehouse product
+                                Correct product / qty
                               </Button>
                             ) : (
                               <div className="space-y-2">
-                                <Label className="text-foreground">Select correct product</Label>
+                                <div className="space-y-1.5">
+                                  <Label className="text-foreground">Units shipped</Label>
+                                  <Input
+                                    type="number"
+                                    min={1}
+                                    step={1}
+                                    value={qtyDraft}
+                                    disabled={submitting}
+                                    onChange={(e) => setQtyDraft(e.target.value)}
+                                    className="h-9"
+                                  />
+                                </div>
+                                <Label className="text-foreground">Warehouse product</Label>
                                 <Popover
                                   open={pickerOpen}
                                   modal={false}
@@ -359,9 +406,8 @@ export function ShippedOrderDetailsDialog({
                                             <button
                                               key={item.id}
                                               type="button"
-                                              disabled={isCurrent}
                                               className={cn(
-                                                "flex w-full items-start gap-2 rounded-sm px-2 py-2 text-left text-sm hover:bg-accent hover:text-accent-foreground disabled:opacity-50",
+                                                "flex w-full items-start gap-2 rounded-sm px-2 py-2 text-left text-sm hover:bg-accent hover:text-accent-foreground",
                                                 isSelected && "bg-accent"
                                               )}
                                               onClick={() => {
@@ -414,15 +460,17 @@ export function ShippedOrderDetailsDialog({
                                   </PopoverContent>
                                 </Popover>
                                 <p className="text-[11px] text-muted-foreground">
-                                  Shopify order stays fulfilled. Only PrepCorex stock and this shipped
-                                  entry are updated.
+                                  Restores stock for the old product/qty and deducts the corrected
+                                  line. Carrier tracking is not changed.
                                 </p>
                                 <div className="flex flex-wrap gap-2">
                                   <Button
                                     type="button"
                                     size="sm"
-                                    disabled={submitting || !selectedInventoryId}
-                                    onClick={() => void submitCorrection()}
+                                    disabled={submitting || !selectedInventoryId || !qtyDraft}
+                                    onClick={() =>
+                                      void submitCorrection(line.productId, currentUnits)
+                                    }
                                   >
                                     {submitting ? (
                                       <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -437,6 +485,7 @@ export function ShippedOrderDetailsDialog({
                                     onClick={() => {
                                       setCorrectingLineIndex(null);
                                       setSelectedInventoryId("");
+                                      setQtyDraft("");
                                     }}
                                   >
                                     Cancel
