@@ -100,7 +100,6 @@ import {
   remarksLogForDisplay,
   sortRemarksLogNewestFirst,
 } from "@/lib/inventory-remarks-log";
-import { Textarea } from "@/components/ui/textarea";
 import { formatInboundQuantityDisplay, getRequestedQuantity } from "@/lib/inventory-qty-display";
 import { formatLoadContentsLabel, formatShipmentTypeLabel, inboundBatchesPath, inboundBatchLinesPath, mirrorUnlinkedPendingBatchLines } from "@/lib/inbound-batch";
 import { resolveInboundTrackings } from "@/lib/inbound-tracking";
