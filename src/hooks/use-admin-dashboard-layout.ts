@@ -5,6 +5,7 @@ import {
   getDefaultAdminDashboardLayout,
   loadAdminDashboardLayout,
   moveLayoutItem,
+  reorderLayoutItemToId,
   saveAdminDashboardLayout,
   toggleLayoutItem,
   visibleOrderedIds,
@@ -80,6 +81,26 @@ export function useAdminDashboardLayout(uid: string | undefined) {
     [layout, persist]
   );
 
+  const reorderKpi = useCallback(
+    (activeId: AdminDashboardKpiId, overId: AdminDashboardKpiId) => {
+      persist({
+        ...layout,
+        kpis: reorderLayoutItemToId(layout.kpis, activeId, overId),
+      });
+    },
+    [layout, persist]
+  );
+
+  const reorderPanel = useCallback(
+    (activeId: AdminDashboardPanelId, overId: AdminDashboardPanelId) => {
+      persist({
+        ...layout,
+        panels: reorderLayoutItemToId(layout.panels, activeId, overId),
+      });
+    },
+    [layout, persist]
+  );
+
   const visibleKpiIds = useMemo(
     () => visibleOrderedIds(layout.kpis),
     [layout.kpis]
@@ -103,6 +124,8 @@ export function useAdminDashboardLayout(uid: string | undefined) {
     togglePanel,
     moveKpi,
     movePanel,
+    reorderKpi,
+    reorderPanel,
     visibleKpiIds,
     visiblePanelIds,
     isPanelVisible,

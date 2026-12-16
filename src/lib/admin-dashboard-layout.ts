@@ -279,6 +279,22 @@ export function moveLayoutItem<T extends string>(
   return next;
 }
 
+/** Drag-and-drop: move `activeId` to the position of `overId`. */
+export function reorderLayoutItemToId<T extends string>(
+  items: AdminDashboardLayoutItem<T>[],
+  activeId: T,
+  overId: T
+): AdminDashboardLayoutItem<T>[] {
+  if (activeId === overId) return items;
+  const from = items.findIndex((item) => item.id === activeId);
+  const to = items.findIndex((item) => item.id === overId);
+  if (from < 0 || to < 0) return items;
+  const next = [...items];
+  const [removed] = next.splice(from, 1);
+  next.splice(to, 0, removed);
+  return next;
+}
+
 export function toggleLayoutItem<T extends string>(
   items: AdminDashboardLayoutItem<T>[],
   id: T

@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Sheet,
@@ -16,15 +17,20 @@ import {
   type AdminDashboardKpiId,
   type AdminDashboardLayout,
   type AdminDashboardPanelId,
+  type AdminDashboardLayoutItem,
 } from "@/lib/admin-dashboard-layout";
-import { ChevronDown, ChevronUp, LayoutGrid } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { GripVertical, LayoutGrid } from "lucide-react";
 
 type Props = {
   layout: AdminDashboardLayout;
   onToggleKpi: (id: AdminDashboardKpiId) => void;
   onTogglePanel: (id: AdminDashboardPanelId) => void;
-  onMoveKpi: (id: AdminDashboardKpiId, direction: -1 | 1) => void;
-  onMovePanel: (id: AdminDashboardPanelId, direction: -1 | 1) => void;
+  onReorderKpi: (activeId: AdminDashboardKpiId, overId: AdminDashboardKpiId) => void;
+  onReorderPanel: (
+    activeId: AdminDashboardPanelId,
+    overId: AdminDashboardPanelId
+  ) => void;
   onReset: () => void;
 };
 
@@ -39,14 +45,98 @@ function metaLabel(
   };
 }
 
+function SortableRow<T extends string>({
+  item,
+  label,
+  description,
+  draggingId,
+  dropTargetId,
+  onToggle,
+  onDragStart,
+  onDragOver,
+  onDrop,
+  onDragEnd,
+}: {
+  item: AdminDashboardLayoutItem<T>;
+  label: string;
+  description: string;
+  draggingId: string | null;
+  dropTargetId: string | null;
+  onToggle: () => void;
+  onDragStart: (id: T) => void;
+  onDragOver: (id: T) => void;
+  onDrop: (id: T) => void;
+  onDragEnd: () => void;
+}) {
+  const isDragging = draggingId === item.id;
+  const isDropTarget = dropTargetId === item.id && draggingId !== item.id;
+
+  return (
+    <li
+      draggable
+      onDragStart={(e) => {
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", item.id);
+        onDragStart(item.id);
+      }}
+      onDragOver={(e) => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
+        onDragOver(item.id);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        onDrop(item.id);
+      }}
+      onDragEnd={onDragEnd}
+      className={cn(
+        "flex cursor-grab items-center gap-2 rounded-lg border bg-white px-3 py-2 active:cursor-grabbing",
+        isDragging && "opacity-50 border-dashed border-slate-300",
+        isDropTarget
+          ? "border-sky-400 bg-sky-50/80 shadow-sm"
+          : "border-slate-200"
+      )}
+    >
+      <span
+        className="flex shrink-0 touch-none text-slate-400"
+        aria-hidden
+        title="Drag to reorder"
+      >
+        <GripVertical className="h-5 w-5" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm font-medium text-slate-900">{label}</p>
+        <p className="truncate text-xs text-slate-500">{description}</p>
+      </div>
+      <Switch
+        checked={item.visible}
+        onCheckedChange={onToggle}
+        aria-label={`Show ${label}`}
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
+      />
+    </li>
+  );
+}
+
 export function AdminDashboardCustomizeSheet({
   layout,
   onToggleKpi,
   onTogglePanel,
-  onMoveKpi,
-  onMovePanel,
+  onReorderKpi,
+  onReorderPanel,
   onReset,
 }: Props) {
+  const [draggingKpiId, setDraggingKpiId] = useState<AdminDashboardKpiId | null>(
+    null
+  );
+  const [dropKpiId, setDropKpiId] = useState<AdminDashboardKpiId | null>(null);
+  const [draggingPanelId, setDraggingPanelId] =
+    useState<AdminDashboardPanelId | null>(null);
+  const [dropPanelId, setDropPanelId] = useState<AdminDashboardPanelId | null>(
+    null
+  );
+
   return (
     <Sheet>
       <SheetTrigger asChild>
@@ -64,8 +154,8 @@ export function AdminDashboardCustomizeSheet({
         <SheetHeader className="space-y-1 border-b border-slate-100 pb-4 text-left">
           <SheetTitle>Customize dashboard</SheetTitle>
           <SheetDescription>
-            Show, hide, and reorder cards. Saved for your admin account on this
-            browser.
+            Drag cards to rearrange, toggle to show or hide. Saved for your
+            admin account on this browser.
           </SheetDescription>
         </SheetHeader>
 
@@ -84,47 +174,32 @@ export function AdminDashboardCustomizeSheet({
               </Button>
             </div>
             <ul className="space-y-2">
-              {layout.kpis.map((item, index) => {
+              {layout.kpis.map((item) => {
                 const meta = metaLabel(ADMIN_DASHBOARD_KPI_CATALOG, item.id);
                 return (
-                  <li
+                  <SortableRow
                     key={item.id}
-                    className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2"
-                  >
-                    <div className="flex shrink-0 flex-col">
-                      <button
-                        type="button"
-                        aria-label={`Move ${meta.label} up`}
-                        disabled={index === 0}
-                        onClick={() => onMoveKpi(item.id, -1)}
-                        className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-30"
-                      >
-                        <ChevronUp className="h-4 w-4" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Move ${meta.label} down`}
-                        disabled={index === layout.kpis.length - 1}
-                        onClick={() => onMoveKpi(item.id, 1)}
-                        className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-30"
-                      >
-                        <ChevronDown className="h-4 w-4" />
-                      </button>
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium text-slate-900">
-                        {meta.label}
-                      </p>
-                      <p className="truncate text-xs text-slate-500">
-                        {meta.description}
-                      </p>
-                    </div>
-                    <Switch
-                      checked={item.visible}
-                      onCheckedChange={() => onToggleKpi(item.id)}
-                      aria-label={`Show ${meta.label}`}
-                    />
-                  </li>
+                    item={item}
+                    label={meta.label}
+                    description={meta.description}
+                    draggingId={draggingKpiId}
+                    dropTargetId={dropKpiId}
+                    onToggle={() => onToggleKpi(item.id)}
+                    onDragStart={(id) => {
+                      setDraggingKpiId(id);
+                      setDropKpiId(null);
+                    }}
+                    onDragOver={(id) => setDropKpiId(id)}
+                    onDrop={(overId) => {
+                      if (draggingKpiId) onReorderKpi(draggingKpiId, overId);
+                      setDraggingKpiId(null);
+                      setDropKpiId(null);
+                    }}
+                    onDragEnd={() => {
+                      setDraggingKpiId(null);
+                      setDropKpiId(null);
+                    }}
+                  />
                 );
               })}
             </ul>
@@ -133,47 +208,32 @@ export function AdminDashboardCustomizeSheet({
           <section className="space-y-3">
             <h3 className="text-sm font-semibold text-slate-900">Panels</h3>
             <ul className="space-y-2">
-              {layout.panels.map((item, index) => {
+              {layout.panels.map((item) => {
                 const meta = metaLabel(ADMIN_DASHBOARD_PANEL_CATALOG, item.id);
                 return (
-                  <li
+                  <SortableRow
                     key={item.id}
-                    className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2"
-                  >
-                    <div className="flex shrink-0 flex-col">
-                      <button
-                        type="button"
-                        aria-label={`Move ${meta.label} up`}
-                        disabled={index === 0}
-                        onClick={() => onMovePanel(item.id, -1)}
-                        className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-30"
-                      >
-                        <ChevronUp className="h-4 w-4" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Move ${meta.label} down`}
-                        disabled={index === layout.panels.length - 1}
-                        onClick={() => onMovePanel(item.id, 1)}
-                        className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-30"
-                      >
-                        <ChevronDown className="h-4 w-4" />
-                      </button>
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium text-slate-900">
-                        {meta.label}
-                      </p>
-                      <p className="truncate text-xs text-slate-500">
-                        {meta.description}
-                      </p>
-                    </div>
-                    <Switch
-                      checked={item.visible}
-                      onCheckedChange={() => onTogglePanel(item.id)}
-                      aria-label={`Show ${meta.label}`}
-                    />
-                  </li>
+                    item={item}
+                    label={meta.label}
+                    description={meta.description}
+                    draggingId={draggingPanelId}
+                    dropTargetId={dropPanelId}
+                    onToggle={() => onTogglePanel(item.id)}
+                    onDragStart={(id) => {
+                      setDraggingPanelId(id);
+                      setDropPanelId(null);
+                    }}
+                    onDragOver={(id) => setDropPanelId(id)}
+                    onDrop={(overId) => {
+                      if (draggingPanelId) onReorderPanel(draggingPanelId, overId);
+                      setDraggingPanelId(null);
+                      setDropPanelId(null);
+                    }}
+                    onDragEnd={() => {
+                      setDraggingPanelId(null);
+                      setDropPanelId(null);
+                    }}
+                  />
                 );
               })}
             </ul>

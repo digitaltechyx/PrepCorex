@@ -254,11 +254,14 @@ export default function AdminDashboardPage() {
     resetLayout,
     toggleKpi,
     togglePanel,
-    moveKpi,
-    movePanel,
+    reorderKpi,
+    reorderPanel,
     visibleKpiIds,
     visiblePanelIds,
   } = useAdminDashboardLayout(adminUser?.uid);
+  const [arrangingLayout, setArrangingLayout] = useState(false);
+  const [draggingKpiId, setDraggingKpiId] = useState<AdminDashboardKpiId | null>(null);
+  const [dropKpiId, setDropKpiId] = useState<AdminDashboardKpiId | null>(null);
   const { unfulfilledShopifyOrdersCount, unfulfilledEbayOrdersCount } =
     useAdminSidebarBadgesContext();
 
@@ -741,12 +744,28 @@ export default function AdminDashboardPage() {
             </p>
           </div>
           <div className="flex min-w-0 w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+            <button
+              type="button"
+              onClick={() => {
+                setArrangingLayout((v) => !v);
+                setDraggingKpiId(null);
+                setDropKpiId(null);
+              }}
+              className={cn(
+                "inline-flex h-9 shrink-0 items-center justify-center rounded-md border px-3 text-sm font-medium shadow-sm transition",
+                arrangingLayout
+                  ? "border-sky-300 bg-sky-50 text-sky-800"
+                  : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+              )}
+            >
+              {arrangingLayout ? "Done arranging" : "Arrange cards"}
+            </button>
             <AdminDashboardCustomizeSheet
               layout={layout}
               onToggleKpi={toggleKpi}
               onTogglePanel={togglePanel}
-              onMoveKpi={moveKpi}
-              onMovePanel={movePanel}
+              onReorderKpi={reorderKpi}
+              onReorderPanel={reorderPanel}
               onReset={resetLayout}
             />
             <div className="flex min-w-0 flex-1 items-center gap-2 sm:flex-initial">
@@ -762,14 +781,30 @@ export default function AdminDashboardPage() {
           </div>
         </div>
 
-        {/* KPI Cards — order/visibility from Customize */}
+        {arrangingLayout ? (
+          <p className="rounded-lg border border-sky-200 bg-sky-50/80 px-3 py-2 text-xs text-sky-800 sm:text-sm">
+            Drag stat cards to rearrange your dashboard. Visibility and panels stay in Customize.
+          </p>
+        ) : null}
+
+        {/* KPI Cards — order/visibility from Customize; drag when arranging */}
         {kpiCards.length > 0 && (
         <section className={cn("grid grid-cols-1 gap-1.5 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3", kpiGridCols)}>
           {kpiCards.map((kpi) => {
             const Icon = kpi.icon;
-            return (
-              <Link key={kpi.id} href={kpi.href} className="block min-w-0 cursor-pointer">
-                <Card className="h-full overflow-hidden rounded-xl border-neutral-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.08)] transition-shadow hover:shadow-[0_4px_12px_rgba(0,0,0,0.08)]">
+            const isDragging = draggingKpiId === kpi.id;
+            const isDropTarget = dropKpiId === kpi.id && draggingKpiId !== kpi.id;
+            const card = (
+                <Card
+                  className={cn(
+                    "h-full overflow-hidden rounded-xl border-neutral-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.08)] transition-shadow",
+                    arrangingLayout
+                      ? "cursor-grab active:cursor-grabbing hover:shadow-[0_4px_12px_rgba(0,0,0,0.08)]"
+                      : "hover:shadow-[0_4px_12px_rgba(0,0,0,0.08)]",
+                    isDragging && "opacity-50 border-dashed",
+                    isDropTarget && "border-sky-400 ring-2 ring-sky-200"
+                  )}
+                >
                   <CardContent className="px-3 py-2.5 sm:p-5">
                     <div className="flex items-center gap-3 sm:block">
                       <div
@@ -796,6 +831,44 @@ export default function AdminDashboardPage() {
                     </div>
                   </CardContent>
                 </Card>
+            );
+
+            if (arrangingLayout) {
+              return (
+                <div
+                  key={kpi.id}
+                  className="min-w-0"
+                  draggable
+                  onDragStart={(e) => {
+                    e.dataTransfer.effectAllowed = "move";
+                    e.dataTransfer.setData("text/plain", kpi.id);
+                    setDraggingKpiId(kpi.id);
+                    setDropKpiId(null);
+                  }}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = "move";
+                    setDropKpiId(kpi.id);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    if (draggingKpiId) reorderKpi(draggingKpiId, kpi.id);
+                    setDraggingKpiId(null);
+                    setDropKpiId(null);
+                  }}
+                  onDragEnd={() => {
+                    setDraggingKpiId(null);
+                    setDropKpiId(null);
+                  }}
+                >
+                  {card}
+                </div>
+              );
+            }
+
+            return (
+              <Link key={kpi.id} href={kpi.href} className="block min-w-0 cursor-pointer">
+                {card}
               </Link>
             );
           })}
