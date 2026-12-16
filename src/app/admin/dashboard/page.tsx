@@ -28,6 +28,7 @@ import {
   Cloud,
   ShoppingBag,
   Store,
+  GripVertical,
 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -56,6 +57,7 @@ import {
 import { Area, AreaChart, Bar, BarChart, Pie, PieChart, CartesianGrid, XAxis, YAxis, Cell } from "recharts";
 import { cn } from "@/lib/utils";
 import {
+  clampWidgetColSpan,
   colSpanClass,
   isAdminDashboardKpiId,
   type AdminDashboardKpiId,
@@ -739,13 +741,17 @@ export default function AdminDashboardPage() {
 
         {arrangingLayout ? (
           <p className="rounded-lg border border-sky-200 bg-sky-50/80 px-3 py-2 text-xs text-sky-800 sm:text-sm">
-            Drag any card to rearrange the full dashboard. Use Customize for visibility, width, and KPI density (e.g. 3 per row).
+            Drag any card (stats, finance, charts, activity — everything) by the
+            grip handle. Or open Customize to reorder the full list and set widths
+            (e.g. 3 stats per row).
           </p>
         ) : null}
 
         <section className="grid grid-cols-12 gap-1.5 sm:gap-4 lg:gap-6">
           {visibleWidgets.map((widget) => {
-            const spanClass = colSpanClass(widget.colSpan);
+            const spanClass = colSpanClass(
+              clampWidgetColSpan(widget.id, widget.colSpan)
+            );
             const isDragging = draggingWidgetId === widget.id;
             const isDropTarget = dropWidgetId === widget.id && draggingWidgetId !== widget.id;
 
@@ -755,7 +761,7 @@ export default function AdminDashboardPage() {
                   <div
                     key={widget.id}
                     className={cn(
-                      "min-w-0",
+                      "relative min-w-0",
                       spanClass,
                       isDragging && "opacity-50",
                       isDropTarget && "ring-2 ring-sky-200 rounded-xl"
@@ -783,6 +789,10 @@ export default function AdminDashboardPage() {
                       setDropWidgetId(null);
                     }}
                   >
+                    <div className="mb-1.5 flex cursor-grab items-center gap-1.5 rounded-md border border-sky-200 bg-sky-50 px-2 py-1 text-[11px] font-medium text-sky-800 active:cursor-grabbing">
+                      <GripVertical className="h-3.5 w-3.5 shrink-0" />
+                      Drag to move
+                    </div>
                     {node}
                   </div>
                 );

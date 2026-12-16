@@ -190,6 +190,13 @@ const META_BY_ID = new Map(
 const VALID_COL_SPANS = new Set<number>([1, 2, 3, 4, 6, 12]);
 const VALID_KPI_COLUMNS = new Set<number>([2, 3, 4, 6]);
 
+/** Wide panels that break when squeezed into 1/3 or narrower. */
+export const ADMIN_DASHBOARD_FULL_WIDTH_IDS = new Set<AdminDashboardWidgetId>([
+  "panel_integrations",
+  "panel_charts",
+  "panel_recent_activity",
+]);
+
 export function isAdminDashboardWidgetId(
   id: string
 ): id is AdminDashboardWidgetId {
@@ -198,6 +205,19 @@ export function isAdminDashboardWidgetId(
 
 export function isAdminDashboardKpiId(id: string): id is AdminDashboardKpiId {
   return ADMIN_DASHBOARD_KPI_CATALOG.some((w) => w.id === id);
+}
+
+export function isFullWidthDashboardWidget(id: AdminDashboardWidgetId): boolean {
+  return ADMIN_DASHBOARD_FULL_WIDTH_IDS.has(id);
+}
+
+/** Clamp spans so charts / integrations / activity never sit at 1/3 width. */
+export function clampWidgetColSpan(
+  id: AdminDashboardWidgetId,
+  colSpan: AdminDashboardColSpan
+): AdminDashboardColSpan {
+  if (isFullWidthDashboardWidget(id) && colSpan < 6) return 12;
+  return colSpan;
 }
 
 export function getWidgetMeta(
@@ -359,7 +379,10 @@ export function normalizeAdminDashboardLayout(
       visible: visibility.has(id)
         ? Boolean(visibility.get(id))
         : Boolean(defaultVis.get(id)),
-      colSpan: colSpans.get(id) ?? defaultSpan.get(id) ?? 2,
+      colSpan: clampWidgetColSpan(
+        id,
+        colSpans.get(id) ?? defaultSpan.get(id) ?? 2
+      ),
     })),
   };
 }
@@ -446,8 +469,9 @@ export function setLayoutItemColSpan(
   id: AdminDashboardWidgetId,
   colSpan: AdminDashboardColSpan
 ): AdminDashboardLayoutItem[] {
+  const nextSpan = clampWidgetColSpan(id, colSpan);
   return items.map((item) =>
-    item.id === id ? { ...item, colSpan } : item
+    item.id === id ? { ...item, colSpan: nextSpan } : item
   );
 }
 
@@ -471,17 +495,17 @@ export function visibleOrderedWidgets(
 export function colSpanClass(colSpan: AdminDashboardColSpan): string {
   switch (colSpan) {
     case 1:
-      return "col-span-12 sm:col-span-1";
+      return "col-span-full sm:col-span-1";
     case 2:
-      return "col-span-12 sm:col-span-6 lg:col-span-2";
+      return "col-span-full sm:col-span-6 lg:col-span-2";
     case 3:
-      return "col-span-12 sm:col-span-6 lg:col-span-3";
+      return "col-span-full sm:col-span-6 lg:col-span-3";
     case 4:
-      return "col-span-12 sm:col-span-6 lg:col-span-4";
+      return "col-span-full sm:col-span-6 lg:col-span-4";
     case 6:
-      return "col-span-12 sm:col-span-6";
+      return "col-span-full sm:col-span-6";
     case 12:
     default:
-      return "col-span-12";
+      return "col-span-full";
   }
 }

@@ -15,6 +15,7 @@ import {
   ADMIN_DASHBOARD_WIDGET_CATALOG,
   getWidgetMeta,
   isAdminDashboardKpiId,
+  isFullWidthDashboardWidget,
   type AdminDashboardColSpan,
   type AdminDashboardKpiColumns,
   type AdminDashboardLayout,
@@ -24,13 +25,30 @@ import {
 import { cn } from "@/lib/utils";
 import { GripVertical, LayoutGrid } from "lucide-react";
 
-const WIDTH_OPTIONS: { value: AdminDashboardColSpan; label: string }[] = [
+const KPI_WIDTH_OPTIONS: { value: AdminDashboardColSpan; label: string }[] = [
   { value: 2, label: "1/6" },
   { value: 3, label: "1/4" },
   { value: 4, label: "1/3" },
   { value: 6, label: "1/2" },
   { value: 12, label: "Full" },
 ];
+
+const SNAPSHOT_WIDTH_OPTIONS: { value: AdminDashboardColSpan; label: string }[] = [
+  { value: 4, label: "1/3" },
+  { value: 6, label: "1/2" },
+  { value: 12, label: "Full" },
+];
+
+const FULL_WIDTH_OPTIONS: { value: AdminDashboardColSpan; label: string }[] = [
+  { value: 6, label: "1/2" },
+  { value: 12, label: "Full" },
+];
+
+function widthOptionsFor(id: AdminDashboardWidgetId) {
+  if (isAdminDashboardKpiId(id)) return KPI_WIDTH_OPTIONS;
+  if (isFullWidthDashboardWidget(id)) return FULL_WIDTH_OPTIONS;
+  return SNAPSHOT_WIDTH_OPTIONS;
+}
 
 const KPI_COLUMN_OPTIONS: AdminDashboardKpiColumns[] = [2, 3, 4, 6];
 
@@ -132,7 +150,7 @@ function SortableRow({
         <span className="mr-1 text-[10px] uppercase tracking-wide text-slate-400">
           Width
         </span>
-        {WIDTH_OPTIONS.map((opt) => (
+        {widthOptionsFor(item.id).map((opt) => (
           <button
             key={opt.value}
             type="button"
@@ -182,9 +200,9 @@ export function AdminDashboardCustomizeSheet({
         <SheetHeader className="space-y-1 border-b border-slate-100 pb-4 text-left">
           <SheetTitle>Customize dashboard</SheetTitle>
           <SheetDescription>
-            Drag any card anywhere in the list — order is page order. Set width
-            per card, or use KPI density for a quick 2 / 3 / 4 / 6 per row.
-            Saved for your admin account on this browser.
+            Drag any card in this list to set page order (stats, finance,
+            charts, activity — everything). Width and KPI density control how
+            many sit per row. Saved for your admin account on this browser.
           </SheetDescription>
         </SheetHeader>
 

@@ -31,7 +31,10 @@ export function useAdminDashboardLayout(uid: string | undefined) {
       return;
     }
     const saved = loadAdminDashboardLayout(uid);
-    setLayoutState(saved ?? getDefaultAdminDashboardLayout());
+    const next = saved ?? getDefaultAdminDashboardLayout();
+    setLayoutState(next);
+    // Re-persist so repaired spans (e.g. full-width panels) stick in localStorage.
+    if (uid) saveAdminDashboardLayout(uid, next);
     setHydrated(true);
   }, [uid]);
 
