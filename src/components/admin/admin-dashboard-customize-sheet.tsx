@@ -12,64 +12,68 @@ import {
 } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
 import {
-  ADMIN_DASHBOARD_KPI_CATALOG,
-  ADMIN_DASHBOARD_PANEL_CATALOG,
-  type AdminDashboardKpiId,
+  ADMIN_DASHBOARD_WIDGET_CATALOG,
+  getWidgetMeta,
+  isAdminDashboardKpiId,
+  type AdminDashboardColSpan,
+  type AdminDashboardKpiColumns,
   type AdminDashboardLayout,
-  type AdminDashboardPanelId,
   type AdminDashboardLayoutItem,
+  type AdminDashboardWidgetId,
 } from "@/lib/admin-dashboard-layout";
 import { cn } from "@/lib/utils";
 import { GripVertical, LayoutGrid } from "lucide-react";
 
+const WIDTH_OPTIONS: { value: AdminDashboardColSpan; label: string }[] = [
+  { value: 2, label: "1/6" },
+  { value: 3, label: "1/4" },
+  { value: 4, label: "1/3" },
+  { value: 6, label: "1/2" },
+  { value: 12, label: "Full" },
+];
+
+const KPI_COLUMN_OPTIONS: AdminDashboardKpiColumns[] = [2, 3, 4, 6];
+
 type Props = {
   layout: AdminDashboardLayout;
-  onToggleKpi: (id: AdminDashboardKpiId) => void;
-  onTogglePanel: (id: AdminDashboardPanelId) => void;
-  onReorderKpi: (activeId: AdminDashboardKpiId, overId: AdminDashboardKpiId) => void;
-  onReorderPanel: (
-    activeId: AdminDashboardPanelId,
-    overId: AdminDashboardPanelId
+  onToggleWidget: (id: AdminDashboardWidgetId) => void;
+  onReorderWidget: (
+    activeId: AdminDashboardWidgetId,
+    overId: AdminDashboardWidgetId
   ) => void;
+  onSetColSpan: (id: AdminDashboardWidgetId, colSpan: AdminDashboardColSpan) => void;
+  onSetKpiColumns: (columns: AdminDashboardKpiColumns) => void;
   onReset: () => void;
 };
 
-function metaLabel(
-  catalog: { id: string; label: string; description: string }[],
-  id: string
-) {
-  return catalog.find((item) => item.id === id) ?? {
-    id,
-    label: id,
-    description: "",
-  };
-}
-
-function SortableRow<T extends string>({
+function SortableRow({
   item,
   label,
   description,
   draggingId,
   dropTargetId,
   onToggle,
+  onSetColSpan,
   onDragStart,
   onDragOver,
   onDrop,
   onDragEnd,
 }: {
-  item: AdminDashboardLayoutItem<T>;
+  item: AdminDashboardLayoutItem;
   label: string;
   description: string;
   draggingId: string | null;
   dropTargetId: string | null;
   onToggle: () => void;
-  onDragStart: (id: T) => void;
-  onDragOver: (id: T) => void;
-  onDrop: (id: T) => void;
+  onSetColSpan: (colSpan: AdminDashboardColSpan) => void;
+  onDragStart: (id: AdminDashboardWidgetId) => void;
+  onDragOver: (id: AdminDashboardWidgetId) => void;
+  onDrop: (id: AdminDashboardWidgetId) => void;
   onDragEnd: () => void;
 }) {
   const isDragging = draggingId === item.id;
   const isDropTarget = dropTargetId === item.id && draggingId !== item.id;
+  const isKpi = isAdminDashboardKpiId(item.id);
 
   return (
     <li
@@ -90,52 +94,76 @@ function SortableRow<T extends string>({
       }}
       onDragEnd={onDragEnd}
       className={cn(
-        "flex cursor-grab items-center gap-2 rounded-lg border bg-white px-3 py-2 active:cursor-grabbing",
+        "cursor-grab rounded-lg border bg-white px-3 py-2 active:cursor-grabbing",
         isDragging && "opacity-50 border-dashed border-slate-300",
         isDropTarget
           ? "border-sky-400 bg-sky-50/80 shadow-sm"
           : "border-slate-200"
       )}
     >
-      <span
-        className="flex shrink-0 touch-none text-slate-400"
-        aria-hidden
-        title="Drag to reorder"
-      >
-        <GripVertical className="h-5 w-5" />
-      </span>
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-medium text-slate-900">{label}</p>
-        <p className="truncate text-xs text-slate-500">{description}</p>
+      <div className="flex items-center gap-2">
+        <span
+          className="flex shrink-0 touch-none text-slate-400"
+          aria-hidden
+          title="Drag to reorder"
+        >
+          <GripVertical className="h-5 w-5" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-medium text-slate-900">{label}</p>
+          <p className="truncate text-xs text-slate-500">
+            {isKpi ? "Stat · " : "Panel · "}
+            {description}
+          </p>
+        </div>
+        <Switch
+          checked={item.visible}
+          onCheckedChange={onToggle}
+          aria-label={`Show ${label}`}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+        />
       </div>
-      <Switch
-        checked={item.visible}
-        onCheckedChange={onToggle}
-        aria-label={`Show ${label}`}
+      <div
+        className="mt-2 flex flex-wrap items-center gap-1 pl-7"
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
-      />
+      >
+        <span className="mr-1 text-[10px] uppercase tracking-wide text-slate-400">
+          Width
+        </span>
+        {WIDTH_OPTIONS.map((opt) => (
+          <button
+            key={opt.value}
+            type="button"
+            onClick={() => onSetColSpan(opt.value)}
+            className={cn(
+              "rounded border px-1.5 py-0.5 text-[10px] font-medium transition",
+              item.colSpan === opt.value
+                ? "border-sky-400 bg-sky-50 text-sky-800"
+                : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-white"
+            )}
+          >
+            {opt.label}
+          </button>
+        ))}
+      </div>
     </li>
   );
 }
 
 export function AdminDashboardCustomizeSheet({
   layout,
-  onToggleKpi,
-  onTogglePanel,
-  onReorderKpi,
-  onReorderPanel,
+  onToggleWidget,
+  onReorderWidget,
+  onSetColSpan,
+  onSetKpiColumns,
   onReset,
 }: Props) {
-  const [draggingKpiId, setDraggingKpiId] = useState<AdminDashboardKpiId | null>(
+  const [draggingId, setDraggingId] = useState<AdminDashboardWidgetId | null>(
     null
   );
-  const [dropKpiId, setDropKpiId] = useState<AdminDashboardKpiId | null>(null);
-  const [draggingPanelId, setDraggingPanelId] =
-    useState<AdminDashboardPanelId | null>(null);
-  const [dropPanelId, setDropPanelId] = useState<AdminDashboardPanelId | null>(
-    null
-  );
+  const [dropId, setDropId] = useState<AdminDashboardWidgetId | null>(null);
 
   return (
     <Sheet>
@@ -154,15 +182,18 @@ export function AdminDashboardCustomizeSheet({
         <SheetHeader className="space-y-1 border-b border-slate-100 pb-4 text-left">
           <SheetTitle>Customize dashboard</SheetTitle>
           <SheetDescription>
-            Drag cards to rearrange, toggle to show or hide. Saved for your
-            admin account on this browser.
+            Drag any card anywhere in the list — order is page order. Set width
+            per card, or use KPI density for a quick 2 / 3 / 4 / 6 per row.
+            Saved for your admin account on this browser.
           </SheetDescription>
         </SheetHeader>
 
         <div className="flex flex-1 flex-col gap-6 py-4">
           <section className="space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold text-slate-900">Stat cards</h3>
+              <h3 className="text-sm font-semibold text-slate-900">
+                Stat card density
+              </h3>
               <Button
                 type="button"
                 variant="ghost"
@@ -173,65 +204,65 @@ export function AdminDashboardCustomizeSheet({
                 Reset defaults
               </Button>
             </div>
-            <ul className="space-y-2">
-              {layout.kpis.map((item) => {
-                const meta = metaLabel(ADMIN_DASHBOARD_KPI_CATALOG, item.id);
-                return (
-                  <SortableRow
-                    key={item.id}
-                    item={item}
-                    label={meta.label}
-                    description={meta.description}
-                    draggingId={draggingKpiId}
-                    dropTargetId={dropKpiId}
-                    onToggle={() => onToggleKpi(item.id)}
-                    onDragStart={(id) => {
-                      setDraggingKpiId(id);
-                      setDropKpiId(null);
-                    }}
-                    onDragOver={(id) => setDropKpiId(id)}
-                    onDrop={(overId) => {
-                      if (draggingKpiId) onReorderKpi(draggingKpiId, overId);
-                      setDraggingKpiId(null);
-                      setDropKpiId(null);
-                    }}
-                    onDragEnd={() => {
-                      setDraggingKpiId(null);
-                      setDropKpiId(null);
-                    }}
-                  />
-                );
-              })}
-            </ul>
+            <p className="text-xs text-slate-500">
+              Applies width to all stat cards (e.g. 3 = three per row).
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {KPI_COLUMN_OPTIONS.map((cols) => (
+                <button
+                  key={cols}
+                  type="button"
+                  onClick={() => onSetKpiColumns(cols)}
+                  className={cn(
+                    "rounded-md border px-2.5 py-1.5 text-xs font-medium transition",
+                    layout.kpiColumns === cols
+                      ? "border-sky-400 bg-sky-50 text-sky-800"
+                      : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                  )}
+                >
+                  {cols} per row
+                </button>
+              ))}
+            </div>
           </section>
 
           <section className="space-y-3">
-            <h3 className="text-sm font-semibold text-slate-900">Panels</h3>
+            <h3 className="text-sm font-semibold text-slate-900">
+              All cards (page order)
+            </h3>
             <ul className="space-y-2">
-              {layout.panels.map((item) => {
-                const meta = metaLabel(ADMIN_DASHBOARD_PANEL_CATALOG, item.id);
+              {layout.widgets.map((item) => {
+                const meta =
+                  getWidgetMeta(item.id) ??
+                  ADMIN_DASHBOARD_WIDGET_CATALOG.find((w) => w.id === item.id) ??
+                  {
+                    id: item.id,
+                    label: item.id,
+                    description: "",
+                  };
                 return (
                   <SortableRow
                     key={item.id}
                     item={item}
                     label={meta.label}
                     description={meta.description}
-                    draggingId={draggingPanelId}
-                    dropTargetId={dropPanelId}
-                    onToggle={() => onTogglePanel(item.id)}
+                    draggingId={draggingId}
+                    dropTargetId={dropId}
+                    onToggle={() => onToggleWidget(item.id)}
+                    onSetColSpan={(colSpan) => onSetColSpan(item.id, colSpan)}
                     onDragStart={(id) => {
-                      setDraggingPanelId(id);
-                      setDropPanelId(null);
+                      setDraggingId(id);
+                      setDropId(null);
                     }}
-                    onDragOver={(id) => setDropPanelId(id)}
+                    onDragOver={(id) => setDropId(id)}
                     onDrop={(overId) => {
-                      if (draggingPanelId) onReorderPanel(draggingPanelId, overId);
-                      setDraggingPanelId(null);
-                      setDropPanelId(null);
+                      if (draggingId) onReorderWidget(draggingId, overId);
+                      setDraggingId(null);
+                      setDropId(null);
                     }}
                     onDragEnd={() => {
-                      setDraggingPanelId(null);
-                      setDropPanelId(null);
+                      setDraggingId(null);
+                      setDropId(null);
                     }}
                   />
                 );

@@ -5,7 +5,6 @@ import Link from "next/link";
 import { useManagedUsers } from "@/hooks/use-managed-users";
 import type { UserProfile } from "@/types";
 import { useAuth } from "@/hooks/use-auth";
-import { useOrganization } from "@/hooks/use-organization";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Users,
@@ -56,7 +55,12 @@ import {
 } from "@/components/ui/chart";
 import { Area, AreaChart, Bar, BarChart, Pie, PieChart, CartesianGrid, XAxis, YAxis, Cell } from "recharts";
 import { cn } from "@/lib/utils";
-import type { AdminDashboardKpiId, AdminDashboardPanelId } from "@/lib/admin-dashboard-layout";
+import {
+  colSpanClass,
+  isAdminDashboardKpiId,
+  type AdminDashboardKpiId,
+  type AdminDashboardWidgetId,
+} from "@/lib/admin-dashboard-layout";
 import type { LucideIcon } from "lucide-react";
 
 function toMs(v: unknown): number {
@@ -245,23 +249,19 @@ const initialChartData = { trend: [] as Array<{ label: string; shipped: number; 
 
 export default function AdminDashboardPage() {
   const { user: firebaseUser, userProfile: adminUser } = useAuth();
-  const { isMaster } = useOrganization();
-  // White-label partners use Firebase Storage (not OneDrive / Google Drive connectors).
-  const showExternalDriveConnectors = isMaster;
   const { managedUsers: users, managedUserIds, loading: usersLoading } = useManagedUsers();
   const {
     layout,
     resetLayout,
-    toggleKpi,
-    togglePanel,
-    reorderKpi,
-    reorderPanel,
-    visibleKpiIds,
-    visiblePanelIds,
+    toggleWidget,
+    reorderWidget,
+    setWidgetColSpan,
+    setKpiColumns,
+    visibleWidgets,
   } = useAdminDashboardLayout(adminUser?.uid);
   const [arrangingLayout, setArrangingLayout] = useState(false);
-  const [draggingKpiId, setDraggingKpiId] = useState<AdminDashboardKpiId | null>(null);
-  const [dropKpiId, setDropKpiId] = useState<AdminDashboardKpiId | null>(null);
+  const [draggingWidgetId, setDraggingWidgetId] = useState<AdminDashboardWidgetId | null>(null);
+  const [dropWidgetId, setDropWidgetId] = useState<AdminDashboardWidgetId | null>(null);
   const { unfulfilledShopifyOrdersCount, unfulfilledEbayOrdersCount } =
     useAdminSidebarBadgesContext();
 
@@ -305,8 +305,7 @@ export default function AdminDashboardPage() {
     dateRangeTo,
     hasDateRange,
     topClientsDays: topUsersRange,
-    // Never gate KPIs on users.length — a permission/empty users list was zeroing the whole dashboard.
-    enabled: Boolean(adminUser?.uid) && !usersLoading,
+    enabled: Boolean(users?.length && adminUser?.uid),
   });
 
   const requestsLoading = dashboardSummaryLoading;
@@ -348,11 +347,7 @@ export default function AdminDashboardPage() {
   }, []);
 
   useEffect(() => {
-    if (!showExternalDriveConnectors || !firebaseUser) {
-      setGoogleDriveChecking(false);
-      setGoogleDriveConnected(false);
-      return;
-    }
+    if (!firebaseUser) return;
     let cancelled = false;
     const check = async () => {
       try {
@@ -383,14 +378,9 @@ export default function AdminDashboardPage() {
       cancelled = true;
       window.removeEventListener("message", onMessage);
     };
-  }, [firebaseUser, showExternalDriveConnectors]);
+  }, [firebaseUser]);
 
   useEffect(() => {
-    if (!showExternalDriveConnectors) {
-      setOneDriveChecking(false);
-      setOneDriveConnected(false);
-      return;
-    }
     let cancelled = false;
     fetch("/api/onedrive/token")
       .then((res) => {
@@ -404,7 +394,7 @@ export default function AdminDashboardPage() {
         if (!cancelled) setOneDriveChecking(false);
       });
     return () => { cancelled = true; };
-  }, [showExternalDriveConnectors]);
+  }, []);
 
   const [chartData, setChartData] = useState<{
     trend: Array<{ label: string; shipped: number; added: number; returns: number; disposed: number }>;
@@ -676,30 +666,6 @@ export default function AdminDashboardPage() {
     },
   };
 
-  const kpiCards = visibleKpiIds.map((id) => kpiCardsById[id]).filter(Boolean);
-
-  const snapshotPanelIds = visiblePanelIds.filter(
-    (id): id is Extract<
-      AdminDashboardPanelId,
-      "panel_finance" | "panel_today_revenue" | "panel_alerts"
-    > =>
-      id === "panel_finance" ||
-      id === "panel_today_revenue" ||
-      id === "panel_alerts"
-  );
-  const stackedPanelIds = visiblePanelIds.filter(
-    (id) =>
-      id === "panel_integrations" ||
-      id === "panel_charts" ||
-      id === "panel_recent_activity"
-  );
-  const snapshotColSpan =
-    snapshotPanelIds.length <= 1
-      ? "lg:col-span-12"
-      : snapshotPanelIds.length === 2
-        ? "lg:col-span-6"
-        : "lg:col-span-4";
-
   const collectionRate = financialMetrics.billedInRange > 0
     ? Math.round((financialMetrics.paidInRange / financialMetrics.billedInRange) * 100)
     : 0;
@@ -718,16 +684,6 @@ export default function AdminDashboardPage() {
 
   const cardPad = "px-4 pb-4 pt-4 sm:px-6 sm:pb-6 sm:pt-6";
   const cardHeaderPad = "px-4 pb-2 pt-4 sm:px-6 sm:pt-6";
-  const kpiGridCols =
-    kpiCards.length <= 1
-      ? "xl:grid-cols-1"
-      : kpiCards.length === 2
-        ? "xl:grid-cols-2"
-        : kpiCards.length <= 4
-          ? "xl:grid-cols-4"
-          : kpiCards.length <= 6
-            ? "xl:grid-cols-6"
-            : "xl:grid-cols-4";
 
   return (
     <div className="min-h-full bg-gradient-to-b from-slate-50/95 to-slate-100/80">
@@ -748,8 +704,8 @@ export default function AdminDashboardPage() {
               type="button"
               onClick={() => {
                 setArrangingLayout((v) => !v);
-                setDraggingKpiId(null);
-                setDropKpiId(null);
+                setDraggingWidgetId(null);
+                setDropWidgetId(null);
               }}
               className={cn(
                 "inline-flex h-9 shrink-0 items-center justify-center rounded-md border px-3 text-sm font-medium shadow-sm transition",
@@ -762,10 +718,10 @@ export default function AdminDashboardPage() {
             </button>
             <AdminDashboardCustomizeSheet
               layout={layout}
-              onToggleKpi={toggleKpi}
-              onTogglePanel={togglePanel}
-              onReorderKpi={reorderKpi}
-              onReorderPanel={reorderPanel}
+              onToggleWidget={toggleWidget}
+              onReorderWidget={reorderWidget}
+              onSetColSpan={setWidgetColSpan}
+              onSetKpiColumns={setKpiColumns}
               onReset={resetLayout}
             />
             <div className="flex min-w-0 flex-1 items-center gap-2 sm:flex-initial">
@@ -783,26 +739,72 @@ export default function AdminDashboardPage() {
 
         {arrangingLayout ? (
           <p className="rounded-lg border border-sky-200 bg-sky-50/80 px-3 py-2 text-xs text-sky-800 sm:text-sm">
-            Drag stat cards to rearrange your dashboard. Visibility and panels stay in Customize.
+            Drag any card to rearrange the full dashboard. Use Customize for visibility, width, and KPI density (e.g. 3 per row).
           </p>
         ) : null}
 
-        {/* KPI Cards — order/visibility from Customize; drag when arranging */}
-        {kpiCards.length > 0 && (
-        <section className={cn("grid grid-cols-1 gap-1.5 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3", kpiGridCols)}>
-          {kpiCards.map((kpi) => {
-            const Icon = kpi.icon;
-            const isDragging = draggingKpiId === kpi.id;
-            const isDropTarget = dropKpiId === kpi.id && draggingKpiId !== kpi.id;
-            const card = (
+        <section className="grid grid-cols-12 gap-1.5 sm:gap-4 lg:gap-6">
+          {visibleWidgets.map((widget) => {
+            const spanClass = colSpanClass(widget.colSpan);
+            const isDragging = draggingWidgetId === widget.id;
+            const isDropTarget = dropWidgetId === widget.id && draggingWidgetId !== widget.id;
+
+            const wrap = (node: React.ReactNode) => {
+              if (arrangingLayout) {
+                return (
+                  <div
+                    key={widget.id}
+                    className={cn(
+                      "min-w-0",
+                      spanClass,
+                      isDragging && "opacity-50",
+                      isDropTarget && "ring-2 ring-sky-200 rounded-xl"
+                    )}
+                    draggable
+                    onDragStart={(e) => {
+                      e.dataTransfer.effectAllowed = "move";
+                      e.dataTransfer.setData("text/plain", widget.id);
+                      setDraggingWidgetId(widget.id);
+                      setDropWidgetId(null);
+                    }}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = "move";
+                      setDropWidgetId(widget.id);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      if (draggingWidgetId) reorderWidget(draggingWidgetId, widget.id);
+                      setDraggingWidgetId(null);
+                      setDropWidgetId(null);
+                    }}
+                    onDragEnd={() => {
+                      setDraggingWidgetId(null);
+                      setDropWidgetId(null);
+                    }}
+                  >
+                    {node}
+                  </div>
+                );
+              }
+              return (
+                <div key={widget.id} className={cn("min-w-0", spanClass)}>
+                  {node}
+                </div>
+              );
+            };
+
+            if (isAdminDashboardKpiId(widget.id)) {
+              const kpi = kpiCardsById[widget.id];
+              if (!kpi) return null;
+              const Icon = kpi.icon;
+              const card = (
                 <Card
                   className={cn(
                     "h-full overflow-hidden rounded-xl border-neutral-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.08)] transition-shadow",
                     arrangingLayout
                       ? "cursor-grab active:cursor-grabbing hover:shadow-[0_4px_12px_rgba(0,0,0,0.08)]"
-                      : "hover:shadow-[0_4px_12px_rgba(0,0,0,0.08)]",
-                    isDragging && "opacity-50 border-dashed",
-                    isDropTarget && "border-sky-400 ring-2 ring-sky-200"
+                      : "hover:shadow-[0_4px_12px_rgba(0,0,0,0.08)]"
                   )}
                 >
                   <CardContent className="px-3 py-2.5 sm:p-5">
@@ -831,720 +833,655 @@ export default function AdminDashboardPage() {
                     </div>
                   </CardContent>
                 </Card>
-            );
+              );
 
-            if (arrangingLayout) {
-              return (
-                <div
-                  key={kpi.id}
-                  className="min-w-0"
-                  draggable
-                  onDragStart={(e) => {
-                    e.dataTransfer.effectAllowed = "move";
-                    e.dataTransfer.setData("text/plain", kpi.id);
-                    setDraggingKpiId(kpi.id);
-                    setDropKpiId(null);
-                  }}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    e.dataTransfer.dropEffect = "move";
-                    setDropKpiId(kpi.id);
-                  }}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    if (draggingKpiId) reorderKpi(draggingKpiId, kpi.id);
-                    setDraggingKpiId(null);
-                    setDropKpiId(null);
-                  }}
-                  onDragEnd={() => {
-                    setDraggingKpiId(null);
-                    setDropKpiId(null);
-                  }}
-                >
+              if (arrangingLayout) {
+                return wrap(card);
+              }
+              return wrap(
+                <Link href={kpi.href} className="block h-full min-w-0 cursor-pointer">
                   {card}
-                </div>
-              );
-            }
-
-            return (
-              <Link key={kpi.id} href={kpi.href} className="block min-w-0 cursor-pointer">
-                {card}
-              </Link>
-            );
-          })}
-        </section>
-        )}
-
-        {/* Snapshot cards (finance / revenue / alerts) */}
-        {snapshotPanelIds.length > 0 && (
-        <section className="grid gap-3 sm:gap-4 lg:grid-cols-12 lg:gap-6">
-          {snapshotPanelIds.map((panelId) => {
-            if (panelId === "panel_finance") {
-              return (
-          <Card key={panelId} className={cn("min-w-0 overflow-hidden rounded-xl border-slate-200/80 bg-white/95 shadow-[0_1px_3px_rgba(0,0,0,0.06)]", snapshotColSpan)}>
-            <CardHeader className={cardHeaderPad}>
-              <div className="flex min-w-0 items-center gap-2">
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600 sm:h-9 sm:w-9">
-                  <Wallet className="h-4 w-4" />
-                </div>
-                <div className="min-w-0">
-                  <CardTitle className="text-sm font-semibold text-slate-900 sm:text-base">Finance snapshot</CardTitle>
-                  <CardDescription className="text-xs text-slate-500 sm:text-sm">
-                    {hasDateRange ? "Selected date range" : "All time"}
-                  </CardDescription>
-                </div>
-            </div>
-          </CardHeader>
-            <CardContent className={cn(cardPad, "pt-0")}>
-            {financeLoading ? (
-                <Skeleton className="h-20 w-full rounded-lg" />
-              ) : (
-                <div className="space-y-2.5 sm:space-y-3">
-                  <div className="flex items-center justify-between gap-2 text-sm">
-                    <span className="text-slate-500">Billed</span>
-                    <span className="truncate font-semibold text-slate-900">
-                      ${Number(financialMetrics.billedInRange || 0).toLocaleString("en-US")}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2 text-sm">
-                    <span className="text-slate-500">Paid</span>
-                    <span className="truncate font-semibold text-emerald-600">
-                      ${Number(financialMetrics.paidInRange || 0).toLocaleString("en-US")}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2 text-sm">
-                    <span className="text-slate-500">Due</span>
-                    <span className="truncate font-semibold text-rose-600">
-                      ${Number(dueAmount || 0).toLocaleString("en-US")}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2 text-sm">
-                    <span className="text-slate-500">Collection rate</span>
-                    <span className="font-semibold text-slate-900">{collectionRate}%</span>
-                  </div>
-                  <Link href="/admin/dashboard/invoices" className="inline-flex items-center text-xs font-medium text-emerald-600 hover:underline">
-                    Open invoices <ArrowRight className="ml-1 h-3.5 w-3.5" />
-                  </Link>
-                </div>
-            )}
-          </CardContent>
-        </Card>
-              );
-            }
-            if (panelId === "panel_today_revenue") {
-              return (
-          <Card key={panelId} className={cn("min-w-0 overflow-hidden rounded-xl border-slate-200/80 bg-white/95 shadow-[0_1px_3px_rgba(0,0,0,0.06)]", snapshotColSpan)}>
-            <CardHeader className={cardHeaderPad}>
-              <div className="flex min-w-0 items-center gap-2">
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600 sm:h-9 sm:w-9">
-                  <DollarSign className="h-4 w-4" />
-                </div>
-                <div className="min-w-0">
-                  <CardTitle className="text-sm font-semibold text-slate-900 sm:text-base">Today&apos;s Revenue</CardTitle>
-                  <CardDescription className="text-xs text-slate-500 sm:text-sm">Real-time paid invoices today</CardDescription>
-                </div>
-            </div>
-          </CardHeader>
-            <CardContent className={cn(cardPad, "pt-0")}>
-              {financeLoading ? (
-                <Skeleton className="h-20 w-full rounded-lg" />
-              ) : (
-                <div className="space-y-2.5 sm:space-y-3">
-                  <div className="rounded-lg border border-emerald-100 bg-emerald-50/70 p-3">
-                    <p className="text-xs uppercase tracking-wide text-emerald-700">Collected today</p>
-                    <p className="mt-1 text-xl font-semibold text-emerald-700 sm:text-2xl">
-                      ${Number(financialMetrics.todayPaidRevenue || 0).toLocaleString("en-US")}
-                    </p>
-                  </div>
-                  <div className="flex items-center justify-between gap-2 text-sm">
-                    <span className="text-slate-500">Paid invoices today</span>
-                    <span className="font-semibold text-slate-900">{financialMetrics.todayPaidCount}</span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2 text-sm">
-                    <span className="shrink-0 text-slate-500">Average per invoice</span>
-                    <span className="truncate font-semibold text-slate-900">
-                      ${Number(todayRevenueAvg || 0).toLocaleString("en-US", { maximumFractionDigits: 2 })}
-                    </span>
-                  </div>
-                  <Link href="/admin/dashboard/invoices?tab=paid" className="inline-flex items-center text-xs font-medium text-emerald-600 hover:underline">
-                    Open paid invoices <ArrowRight className="ml-1 h-3.5 w-3.5" />
-                  </Link>
-                </div>
-            )}
-          </CardContent>
-        </Card>
-              );
-            }
-            return (
-          <Card key={panelId} className={cn("min-w-0 overflow-hidden rounded-xl border-slate-200/80 bg-white/95 shadow-[0_1px_3px_rgba(0,0,0,0.06)]", snapshotColSpan)}>
-            <CardHeader className={cardHeaderPad}>
-              <div className="flex min-w-0 items-center gap-2">
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-rose-500/10 text-rose-600 sm:h-9 sm:w-9">
-                  <AlertTriangle className="h-4 w-4" />
-                </div>
-                <div className="min-w-0">
-                  <CardTitle className="text-sm font-semibold text-slate-900 sm:text-base">Alerts</CardTitle>
-                  <CardDescription className="text-xs text-slate-500 sm:text-sm">Needs attention</CardDescription>
-                </div>
-            </div>
-          </CardHeader>
-            <CardContent className={cn(cardPad, "pt-0")}>
-              <div className="space-y-2">
-                {alerts.length === 0 ? (
-                  <p className="text-sm text-emerald-600">No critical alerts right now.</p>
-                ) : (
-                  alerts.slice(0, 4).map((alert) => (
-                    <p key={alert} className="text-sm text-slate-700">• {alert}</p>
-                  ))
-                )}
-                <Link href="/admin/dashboard/notifications" className="inline-flex items-center text-xs font-medium text-rose-600 hover:underline">
-                  Open notifications <ArrowRight className="ml-1 h-3.5 w-3.5" />
                 </Link>
-              </div>
-          </CardContent>
-        </Card>
-            );
+              );
+            }
+
+            switch (widget.id) {
+              case "panel_finance":
+                return wrap(
+                  <Card className="min-w-0 overflow-hidden rounded-xl border-slate-200/80 bg-white/95 shadow-[0_1px_3px_rgba(0,0,0,0.06)]">
+                    <CardHeader className={cardHeaderPad}>
+                      <div className="flex min-w-0 items-center gap-2">
+                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600 sm:h-9 sm:w-9">
+                          <Wallet className="h-4 w-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <CardTitle className="text-sm font-semibold text-slate-900 sm:text-base">Finance snapshot</CardTitle>
+                          <CardDescription className="text-xs text-slate-500 sm:text-sm">
+                            {hasDateRange ? "Selected date range" : "All time"}
+                          </CardDescription>
+                        </div>
+                      </div>
+                    </CardHeader>
+                    <CardContent className={cn(cardPad, "pt-0")}>
+                      {financeLoading ? (
+                        <Skeleton className="h-20 w-full rounded-lg" />
+                      ) : (
+                        <div className="space-y-2.5 sm:space-y-3">
+                          <div className="flex items-center justify-between gap-2 text-sm">
+                            <span className="text-slate-500">Billed</span>
+                            <span className="truncate font-semibold text-slate-900">
+                              ${Number(financialMetrics.billedInRange || 0).toLocaleString("en-US")}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 text-sm">
+                            <span className="text-slate-500">Paid</span>
+                            <span className="truncate font-semibold text-emerald-600">
+                              ${Number(financialMetrics.paidInRange || 0).toLocaleString("en-US")}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 text-sm">
+                            <span className="text-slate-500">Due</span>
+                            <span className="truncate font-semibold text-rose-600">
+                              ${Number(dueAmount || 0).toLocaleString("en-US")}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 text-sm">
+                            <span className="text-slate-500">Collection rate</span>
+                            <span className="font-semibold text-slate-900">{collectionRate}%</span>
+                          </div>
+                          <Link href="/admin/dashboard/invoices" className="inline-flex items-center text-xs font-medium text-emerald-600 hover:underline">
+                            Open invoices <ArrowRight className="ml-1 h-3.5 w-3.5" />
+                          </Link>
+                        </div>
+                      )}
+                    </CardContent>
+                  </Card>
+                );
+
+              case "panel_today_revenue":
+                return wrap(
+                  <Card className="min-w-0 overflow-hidden rounded-xl border-slate-200/80 bg-white/95 shadow-[0_1px_3px_rgba(0,0,0,0.06)]">
+                    <CardHeader className={cardHeaderPad}>
+                      <div className="flex min-w-0 items-center gap-2">
+                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600 sm:h-9 sm:w-9">
+                          <DollarSign className="h-4 w-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <CardTitle className="text-sm font-semibold text-slate-900 sm:text-base">Today&apos;s Revenue</CardTitle>
+                          <CardDescription className="text-xs text-slate-500 sm:text-sm">Real-time paid invoices today</CardDescription>
+                        </div>
+                      </div>
+                    </CardHeader>
+                    <CardContent className={cn(cardPad, "pt-0")}>
+                      {financeLoading ? (
+                        <Skeleton className="h-20 w-full rounded-lg" />
+                      ) : (
+                        <div className="space-y-2.5 sm:space-y-3">
+                          <div className="rounded-lg border border-emerald-100 bg-emerald-50/70 p-3">
+                            <p className="text-xs uppercase tracking-wide text-emerald-700">Collected today</p>
+                            <p className="mt-1 text-xl font-semibold text-emerald-700 sm:text-2xl">
+                              ${Number(financialMetrics.todayPaidRevenue || 0).toLocaleString("en-US")}
+                            </p>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 text-sm">
+                            <span className="text-slate-500">Paid invoices today</span>
+                            <span className="font-semibold text-slate-900">{financialMetrics.todayPaidCount}</span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 text-sm">
+                            <span className="shrink-0 text-slate-500">Average per invoice</span>
+                            <span className="truncate font-semibold text-slate-900">
+                              ${Number(todayRevenueAvg || 0).toLocaleString("en-US", { maximumFractionDigits: 2 })}
+                            </span>
+                          </div>
+                          <Link href="/admin/dashboard/invoices?tab=paid" className="inline-flex items-center text-xs font-medium text-emerald-600 hover:underline">
+                            Open paid invoices <ArrowRight className="ml-1 h-3.5 w-3.5" />
+                          </Link>
+                        </div>
+                      )}
+                    </CardContent>
+                  </Card>
+                );
+
+              case "panel_alerts":
+                return wrap(
+                  <Card className="min-w-0 overflow-hidden rounded-xl border-slate-200/80 bg-white/95 shadow-[0_1px_3px_rgba(0,0,0,0.06)]">
+                    <CardHeader className={cardHeaderPad}>
+                      <div className="flex min-w-0 items-center gap-2">
+                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-rose-500/10 text-rose-600 sm:h-9 sm:w-9">
+                          <AlertTriangle className="h-4 w-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <CardTitle className="text-sm font-semibold text-slate-900 sm:text-base">Alerts</CardTitle>
+                          <CardDescription className="text-xs text-slate-500 sm:text-sm">Needs attention</CardDescription>
+                        </div>
+                      </div>
+                    </CardHeader>
+                    <CardContent className={cn(cardPad, "pt-0")}>
+                      <div className="space-y-2">
+                        {alerts.length === 0 ? (
+                          <p className="text-sm text-emerald-600">No critical alerts right now.</p>
+                        ) : (
+                          alerts.slice(0, 4).map((alert) => (
+                            <p key={alert} className="text-sm text-slate-700">• {alert}</p>
+                          ))
+                        )}
+                        <Link href="/admin/dashboard/notifications" className="inline-flex items-center text-xs font-medium text-rose-600 hover:underline">
+                          Open notifications <ArrowRight className="ml-1 h-3.5 w-3.5" />
+                        </Link>
+                      </div>
+                    </CardContent>
+                  </Card>
+                );
+
+              case "panel_integrations":
+                return wrap(
+                  <Card className="min-w-0 overflow-hidden rounded-xl border-slate-200/80 bg-white/95 shadow-[0_1px_3px_rgba(0,0,0,0.06)]">
+                    <CardHeader className={cardHeaderPad}>
+                      <div className="flex min-w-0 items-center gap-2">
+                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-cyan-500/10 text-cyan-600 sm:h-9 sm:w-9">
+                          <PlugZap className="h-4 w-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <CardTitle className="text-sm font-semibold text-slate-900 sm:text-base">Integrations & Storage</CardTitle>
+                          <CardDescription className="text-xs text-slate-500 sm:text-sm">{integrationHealth}</CardDescription>
+                        </div>
+                      </div>
+                    </CardHeader>
+                    <CardContent className={cn(cardPad, "pt-0")}>
+                      <div className="grid gap-3 sm:gap-4 md:grid-cols-3">
+                        <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3 sm:p-4">
+                          <p className="text-xs uppercase tracking-wide text-slate-500">Order Integrations</p>
+                          {integrationLoading ? (
+                            <Skeleton className="h-16 w-full rounded-lg" />
+                          ) : (
+                            <>
+                              <div className="flex items-center justify-between text-sm">
+                                <span className="text-slate-500">Shopify connections</span>
+                                <span className="font-semibold text-slate-900">{integrationStats.shopify}</span>
+                              </div>
+                              <div className="flex items-center justify-between text-sm">
+                                <span className="text-slate-500">eBay connections</span>
+                                <span className="font-semibold text-slate-900">{integrationStats.ebay}</span>
+                              </div>
+                              <Link href="/admin/dashboard/shopify-orders" className="inline-flex items-center text-xs font-medium text-cyan-600 hover:underline">
+                                Open order integrations <ArrowRight className="ml-1 h-3.5 w-3.5" />
+                              </Link>
+                            </>
+                          )}
+                        </div>
+                        <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3 sm:p-4">
+                          <p className="text-xs uppercase tracking-wide text-slate-500">Label Storage (OneDrive)</p>
+                          <p className="text-xs text-slate-500">Labels uploaded in Outbound Shipment are stored here</p>
+                          {oneDriveChecking ? (
+                            <p className="flex items-center gap-2 text-sm text-slate-500">
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                              Checking…
+                            </p>
+                          ) : oneDriveConnected ? (
+                            <div className="space-y-2">
+                              <p className="flex items-center gap-2 text-sm font-medium text-emerald-600">
+                                <CheckCircle className="h-4 w-4" />
+                                Connected
+                              </p>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  setOneDriveDisconnecting(true);
+                                  try {
+                                    const res = await fetch("/api/onedrive/disconnect", { method: "POST" });
+                                    if (res.ok) {
+                                      setOneDriveConnected(false);
+                                    }
+                                  } finally {
+                                    setOneDriveDisconnecting(false);
+                                  }
+                                }}
+                                disabled={oneDriveDisconnecting}
+                                className="inline-flex items-center rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                              >
+                                {oneDriveDisconnecting ? (
+                                  <>
+                                    <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                                    Disconnecting…
+                                  </>
+                                ) : (
+                                  "Disconnect"
+                                )}
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="space-y-2">
+                              <p className="flex items-center gap-2 text-sm text-amber-600">
+                                <XCircle className="h-4 w-4" />
+                                Not connected
+                              </p>
+                              <a
+                                href="/api/onedrive/auth"
+                                className="inline-flex items-center rounded-md bg-sky-600 px-3 py-2 text-sm font-medium text-white hover:bg-sky-700"
+                              >
+                                Connect OneDrive
+                              </a>
+                            </div>
+                          )}
+                        </div>
+                        <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3 sm:p-4">
+                          <p className="flex items-center gap-1.5 text-xs uppercase tracking-wide text-slate-500">
+                            <Cloud className="h-3.5 w-3.5" />
+                            Recording Storage (Google Drive)
+                          </p>
+                          <p className="text-xs text-slate-500">
+                            Warehouse receiving videos upload to the connected admin Drive
+                          </p>
+                          {googleDriveChecking ? (
+                            <p className="flex items-center gap-2 text-sm text-slate-500">
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                              Checking…
+                            </p>
+                          ) : googleDriveConnected ? (
+                            <div className="space-y-2">
+                              <p className="flex items-center gap-2 text-sm font-medium text-emerald-600">
+                                <CheckCircle className="h-4 w-4" />
+                                Connected
+                              </p>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  if (!firebaseUser) return;
+                                  setGoogleDriveDisconnecting(true);
+                                  try {
+                                    const token = await firebaseUser.getIdToken();
+                                    const response = await fetch("/api/drive/disconnect", {
+                                      method: "POST",
+                                      headers: { Authorization: `Bearer ${token}` },
+                                    });
+                                    if (response.ok) setGoogleDriveConnected(false);
+                                  } catch {
+                                    setGoogleDriveConnected(true);
+                                  } finally {
+                                    setGoogleDriveDisconnecting(false);
+                                  }
+                                }}
+                                disabled={googleDriveDisconnecting}
+                                className="inline-flex items-center rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                              >
+                                {googleDriveDisconnecting ? (
+                                  <>
+                                    <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                                    Disconnecting…
+                                  </>
+                                ) : (
+                                  "Disconnect"
+                                )}
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="space-y-2">
+                              <p className="flex items-center gap-2 text-sm text-amber-600">
+                                <XCircle className="h-4 w-4" />
+                                Not connected
+                              </p>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  if (!firebaseUser) return;
+                                  setGoogleDriveConnecting(true);
+                                  try {
+                                    const token = await firebaseUser.getIdToken();
+                                    const response = await fetch("/api/drive/auth", {
+                                      headers: { Authorization: `Bearer ${token}` },
+                                    });
+                                    const data = await response.json();
+                                    if (!response.ok) {
+                                      throw new Error(data.error || "Could not connect Google Drive");
+                                    }
+                                    window.open(data.authUrl, "google-drive-connect", "width=620,height=760");
+                                  } catch {
+                                    setGoogleDriveConnected(false);
+                                  } finally {
+                                    setGoogleDriveConnecting(false);
+                                  }
+                                }}
+                                disabled={googleDriveConnecting}
+                                className="inline-flex items-center rounded-md bg-emerald-600 px-3 py-2 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
+                              >
+                                {googleDriveConnecting ? (
+                                  <>
+                                    <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                                    Opening…
+                                  </>
+                                ) : (
+                                  "Connect Google Drive"
+                                )}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </CardContent>
+                  </Card>
+                );
+
+              case "panel_charts":
+                return wrap(
+                  <div className="flex flex-col gap-3 sm:gap-4 lg:gap-6">
+                    {/* Charts row 1: Trend + Status donut */}
+                    <section className="grid gap-3 sm:gap-4 lg:grid-cols-12 lg:gap-6">
+                      <Card className="min-w-0 overflow-hidden rounded-xl border-slate-200/80 bg-white/95 shadow-[0_1px_3px_rgba(0,0,0,0.06)] backdrop-blur-sm lg:col-span-8">
+                        <CardHeader className={cardHeaderPad}>
+                          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+                            <div className="flex min-w-0 items-center gap-2">
+                              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-500/10 text-blue-600 sm:h-9 sm:w-9">
+                                <TrendingUp className="h-4 w-4" />
+                              </div>
+                              <div className="min-w-0">
+                                <CardTitle className="text-sm font-semibold text-slate-900 sm:text-base">
+                                  {hasDateRange
+                                    ? "Inventory & Shipment Activity"
+                                    : `Activity (Last ${trendRange} days)`}
+                                </CardTitle>
+                                <CardDescription className="text-xs text-slate-500 sm:text-sm">
+                                  {hasDateRange ? "Selected date range" : `Shipped, added, returns & disposed — ${trendRange}d`}
+                                </CardDescription>
+                              </div>
+                            </div>
+                            {!hasDateRange && (
+                              <div className="inline-flex self-start rounded-lg border border-slate-200 bg-slate-50/80 p-1">
+                                {([7, 14, 30] as const).map((d) => (
+                                  <button
+                                    key={d}
+                                    type="button"
+                                    onClick={() => setTrendRange(d)}
+                                    className={cn(
+                                      "rounded-md px-2.5 py-1 text-xs font-medium transition sm:px-3 sm:py-1.5",
+                                      trendRange === d ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
+                                    )}
+                                  >
+                                    {d}d
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </CardHeader>
+                        <CardContent className={cn(cardPad, "pt-0")}>
+                          {chartLoading ? (
+                            <Skeleton className="h-[200px] w-full rounded-lg sm:h-[280px]" />
+                          ) : (
+                            <ChartContainer config={trendChartConfig} className="h-[200px] w-full sm:h-[280px]">
+                              <AreaChart data={chartData.trend} margin={{ top: 8, right: 4, left: -12, bottom: 0 }} animationDuration={400} animationEasing="ease-out">
+                                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgb(226 232 240)" />
+                                <XAxis dataKey="label" tickLine={false} axisLine={false} tickMargin={8} tick={{ fontSize: 11 }} interval="preserveStartEnd" minTickGap={28} />
+                                <ChartTooltip content={<ChartTooltipContent />} />
+                                <ChartLegend content={<ChartLegendContent className="flex-wrap gap-2" />} />
+                                <Area dataKey="shipped" type="monotone" fill="var(--color-shipped)" fillOpacity={0.2} stroke="var(--color-shipped)" strokeWidth={2} />
+                                <Area dataKey="added" type="monotone" fill="var(--color-added)" fillOpacity={0.2} stroke="var(--color-added)" strokeWidth={2} />
+                                <Area dataKey="returns" type="monotone" fill="var(--color-returns)" fillOpacity={0.16} stroke="var(--color-returns)" strokeWidth={2} />
+                                <Area dataKey="disposed" type="monotone" fill="var(--color-disposed)" fillOpacity={0.16} stroke="var(--color-disposed)" strokeWidth={2} />
+                              </AreaChart>
+                            </ChartContainer>
+                          )}
+                        </CardContent>
+                      </Card>
+
+                      <Card className="min-w-0 overflow-hidden rounded-xl border-slate-200/80 bg-white/95 shadow-[0_1px_3px_rgba(0,0,0,0.06)] backdrop-blur-sm lg:col-span-4">
+                        <CardHeader className={cardHeaderPad}>
+                          <div className="flex min-w-0 items-center gap-2">
+                            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-violet-500/10 text-violet-600 sm:h-9 sm:w-9">
+                              <PieChartIcon className="h-4 w-4" />
+                            </div>
+                            <div className="min-w-0">
+                              <CardTitle className="text-sm font-semibold text-slate-900 sm:text-base">Request Status</CardTitle>
+                              <CardDescription className="text-xs text-slate-500 sm:text-sm">Pending · processing · shipped · rejected</CardDescription>
+                            </div>
+                          </div>
+                        </CardHeader>
+                        <CardContent className={cn(cardPad, "pt-0")}>
+                          {chartLoading ? (
+                            <Skeleton className="h-[220px] w-full rounded-lg sm:h-[280px]" />
+                          ) : (
+                            <ChartContainer config={statusChartConfig} className="h-[220px] w-full sm:h-[280px]">
+                              <PieChart animationDuration={400} animationEasing="ease-out">
+                                <ChartTooltip content={<ChartTooltipContent />} />
+                                <ChartLegend content={<ChartLegendContent nameKey="name" className="grid grid-cols-2 gap-x-3 gap-y-1.5 justify-items-start text-xs" />} />
+                                <Pie data={chartData.statusDonut} dataKey="value" nameKey="name" innerRadius={48} outerRadius={72} paddingAngle={2}>
+                                  {chartData.statusDonut.map((entry, i) => (
+                                    <Cell key={`cell-${i}`} fill={entry.fill} />
+                                  ))}
+                                </Pie>
+                              </PieChart>
+                            </ChartContainer>
+                          )}
+                        </CardContent>
+                      </Card>
+                    </section>
+
+                    {/* Charts row 2: Requests trend + Top users by activity */}
+                    <section className="grid gap-3 sm:gap-4 lg:grid-cols-12 lg:gap-6">
+                      <Card className="min-w-0 overflow-hidden rounded-xl border-slate-200/80 bg-white/95 shadow-[0_1px_3px_rgba(0,0,0,0.06)] backdrop-blur-sm lg:col-span-6">
+                        <CardHeader className={cardHeaderPad}>
+                          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+                            <div className="flex min-w-0 items-center gap-2">
+                              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-fuchsia-500/10 text-fuchsia-600 sm:h-9 sm:w-9">
+                                <TrendingUp className="h-4 w-4" />
+                              </div>
+                              <div className="min-w-0">
+                                <CardTitle className="text-sm font-semibold text-slate-900 sm:text-base">Request Activity Trend</CardTitle>
+                                <CardDescription className="text-xs text-slate-500 sm:text-sm">
+                                  {hasDateRange ? "Date range" : `${requestTrendRange}d view`}
+                                </CardDescription>
+                              </div>
+                            </div>
+                            {!hasDateRange && (
+                              <div className="inline-flex self-start rounded-lg border border-slate-200 bg-slate-50/80 p-1">
+                                {([7, 14, 30] as const).map((d) => (
+                                  <button
+                                    key={d}
+                                    type="button"
+                                    onClick={() => setRequestTrendRange(d)}
+                                    className={cn(
+                                      "rounded-md px-2.5 py-1 text-xs font-medium transition sm:px-3 sm:py-1.5",
+                                      requestTrendRange === d ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
+                                    )}
+                                  >
+                                    {d}d
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </CardHeader>
+                        <CardContent className={cn(cardPad, "pt-0")}>
+                          {chartLoading ? (
+                            <Skeleton className="h-[200px] w-full rounded-lg sm:h-[260px]" />
+                          ) : (
+                            <ChartContainer config={requestTrendConfig} className="h-[200px] w-full sm:h-[260px]">
+                              <AreaChart data={chartData.requestTrend} margin={{ top: 8, right: 4, left: -12, bottom: 0 }} animationDuration={400} animationEasing="ease-out">
+                                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgb(226 232 240)" />
+                                <XAxis dataKey="label" tickLine={false} axisLine={false} tickMargin={8} tick={{ fontSize: 11 }} interval="preserveStartEnd" minTickGap={28} />
+                                <ChartTooltip content={<ChartTooltipContent />} />
+                                <ChartLegend content={<ChartLegendContent />} />
+                                <Area dataKey="total" type="monotone" fill="var(--color-total)" fillOpacity={0.22} stroke="var(--color-total)" strokeWidth={2} />
+                              </AreaChart>
+                            </ChartContainer>
+                          )}
+                        </CardContent>
+                      </Card>
+
+                      <Card className="min-w-0 overflow-hidden rounded-xl border-slate-200/80 bg-white/95 shadow-[0_1px_3px_rgba(0,0,0,0.06)] backdrop-blur-sm lg:col-span-6">
+                        <CardHeader className={cardHeaderPad}>
+                          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+                            <div className="min-w-0">
+                              <CardTitle className="text-sm font-semibold text-slate-900 sm:text-base">Top Active Clients</CardTitle>
+                              <CardDescription className="text-xs text-slate-500 sm:text-sm">
+                                By revenue — {hasDateRange ? "date range" : `last ${topUsersRange} days`}
+                              </CardDescription>
+                            </div>
+                            {!hasDateRange && (
+                              <div className="inline-flex self-start rounded-lg border border-slate-200 bg-slate-50/80 p-1">
+                                {([7, 14, 30] as const).map((d) => (
+                                  <button
+                                    key={d}
+                                    type="button"
+                                    onClick={() => setTopUsersRange(d)}
+                                    className={cn(
+                                      "rounded-md px-2.5 py-1 text-xs font-medium transition sm:px-3 sm:py-1.5",
+                                      topUsersRange === d ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
+                                    )}
+                                  >
+                                    {d}d
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </CardHeader>
+                        <CardContent className={cn(cardPad, "pt-0")}>
+                          {financeLoading && topClientsByRevenue.length === 0 ? (
+                            <Skeleton className="h-[200px] w-full rounded-lg sm:h-[260px]" />
+                          ) : (
+                            <ChartContainer config={topClientsConfig} className="h-[200px] w-full sm:h-[260px]">
+                              <BarChart data={topClientsByRevenue} layout="vertical" margin={{ left: 0, right: 4 }} animationDuration={400} animationEasing="ease-out">
+                                <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="rgb(226 232 240)" />
+                                <XAxis type="number" tickLine={false} axisLine={false} tickMargin={8} tick={{ fontSize: 11 }} tickFormatter={(v) => `$${Number(v).toLocaleString("en-US")}`} />
+                                <YAxis type="category" dataKey="user" tickLine={false} axisLine={false} width={72} tick={{ fontSize: 11 }} />
+                                <ChartTooltip content={<ChartTooltipContent formatter={(value) => `$${Number(value).toLocaleString("en-US")}`} />} />
+                                <Bar dataKey="count" radius={[0, 6, 6, 0]} fill="var(--color-count)" />
+                              </BarChart>
+                            </ChartContainer>
+                          )}
+                        </CardContent>
+                      </Card>
+                    </section>
+
+                    {/* Separate section: Requests by type */}
+                    <section className="grid gap-3 sm:gap-4 lg:grid-cols-12 lg:gap-6">
+                      <Card className="min-w-0 overflow-hidden rounded-xl border-slate-200/80 bg-white/95 shadow-[0_1px_3px_rgba(0,0,0,0.06)] backdrop-blur-sm lg:col-span-12">
+                        <CardHeader className={cardHeaderPad}>
+                          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+                            <div className="flex min-w-0 items-center gap-2">
+                              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-500/10 text-indigo-600 sm:h-9 sm:w-9">
+                                <BarChart3 className="h-4 w-4" />
+                              </div>
+                              <div className="min-w-0">
+                                <CardTitle className="text-sm font-semibold text-slate-900 sm:text-base">Operational Workload</CardTitle>
+                                <CardDescription className="text-xs text-slate-500 sm:text-sm">
+                                  Shipment · inventory · returns · dispose — {hasDateRange ? "date range" : `${requestTypesRange}d`}
+                                </CardDescription>
+                              </div>
+                            </div>
+                            {!hasDateRange && (
+                              <div className="inline-flex self-start rounded-lg border border-slate-200 bg-slate-50/80 p-1">
+                                {([7, 14, 30] as const).map((d) => (
+                                  <button
+                                    key={d}
+                                    type="button"
+                                    onClick={() => setRequestTypesRange(d)}
+                                    className={cn(
+                                      "rounded-md px-2.5 py-1 text-xs font-medium transition sm:px-3 sm:py-1.5",
+                                      requestTypesRange === d ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
+                                    )}
+                                  >
+                                    {d}d
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </CardHeader>
+                        <CardContent className={cn(cardPad, "pt-0")}>
+                          {chartLoading ? (
+                            <Skeleton className="h-[200px] w-full rounded-lg sm:h-[260px]" />
+                          ) : (
+                            <ChartContainer config={requestTypesChartConfig} className="h-[200px] w-full sm:h-[260px]">
+                              <BarChart data={chartData.requestTypes} layout="vertical" margin={{ left: 0, right: 8 }} animationDuration={400} animationEasing="ease-out">
+                                <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="rgb(226 232 240)" />
+                                <XAxis type="number" tickLine={false} axisLine={false} tickMargin={8} tick={{ fontSize: 11 }} />
+                                <YAxis type="category" dataKey="type" tickLine={false} axisLine={false} width={78} tick={{ fontSize: 11 }} />
+                                <ChartTooltip content={<ChartTooltipContent />} />
+                                <ChartLegend content={<ChartLegendContent />} />
+                                <Bar dataKey="count" nameKey="type" radius={[0, 6, 6, 0]}>
+                                  {chartData.requestTypes.map((entry, i) => (
+                                    <Cell key={`type-cell-${i}`} fill={entry.fill} />
+                                  ))}
+                                </Bar>
+                              </BarChart>
+                            </ChartContainer>
+                          )}
+                        </CardContent>
+                      </Card>
+                    </section>
+                  </div>
+                );
+
+              case "panel_recent_activity":
+                return wrap(
+                  <Card className="min-w-0 overflow-hidden rounded-xl border-slate-200/80 bg-white/95 shadow-[0_1px_3px_rgba(0,0,0,0.06)] backdrop-blur-sm">
+                    <CardHeader className={cardHeaderPad}>
+                      <CardTitle className="text-sm font-semibold text-slate-900 sm:text-base">Recent activity</CardTitle>
+                      <CardDescription className="text-xs text-slate-500 sm:text-sm">Latest requests in selected period</CardDescription>
+                    </CardHeader>
+                    <CardContent className={cn(cardPad, "pt-0")}>
+                      {chartLoading ? (
+                        <Skeleton className="h-[200px] w-full rounded-lg sm:h-[260px]" />
+                      ) : (
+                        <div className="overflow-x-auto rounded-lg border border-slate-200/80">
+                          <Table>
+                            <TableHeader>
+                              <TableRow className="border-slate-200 bg-slate-50/80 hover:bg-slate-50/80">
+                                <TableHead className="whitespace-nowrap font-medium text-slate-600">Type</TableHead>
+                                <TableHead className="whitespace-nowrap font-medium text-slate-600">User</TableHead>
+                                <TableHead className="whitespace-nowrap font-medium text-slate-600">Date</TableHead>
+                                <TableHead className="whitespace-nowrap font-medium text-slate-600">Status</TableHead>
+                              </TableRow>
+                            </TableHeader>
+                            <TableBody>
+                              {chartData.recentActivity.length === 0 ? (
+                                <TableRow>
+                                  <TableCell colSpan={4} className="py-10 text-center text-sm text-slate-500">
+                                    No recent activity in this period
+                                  </TableCell>
+                                </TableRow>
+                              ) : (
+                                chartData.recentActivity.map((row) => (
+                                  <TableRow key={row.id} className="border-slate-100">
+                                    <TableCell className="whitespace-nowrap font-medium text-slate-900">
+                                      <Link href="/admin/dashboard/notifications" className="hover:underline">
+                                        {row.type}
+                                      </Link>
+                                    </TableCell>
+                                    <TableCell className="max-w-[140px] truncate text-slate-600 sm:max-w-none">
+                                      {row.userName}
+                                    </TableCell>
+                                    <TableCell className="whitespace-nowrap text-slate-600">{row.date}</TableCell>
+                                    <TableCell>
+                                      <span
+                                        className={cn(
+                                          "inline-flex rounded-full px-2 py-0.5 text-xs font-medium",
+                                          row.status.toLowerCase() === "pending" && "bg-amber-100 text-amber-800",
+                                          row.status.toLowerCase() === "approved" && "bg-blue-100 text-blue-800",
+                                          row.status.toLowerCase() === "rejected" && "bg-red-100 text-red-800",
+                                          !["pending", "approved", "rejected"].includes(row.status.toLowerCase()) && "bg-slate-100 text-slate-700"
+                                        )}
+                                      >
+                                        {row.status}
+                                      </span>
+                                    </TableCell>
+                                  </TableRow>
+                                ))
+                              )}
+                            </TableBody>
+                          </Table>
+                        </div>
+                      )}
+                    </CardContent>
+                  </Card>
+                );
+
+              default:
+                return null;
+            }
           })}
         </section>
-        )}
-
-        {stackedPanelIds.map((stackedId) => {
-          if (stackedId === "panel_integrations") {
-            return (
-        <section key={stackedId} className="grid gap-3 sm:gap-4 lg:grid-cols-12 lg:gap-6">
-          <Card className="min-w-0 overflow-hidden rounded-xl border-slate-200/80 bg-white/95 shadow-[0_1px_3px_rgba(0,0,0,0.06)] lg:col-span-12">
-            <CardHeader className={cardHeaderPad}>
-              <div className="flex min-w-0 items-center gap-2">
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-cyan-500/10 text-cyan-600 sm:h-9 sm:w-9">
-                  <PlugZap className="h-4 w-4" />
-                </div>
-                <div className="min-w-0">
-                  <CardTitle className="text-sm font-semibold text-slate-900 sm:text-base">Integrations & Storage</CardTitle>
-                  <CardDescription className="text-xs text-slate-500 sm:text-sm">{integrationHealth}</CardDescription>
-                </div>
-            </div>
-          </CardHeader>
-            <CardContent className={cn(cardPad, "pt-0")}>
-              <div
-                className={cn(
-                  "grid gap-3 sm:gap-4",
-                  showExternalDriveConnectors ? "md:grid-cols-3" : "md:grid-cols-2"
-                )}
-              >
-                <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3 sm:p-4">
-                  <p className="text-xs uppercase tracking-wide text-slate-500">Order Integrations</p>
-                  {integrationLoading ? (
-                    <Skeleton className="h-16 w-full rounded-lg" />
-                  ) : (
-                    <>
-                      <div className="flex items-center justify-between text-sm">
-                        <span className="text-slate-500">Shopify connections</span>
-                        <span className="font-semibold text-slate-900">{integrationStats.shopify}</span>
-                      </div>
-                      <div className="flex items-center justify-between text-sm">
-                        <span className="text-slate-500">eBay connections</span>
-                        <span className="font-semibold text-slate-900">{integrationStats.ebay}</span>
-                      </div>
-                      <Link href="/admin/dashboard/shopify-orders" className="inline-flex items-center text-xs font-medium text-cyan-600 hover:underline">
-                        Open order integrations <ArrowRight className="ml-1 h-3.5 w-3.5" />
-                      </Link>
-                    </>
-                  )}
-                </div>
-                {showExternalDriveConnectors ? (
-                  <>
-                <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3 sm:p-4">
-                  <p className="text-xs uppercase tracking-wide text-slate-500">Label Storage (OneDrive)</p>
-                  <p className="text-xs text-slate-500">Labels uploaded in Outbound Shipment are stored here</p>
-                  {oneDriveChecking ? (
-                    <p className="flex items-center gap-2 text-sm text-slate-500">
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      Checking…
-                    </p>
-                  ) : oneDriveConnected ? (
-                    <div className="space-y-2">
-                      <p className="flex items-center gap-2 text-sm font-medium text-emerald-600">
-                        <CheckCircle className="h-4 w-4" />
-                        Connected
-                      </p>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          setOneDriveDisconnecting(true);
-                          try {
-                            const res = await fetch("/api/onedrive/disconnect", { method: "POST" });
-                            if (res.ok) {
-                              setOneDriveConnected(false);
-                            }
-                          } finally {
-                            setOneDriveDisconnecting(false);
-                          }
-                        }}
-                        disabled={oneDriveDisconnecting}
-                        className="inline-flex items-center rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                      >
-                        {oneDriveDisconnecting ? (
-                          <>
-                            <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
-                            Disconnecting…
-                          </>
-                        ) : (
-                          "Disconnect"
-                        )}
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="space-y-2">
-                      <p className="flex items-center gap-2 text-sm text-amber-600">
-                        <XCircle className="h-4 w-4" />
-                        Not connected
-                      </p>
-                      <a
-                        href="/api/onedrive/auth"
-                        className="inline-flex items-center rounded-md bg-sky-600 px-3 py-2 text-sm font-medium text-white hover:bg-sky-700"
-                      >
-                        Connect OneDrive
-                      </a>
-                    </div>
-                  )}
-                </div>
-                <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3 sm:p-4">
-                  <p className="flex items-center gap-1.5 text-xs uppercase tracking-wide text-slate-500">
-                    <Cloud className="h-3.5 w-3.5" />
-                    Recording Storage (Google Drive)
-                  </p>
-                  <p className="text-xs text-slate-500">
-                    Warehouse receiving videos upload to the connected admin Drive
-                  </p>
-                  {googleDriveChecking ? (
-                    <p className="flex items-center gap-2 text-sm text-slate-500">
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      Checking…
-                    </p>
-                  ) : googleDriveConnected ? (
-                    <div className="space-y-2">
-                      <p className="flex items-center gap-2 text-sm font-medium text-emerald-600">
-                        <CheckCircle className="h-4 w-4" />
-                        Connected
-                      </p>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          if (!firebaseUser) return;
-                          setGoogleDriveDisconnecting(true);
-                          try {
-                            const token = await firebaseUser.getIdToken();
-                            const response = await fetch("/api/drive/disconnect", {
-                              method: "POST",
-                              headers: { Authorization: `Bearer ${token}` },
-                            });
-                            if (response.ok) setGoogleDriveConnected(false);
-                          } catch {
-                            setGoogleDriveConnected(true);
-                          } finally {
-                            setGoogleDriveDisconnecting(false);
-                          }
-                        }}
-                        disabled={googleDriveDisconnecting}
-                        className="inline-flex items-center rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                      >
-                        {googleDriveDisconnecting ? (
-                          <>
-                            <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
-                            Disconnecting…
-                          </>
-                        ) : (
-                          "Disconnect"
-                        )}
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="space-y-2">
-                      <p className="flex items-center gap-2 text-sm text-amber-600">
-                        <XCircle className="h-4 w-4" />
-                        Not connected
-                      </p>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          if (!firebaseUser) return;
-                          setGoogleDriveConnecting(true);
-                          try {
-                            const token = await firebaseUser.getIdToken();
-                            const response = await fetch("/api/drive/auth", {
-                              headers: { Authorization: `Bearer ${token}` },
-                            });
-                            const data = await response.json();
-                            if (!response.ok) {
-                              throw new Error(data.error || "Could not connect Google Drive");
-                            }
-                            window.open(data.authUrl, "google-drive-connect", "width=620,height=760");
-                          } catch {
-                            setGoogleDriveConnected(false);
-                          } finally {
-                            setGoogleDriveConnecting(false);
-                          }
-                        }}
-                        disabled={googleDriveConnecting}
-                        className="inline-flex items-center rounded-md bg-emerald-600 px-3 py-2 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
-                      >
-                        {googleDriveConnecting ? (
-                          <>
-                            <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
-                            Opening…
-                          </>
-                        ) : (
-                          "Connect Google Drive"
-                        )}
-                      </button>
-                    </div>
-                  )}
-                </div>
-                  </>
-                ) : (
-                  <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3 sm:p-4">
-                    <p className="flex items-center gap-1.5 text-xs uppercase tracking-wide text-slate-500">
-                      <Cloud className="h-3.5 w-3.5" />
-                      Media Storage (Firebase)
-                    </p>
-                    <p className="text-xs text-slate-500">
-                      Labels, warehouse camera clips, and inbound evidence use Firebase Storage for this white-label org — no OneDrive or Google Drive connect needed.
-                    </p>
-                    <p className="flex items-center gap-2 text-sm font-medium text-emerald-600">
-                      <CheckCircle className="h-4 w-4" />
-                      Active
-                    </p>
-                  </div>
-                )}
-              </div>
-          </CardContent>
-        </Card>
-        </section>
-            );
-          }
-
-          if (stackedId === "panel_charts") {
-            return (
-              <React.Fragment key={stackedId}>
-        {/* Charts row 1: Trend + Status donut */}
-        <section className="grid gap-3 sm:gap-4 lg:grid-cols-12 lg:gap-6">
-          <Card className="min-w-0 overflow-hidden rounded-xl border-slate-200/80 bg-white/95 shadow-[0_1px_3px_rgba(0,0,0,0.06)] backdrop-blur-sm lg:col-span-8">
-            <CardHeader className={cardHeaderPad}>
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
-                <div className="flex min-w-0 items-center gap-2">
-                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-500/10 text-blue-600 sm:h-9 sm:w-9">
-                    <TrendingUp className="h-4 w-4" />
-                  </div>
-            <div className="min-w-0">
-                    <CardTitle className="text-sm font-semibold text-slate-900 sm:text-base">
-                      {hasDateRange
-                        ? "Inventory & Shipment Activity"
-                        : `Activity (Last ${trendRange} days)`}
-              </CardTitle>
-                    <CardDescription className="text-xs text-slate-500 sm:text-sm">
-                      {hasDateRange ? "Selected date range" : `Shipped, added, returns & disposed — ${trendRange}d`}
-              </CardDescription>
-            </div>
-            </div>
-                {!hasDateRange && (
-                  <div className="inline-flex self-start rounded-lg border border-slate-200 bg-slate-50/80 p-1">
-                    {([7, 14, 30] as const).map((d) => (
-                      <button
-                        key={d}
-                        type="button"
-                        onClick={() => setTrendRange(d)}
-                        className={cn(
-                          "rounded-md px-2.5 py-1 text-xs font-medium transition sm:px-3 sm:py-1.5",
-                          trendRange === d ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
-                        )}
-                      >
-                        {d}d
-                      </button>
-                    ))}
-                  </div>
-                )}
-          </div>
-        </CardHeader>
-            <CardContent className={cn(cardPad, "pt-0")}>
-              {chartLoading ? (
-                <Skeleton className="h-[200px] w-full rounded-lg sm:h-[280px]" />
-              ) : (
-                <ChartContainer config={trendChartConfig} className="h-[200px] w-full sm:h-[280px]">
-                  <AreaChart data={chartData.trend} margin={{ top: 8, right: 4, left: -12, bottom: 0 }} animationDuration={400} animationEasing="ease-out">
-                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgb(226 232 240)" />
-                    <XAxis dataKey="label" tickLine={false} axisLine={false} tickMargin={8} tick={{ fontSize: 11 }} interval="preserveStartEnd" minTickGap={28} />
-                    <ChartTooltip content={<ChartTooltipContent />} />
-                    <ChartLegend content={<ChartLegendContent className="flex-wrap gap-2" />} />
-                    <Area dataKey="shipped" type="monotone" fill="var(--color-shipped)" fillOpacity={0.2} stroke="var(--color-shipped)" strokeWidth={2} />
-                    <Area dataKey="added" type="monotone" fill="var(--color-added)" fillOpacity={0.2} stroke="var(--color-added)" strokeWidth={2} />
-                    <Area dataKey="returns" type="monotone" fill="var(--color-returns)" fillOpacity={0.16} stroke="var(--color-returns)" strokeWidth={2} />
-                    <Area dataKey="disposed" type="monotone" fill="var(--color-disposed)" fillOpacity={0.16} stroke="var(--color-disposed)" strokeWidth={2} />
-                  </AreaChart>
-                </ChartContainer>
-            )}
-          </CardContent>
-        </Card>
-
-          <Card className="min-w-0 overflow-hidden rounded-xl border-slate-200/80 bg-white/95 shadow-[0_1px_3px_rgba(0,0,0,0.06)] backdrop-blur-sm lg:col-span-4">
-            <CardHeader className={cardHeaderPad}>
-              <div className="flex min-w-0 items-center gap-2">
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-violet-500/10 text-violet-600 sm:h-9 sm:w-9">
-                  <PieChartIcon className="h-4 w-4" />
-              </div>
-            <div className="min-w-0">
-                  <CardTitle className="text-sm font-semibold text-slate-900 sm:text-base">Request Status</CardTitle>
-                  <CardDescription className="text-xs text-slate-500 sm:text-sm">Pending · processing · shipped · rejected</CardDescription>
-            </div>
-          </div>
-        </CardHeader>
-            <CardContent className={cn(cardPad, "pt-0")}>
-              {chartLoading ? (
-                <Skeleton className="h-[220px] w-full rounded-lg sm:h-[280px]" />
-              ) : (
-                <ChartContainer config={statusChartConfig} className="h-[220px] w-full sm:h-[280px]">
-                  <PieChart animationDuration={400} animationEasing="ease-out">
-                    <ChartTooltip content={<ChartTooltipContent />} />
-                    <ChartLegend content={<ChartLegendContent nameKey="name" className="grid grid-cols-2 gap-x-3 gap-y-1.5 justify-items-start text-xs" />} />
-                    <Pie data={chartData.statusDonut} dataKey="value" nameKey="name" innerRadius={48} outerRadius={72} paddingAngle={2}>
-                      {chartData.statusDonut.map((entry, i) => (
-                        <Cell key={`cell-${i}`} fill={entry.fill} />
-                      ))}
-                    </Pie>
-                  </PieChart>
-                </ChartContainer>
-              )}
-            </CardContent>
-          </Card>
-        </section>
-
-        {/* Charts row 2: Requests trend + Top users by activity */}
-        <section className="grid gap-3 sm:gap-4 lg:grid-cols-12 lg:gap-6">
-          <Card className="min-w-0 overflow-hidden rounded-xl border-slate-200/80 bg-white/95 shadow-[0_1px_3px_rgba(0,0,0,0.06)] backdrop-blur-sm lg:col-span-6">
-            <CardHeader className={cardHeaderPad}>
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
-              <div className="flex min-w-0 items-center gap-2">
-                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-fuchsia-500/10 text-fuchsia-600 sm:h-9 sm:w-9">
-                    <TrendingUp className="h-4 w-4" />
-              </div>
-                <div className="min-w-0">
-                  <CardTitle className="text-sm font-semibold text-slate-900 sm:text-base">Request Activity Trend</CardTitle>
-                  <CardDescription className="text-xs text-slate-500 sm:text-sm">
-                    {hasDateRange ? "Date range" : `${requestTrendRange}d view`}
-                  </CardDescription>
-                </div>
-                </div>
-                {!hasDateRange && (
-                  <div className="inline-flex self-start rounded-lg border border-slate-200 bg-slate-50/80 p-1">
-                    {([7, 14, 30] as const).map((d) => (
-                      <button
-                        key={d}
-                        type="button"
-                        onClick={() => setRequestTrendRange(d)}
-                        className={cn(
-                          "rounded-md px-2.5 py-1 text-xs font-medium transition sm:px-3 sm:py-1.5",
-                          requestTrendRange === d ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
-                        )}
-                      >
-                        {d}d
-                      </button>
-                    ))}
-                      </div>
-                )}
-                            </div>
-            </CardHeader>
-            <CardContent className={cn(cardPad, "pt-0")}>
-              {chartLoading ? (
-                <Skeleton className="h-[200px] w-full rounded-lg sm:h-[260px]" />
-              ) : (
-                <ChartContainer config={requestTrendConfig} className="h-[200px] w-full sm:h-[260px]">
-                  <AreaChart data={chartData.requestTrend} margin={{ top: 8, right: 4, left: -12, bottom: 0 }} animationDuration={400} animationEasing="ease-out">
-                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgb(226 232 240)" />
-                    <XAxis dataKey="label" tickLine={false} axisLine={false} tickMargin={8} tick={{ fontSize: 11 }} interval="preserveStartEnd" minTickGap={28} />
-                    <ChartTooltip content={<ChartTooltipContent />} />
-                    <ChartLegend content={<ChartLegendContent />} />
-                    <Area dataKey="total" type="monotone" fill="var(--color-total)" fillOpacity={0.22} stroke="var(--color-total)" strokeWidth={2} />
-                  </AreaChart>
-                </ChartContainer>
-              )}
-            </CardContent>
-          </Card>
-
-          <Card className="min-w-0 overflow-hidden rounded-xl border-slate-200/80 bg-white/95 shadow-[0_1px_3px_rgba(0,0,0,0.06)] backdrop-blur-sm lg:col-span-6">
-            <CardHeader className={cardHeaderPad}>
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
-                <div className="min-w-0">
-                  <CardTitle className="text-sm font-semibold text-slate-900 sm:text-base">Top Active Clients</CardTitle>
-                  <CardDescription className="text-xs text-slate-500 sm:text-sm">
-                    By revenue — {hasDateRange ? "date range" : `last ${topUsersRange} days`}
-                  </CardDescription>
-                </div>
-                {!hasDateRange && (
-                  <div className="inline-flex self-start rounded-lg border border-slate-200 bg-slate-50/80 p-1">
-                    {([7, 14, 30] as const).map((d) => (
-                      <button
-                        key={d}
-                        type="button"
-                        onClick={() => setTopUsersRange(d)}
-                        className={cn(
-                          "rounded-md px-2.5 py-1 text-xs font-medium transition sm:px-3 sm:py-1.5",
-                          topUsersRange === d ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
-                        )}
-                      >
-                        {d}d
-                      </button>
-                    ))}
-                  </div>
-                        )}
-                      </div>
-            </CardHeader>
-            <CardContent className={cn(cardPad, "pt-0")}>
-              {financeLoading && topClientsByRevenue.length === 0 ? (
-                <Skeleton className="h-[200px] w-full rounded-lg sm:h-[260px]" />
-              ) : (
-                <ChartContainer config={topClientsConfig} className="h-[200px] w-full sm:h-[260px]">
-                  <BarChart data={topClientsByRevenue} layout="vertical" margin={{ left: 0, right: 4 }} animationDuration={400} animationEasing="ease-out">
-                    <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="rgb(226 232 240)" />
-                    <XAxis type="number" tickLine={false} axisLine={false} tickMargin={8} tick={{ fontSize: 11 }} tickFormatter={(v) => `$${Number(v).toLocaleString("en-US")}`} />
-                    <YAxis type="category" dataKey="user" tickLine={false} axisLine={false} width={72} tick={{ fontSize: 11 }} />
-                    <ChartTooltip content={<ChartTooltipContent formatter={(value) => `$${Number(value).toLocaleString("en-US")}`} />} />
-                    <Bar dataKey="count" radius={[0, 6, 6, 0]} fill="var(--color-count)" />
-                  </BarChart>
-                </ChartContainer>
-              )}
-            </CardContent>
-          </Card>
-        </section>
-
-        {/* Separate section: Requests by type */}
-        <section className="grid gap-3 sm:gap-4 lg:grid-cols-12 lg:gap-6">
-          <Card className="min-w-0 overflow-hidden rounded-xl border-slate-200/80 bg-white/95 shadow-[0_1px_3px_rgba(0,0,0,0.06)] backdrop-blur-sm lg:col-span-12">
-            <CardHeader className={cardHeaderPad}>
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
-                <div className="flex min-w-0 items-center gap-2">
-                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-500/10 text-indigo-600 sm:h-9 sm:w-9">
-                    <BarChart3 className="h-4 w-4" />
-              </div>
-                  <div className="min-w-0">
-                    <CardTitle className="text-sm font-semibold text-slate-900 sm:text-base">Operational Workload</CardTitle>
-                    <CardDescription className="text-xs text-slate-500 sm:text-sm">
-                      Shipment · inventory · returns · dispose — {hasDateRange ? "date range" : `${requestTypesRange}d`}
-                    </CardDescription>
-            </div>
-          </div>
-                {!hasDateRange && (
-                  <div className="inline-flex self-start rounded-lg border border-slate-200 bg-slate-50/80 p-1">
-                    {([7, 14, 30] as const).map((d) => (
-                      <button
-                        key={d}
-                        type="button"
-                        onClick={() => setRequestTypesRange(d)}
-                        className={cn(
-                          "rounded-md px-2.5 py-1 text-xs font-medium transition sm:px-3 sm:py-1.5",
-                          requestTypesRange === d ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
-                        )}
-                      >
-                        {d}d
-                      </button>
-                    ))}
-              </div>
-                )}
-            </div>
-            </CardHeader>
-            <CardContent className={cn(cardPad, "pt-0")}>
-              {chartLoading ? (
-                <Skeleton className="h-[200px] w-full rounded-lg sm:h-[260px]" />
-              ) : (
-                <ChartContainer config={requestTypesChartConfig} className="h-[200px] w-full sm:h-[260px]">
-                  <BarChart data={chartData.requestTypes} layout="vertical" margin={{ left: 0, right: 8 }} animationDuration={400} animationEasing="ease-out">
-                    <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="rgb(226 232 240)" />
-                    <XAxis type="number" tickLine={false} axisLine={false} tickMargin={8} tick={{ fontSize: 11 }} />
-                    <YAxis type="category" dataKey="type" tickLine={false} axisLine={false} width={78} tick={{ fontSize: 11 }} />
-                    <ChartTooltip content={<ChartTooltipContent />} />
-                    <ChartLegend content={<ChartLegendContent />} />
-                    <Bar dataKey="count" nameKey="type" radius={[0, 6, 6, 0]}>
-                      {chartData.requestTypes.map((entry, i) => (
-                        <Cell key={`type-cell-${i}`} fill={entry.fill} />
-                      ))}
-                    </Bar>
-                  </BarChart>
-                </ChartContainer>
-          )}
-        </CardContent>
-      </Card>
-        </section>
-              </React.Fragment>
-            );
-          }
-
-          if (stackedId === "panel_recent_activity") {
-            return (
-        <section key={stackedId} className="grid gap-3 sm:gap-4 lg:grid-cols-12 lg:gap-6">
-          <Card className="min-w-0 overflow-hidden rounded-xl border-slate-200/80 bg-white/95 shadow-[0_1px_3px_rgba(0,0,0,0.06)] backdrop-blur-sm lg:col-span-12">
-            <CardHeader className={cardHeaderPad}>
-              <CardTitle className="text-sm font-semibold text-slate-900 sm:text-base">Recent activity</CardTitle>
-              <CardDescription className="text-xs text-slate-500 sm:text-sm">Latest requests in selected period</CardDescription>
-            </CardHeader>
-            <CardContent className={cn(cardPad, "pt-0")}>
-              {chartLoading ? (
-                <Skeleton className="h-[200px] w-full rounded-lg sm:h-[260px]" />
-              ) : (
-                <div className="overflow-x-auto rounded-lg border border-slate-200/80">
-                  <Table>
-                    <TableHeader>
-                      <TableRow className="border-slate-200 bg-slate-50/80 hover:bg-slate-50/80">
-                        <TableHead className="whitespace-nowrap font-medium text-slate-600">Type</TableHead>
-                        <TableHead className="whitespace-nowrap font-medium text-slate-600">User</TableHead>
-                        <TableHead className="whitespace-nowrap font-medium text-slate-600">Date</TableHead>
-                        <TableHead className="whitespace-nowrap font-medium text-slate-600">Status</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {chartData.recentActivity.length === 0 ? (
-                        <TableRow>
-                          <TableCell colSpan={4} className="py-10 text-center text-sm text-slate-500">
-                            No recent activity in this period
-                          </TableCell>
-                        </TableRow>
-                      ) : (
-                        chartData.recentActivity.map((row) => (
-                          <TableRow key={row.id} className="border-slate-100">
-                            <TableCell className="whitespace-nowrap font-medium text-slate-900">
-                              <Link href="/admin/dashboard/notifications" className="hover:underline">
-                                {row.type}
-                              </Link>
-                            </TableCell>
-                            <TableCell className="max-w-[140px] truncate text-slate-600 sm:max-w-none">
-                              {row.userName}
-                            </TableCell>
-                            <TableCell className="whitespace-nowrap text-slate-600">{row.date}</TableCell>
-                            <TableCell>
-                              <span
-                                className={cn(
-                                  "inline-flex rounded-full px-2 py-0.5 text-xs font-medium",
-                                  row.status.toLowerCase() === "pending" && "bg-amber-100 text-amber-800",
-                                  row.status.toLowerCase() === "approved" && "bg-blue-100 text-blue-800",
-                                  row.status.toLowerCase() === "rejected" && "bg-red-100 text-red-800",
-                                  !["pending", "approved", "rejected"].includes(row.status.toLowerCase()) && "bg-slate-100 text-slate-700"
-                                )}
-                              >
-                                {row.status}
-                              </span>
-                            </TableCell>
-                          </TableRow>
-                        ))
-                      )}
-                    </TableBody>
-                  </Table>
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        </section>
-            );
-          }
-
-          return null;
-        })}
       </div>
     </div>
   );

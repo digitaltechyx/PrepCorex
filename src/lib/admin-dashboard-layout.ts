@@ -1,6 +1,9 @@
-/** Per-admin Admin Dashboard widget order + visibility (localStorage). */
+/**
+ * Admin dashboard layout preferences (client-side, per user).
+ * Free-form: any widget can sit anywhere; width via colSpan; KPI density via columns.
+ */
 
-export const ADMIN_DASHBOARD_LAYOUT_VERSION = 1 as const;
+export const ADMIN_DASHBOARD_LAYOUT_VERSION = 2 as const;
 
 export type AdminDashboardKpiId =
   | "kpi_pending_users"
@@ -20,26 +23,38 @@ export type AdminDashboardPanelId =
   | "panel_charts"
   | "panel_recent_activity";
 
-export type AdminDashboardWidgetId = AdminDashboardKpiId | AdminDashboardPanelId;
+export type AdminDashboardWidgetId =
+  | AdminDashboardKpiId
+  | AdminDashboardPanelId;
 
-export type AdminDashboardLayoutItem<T extends string = string> = {
-  id: T;
-  visible: boolean;
-};
+/** Columns on the 12-col grid this widget spans (1–12). */
+export type AdminDashboardColSpan = 1 | 2 | 3 | 4 | 6 | 12;
 
-export type AdminDashboardLayout = {
-  version: typeof ADMIN_DASHBOARD_LAYOUT_VERSION;
-  kpis: AdminDashboardLayoutItem<AdminDashboardKpiId>[];
-  panels: AdminDashboardLayoutItem<AdminDashboardPanelId>[];
-};
+/** How many KPI-sized cards fit per row when using auto KPI width. */
+export type AdminDashboardKpiColumns = 2 | 3 | 4 | 6;
 
 export type AdminDashboardWidgetMeta = {
   id: AdminDashboardWidgetId;
   label: string;
   description: string;
   group: "kpi" | "panel";
-  /** Marketplace KPIs start hidden so the default dashboard stays lean. */
   defaultVisible: boolean;
+  /** Default span on a 12-column grid. */
+  defaultColSpan: AdminDashboardColSpan;
+};
+
+export type AdminDashboardLayoutItem = {
+  id: AdminDashboardWidgetId;
+  visible: boolean;
+  colSpan: AdminDashboardColSpan;
+};
+
+export type AdminDashboardLayout = {
+  version: typeof ADMIN_DASHBOARD_LAYOUT_VERSION;
+  /** Single ordered list — KPIs and panels mixed; order = page order. */
+  widgets: AdminDashboardLayoutItem[];
+  /** Preferred KPI cards per row (used when a KPI has auto/default span). */
+  kpiColumns: AdminDashboardKpiColumns;
 };
 
 export const ADMIN_DASHBOARD_KPI_CATALOG: AdminDashboardWidgetMeta[] = [
@@ -49,55 +64,63 @@ export const ADMIN_DASHBOARD_KPI_CATALOG: AdminDashboardWidgetMeta[] = [
     description: "Users awaiting approval",
     group: "kpi",
     defaultVisible: true,
+    defaultColSpan: 2,
   },
   {
     id: "kpi_active_users",
     label: "Active Users",
-    description: "Approved users",
+    description: "Approved active accounts",
     group: "kpi",
     defaultVisible: true,
+    defaultColSpan: 2,
   },
   {
     id: "kpi_pending_invoices",
     label: "Pending Invoices",
-    description: "Outstanding invoices",
+    description: "Unpaid / due invoices",
     group: "kpi",
     defaultVisible: true,
+    defaultColSpan: 2,
   },
   {
     id: "kpi_pending_requests",
     label: "Pending Requests",
-    description: "Awaiting admin action",
+    description: "Open inbound / outbound requests",
     group: "kpi",
     defaultVisible: true,
+    defaultColSpan: 2,
   },
   {
     id: "kpi_today_shipped",
     label: "Today Shipped Orders",
-    description: "Shipments recorded today",
+    description: "Orders shipped today",
     group: "kpi",
     defaultVisible: true,
+    defaultColSpan: 2,
   },
   {
     id: "kpi_today_received",
     label: "Today Received Inventory",
-    description: "Units added today",
+    description: "Units received today",
     group: "kpi",
     defaultVisible: true,
+    defaultColSpan: 2,
   },
   {
     id: "kpi_shopify_orders",
     label: "Shopify Orders",
-    description: "Unfulfilled Shopify orders",
+    description: "Pending Shopify orders",
     group: "kpi",
     defaultVisible: false,
+    defaultColSpan: 2,
   },
   {
     id: "kpi_ebay_orders",
     label: "eBay Orders",
-    description: "Unfulfilled eBay orders",
+    description: "Pending eBay orders",
     group: "kpi",
     defaultVisible: false,
+    defaultColSpan: 2,
   },
 ];
 
@@ -108,6 +131,7 @@ export const ADMIN_DASHBOARD_PANEL_CATALOG: AdminDashboardWidgetMeta[] = [
     description: "Billed, paid, due, collection rate",
     group: "panel",
     defaultVisible: true,
+    defaultColSpan: 4,
   },
   {
     id: "panel_today_revenue",
@@ -115,6 +139,7 @@ export const ADMIN_DASHBOARD_PANEL_CATALOG: AdminDashboardWidgetMeta[] = [
     description: "Paid invoices collected today",
     group: "panel",
     defaultVisible: true,
+    defaultColSpan: 4,
   },
   {
     id: "panel_alerts",
@@ -122,6 +147,7 @@ export const ADMIN_DASHBOARD_PANEL_CATALOG: AdminDashboardWidgetMeta[] = [
     description: "Items that need attention",
     group: "panel",
     defaultVisible: true,
+    defaultColSpan: 4,
   },
   {
     id: "panel_integrations",
@@ -129,6 +155,7 @@ export const ADMIN_DASHBOARD_PANEL_CATALOG: AdminDashboardWidgetMeta[] = [
     description: "Shopify, eBay, OneDrive, Google Drive",
     group: "panel",
     defaultVisible: true,
+    defaultColSpan: 12,
   },
   {
     id: "panel_charts",
@@ -136,6 +163,7 @@ export const ADMIN_DASHBOARD_PANEL_CATALOG: AdminDashboardWidgetMeta[] = [
     description: "Activity, status, requests, and top clients",
     group: "panel",
     defaultVisible: true,
+    defaultColSpan: 12,
   },
   {
     id: "panel_recent_activity",
@@ -143,22 +171,59 @@ export const ADMIN_DASHBOARD_PANEL_CATALOG: AdminDashboardWidgetMeta[] = [
     description: "Latest requests table",
     group: "panel",
     defaultVisible: true,
+    defaultColSpan: 12,
   },
 ];
 
-const KPI_IDS = new Set(ADMIN_DASHBOARD_KPI_CATALOG.map((w) => w.id));
-const PANEL_IDS = new Set(ADMIN_DASHBOARD_PANEL_CATALOG.map((w) => w.id));
+export const ADMIN_DASHBOARD_WIDGET_CATALOG: AdminDashboardWidgetMeta[] = [
+  ...ADMIN_DASHBOARD_KPI_CATALOG,
+  ...ADMIN_DASHBOARD_PANEL_CATALOG,
+];
+
+const WIDGET_IDS = new Set(
+  ADMIN_DASHBOARD_WIDGET_CATALOG.map((w) => w.id)
+);
+const META_BY_ID = new Map(
+  ADMIN_DASHBOARD_WIDGET_CATALOG.map((w) => [w.id, w])
+);
+
+const VALID_COL_SPANS = new Set<number>([1, 2, 3, 4, 6, 12]);
+const VALID_KPI_COLUMNS = new Set<number>([2, 3, 4, 6]);
+
+export function isAdminDashboardWidgetId(
+  id: string
+): id is AdminDashboardWidgetId {
+  return WIDGET_IDS.has(id as AdminDashboardWidgetId);
+}
+
+export function isAdminDashboardKpiId(id: string): id is AdminDashboardKpiId {
+  return ADMIN_DASHBOARD_KPI_CATALOG.some((w) => w.id === id);
+}
+
+export function getWidgetMeta(
+  id: AdminDashboardWidgetId
+): AdminDashboardWidgetMeta | undefined {
+  return META_BY_ID.get(id);
+}
+
+export function kpiColSpanForColumns(
+  columns: AdminDashboardKpiColumns
+): AdminDashboardColSpan {
+  const span = 12 / columns;
+  if (span === 1 || span === 2 || span === 3 || span === 4 || span === 6) {
+    return span;
+  }
+  return 2;
+}
 
 export function getDefaultAdminDashboardLayout(): AdminDashboardLayout {
   return {
     version: ADMIN_DASHBOARD_LAYOUT_VERSION,
-    kpis: ADMIN_DASHBOARD_KPI_CATALOG.map((w) => ({
-      id: w.id as AdminDashboardKpiId,
+    kpiColumns: 6,
+    widgets: ADMIN_DASHBOARD_WIDGET_CATALOG.map((w) => ({
+      id: w.id,
       visible: w.defaultVisible,
-    })),
-    panels: ADMIN_DASHBOARD_PANEL_CATALOG.map((w) => ({
-      id: w.id as AdminDashboardPanelId,
-      visible: w.defaultVisible,
+      colSpan: w.defaultColSpan,
     })),
   };
 }
@@ -167,12 +232,73 @@ function storageKey(uid: string): string {
   return `prepcorex.adminDashboardLayout.v${ADMIN_DASHBOARD_LAYOUT_VERSION}.${uid}`;
 }
 
-function isKpiId(id: string): id is AdminDashboardKpiId {
-  return KPI_IDS.has(id as AdminDashboardKpiId);
+function legacyStorageKey(uid: string, version: number): string {
+  return `prepcorex.adminDashboardLayout.v${version}.${uid}`;
 }
 
-function isPanelId(id: string): id is AdminDashboardPanelId {
-  return PANEL_IDS.has(id as AdminDashboardPanelId);
+function parseColSpan(
+  value: unknown,
+  fallback: AdminDashboardColSpan
+): AdminDashboardColSpan {
+  const n = Number(value);
+  if (VALID_COL_SPANS.has(n)) return n as AdminDashboardColSpan;
+  return fallback;
+}
+
+function parseKpiColumns(value: unknown): AdminDashboardKpiColumns {
+  const n = Number(value);
+  if (VALID_KPI_COLUMNS.has(n)) return n as AdminDashboardKpiColumns;
+  return 6;
+}
+
+/** Migrate v1 { kpis, panels } into unified widgets. */
+function migrateV1Layout(raw: unknown): AdminDashboardLayout | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as {
+    version?: unknown;
+    kpis?: unknown;
+    panels?: unknown;
+  };
+  if (obj.version !== 1) return null;
+  if (!Array.isArray(obj.kpis) && !Array.isArray(obj.panels)) return null;
+
+  const defaults = getDefaultAdminDashboardLayout();
+  const visibility = new Map<string, boolean>();
+  const order: AdminDashboardWidgetId[] = [];
+
+  for (const list of [obj.kpis, obj.panels]) {
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      if (!item || typeof item !== "object") continue;
+      const id = String((item as { id?: unknown }).id || "");
+      if (!isAdminDashboardWidgetId(id) || order.includes(id)) continue;
+      order.push(id);
+      visibility.set(id, Boolean((item as { visible?: unknown }).visible));
+    }
+  }
+
+  for (const meta of ADMIN_DASHBOARD_WIDGET_CATALOG) {
+    if (!order.includes(meta.id)) order.push(meta.id);
+  }
+
+  const defaultVis = new Map(
+    ADMIN_DASHBOARD_WIDGET_CATALOG.map((w) => [w.id, w.defaultVisible])
+  );
+  const defaultSpan = new Map(
+    ADMIN_DASHBOARD_WIDGET_CATALOG.map((w) => [w.id, w.defaultColSpan])
+  );
+
+  return {
+    version: ADMIN_DASHBOARD_LAYOUT_VERSION,
+    kpiColumns: 6,
+    widgets: order.map((id) => ({
+      id,
+      visible: visibility.has(id)
+        ? Boolean(visibility.get(id))
+        : Boolean(defaultVis.get(id)),
+      colSpan: defaultSpan.get(id) ?? 2,
+    })),
+  };
 }
 
 /** Merge saved layout with catalog so new widgets appear with defaults. */
@@ -182,58 +308,58 @@ export function normalizeAdminDashboardLayout(
   const defaults = getDefaultAdminDashboardLayout();
   if (!raw || typeof raw !== "object") return defaults;
 
-  const obj = raw as Partial<AdminDashboardLayout>;
-  const savedKpis = Array.isArray(obj.kpis) ? obj.kpis : [];
-  const savedPanels = Array.isArray(obj.panels) ? obj.panels : [];
+  const obj = raw as Partial<AdminDashboardLayout> & {
+    kpis?: unknown;
+    panels?: unknown;
+  };
 
-  const kpiVisibility = new Map<string, boolean>();
-  const kpiOrder: AdminDashboardKpiId[] = [];
-  for (const item of savedKpis) {
+  // Accept v1 shape if still passed in
+  if (obj.version === 1 || (Array.isArray(obj.kpis) && !Array.isArray(obj.widgets))) {
+    const migrated = migrateV1Layout({ ...obj, version: 1 });
+    if (migrated) return normalizeAdminDashboardLayout(migrated);
+  }
+
+  const savedWidgets = Array.isArray(obj.widgets) ? obj.widgets : [];
+  const visibility = new Map<string, boolean>();
+  const colSpans = new Map<string, AdminDashboardColSpan>();
+  const order: AdminDashboardWidgetId[] = [];
+
+  for (const item of savedWidgets) {
     if (!item || typeof item !== "object") continue;
     const id = String((item as { id?: unknown }).id || "");
-    if (!isKpiId(id) || kpiOrder.includes(id)) continue;
-    kpiOrder.push(id);
-    kpiVisibility.set(id, Boolean((item as { visible?: unknown }).visible));
-  }
-  for (const meta of ADMIN_DASHBOARD_KPI_CATALOG) {
-    const id = meta.id as AdminDashboardKpiId;
-    if (!kpiOrder.includes(id)) kpiOrder.push(id);
-  }
-
-  const panelVisibility = new Map<string, boolean>();
-  const panelOrder: AdminDashboardPanelId[] = [];
-  for (const item of savedPanels) {
-    if (!item || typeof item !== "object") continue;
-    const id = String((item as { id?: unknown }).id || "");
-    if (!isPanelId(id) || panelOrder.includes(id)) continue;
-    panelOrder.push(id);
-    panelVisibility.set(id, Boolean((item as { visible?: unknown }).visible));
-  }
-  for (const meta of ADMIN_DASHBOARD_PANEL_CATALOG) {
-    const id = meta.id as AdminDashboardPanelId;
-    if (!panelOrder.includes(id)) panelOrder.push(id);
+    if (!isAdminDashboardWidgetId(id) || order.includes(id)) continue;
+    order.push(id);
+    visibility.set(id, Boolean((item as { visible?: unknown }).visible));
+    const meta = META_BY_ID.get(id);
+    colSpans.set(
+      id,
+      parseColSpan(
+        (item as { colSpan?: unknown }).colSpan,
+        meta?.defaultColSpan ?? 2
+      )
+    );
   }
 
-  const defaultKpiVis = new Map(
-    ADMIN_DASHBOARD_KPI_CATALOG.map((w) => [w.id, w.defaultVisible])
+  for (const meta of ADMIN_DASHBOARD_WIDGET_CATALOG) {
+    if (!order.includes(meta.id)) order.push(meta.id);
+  }
+
+  const defaultVis = new Map(
+    ADMIN_DASHBOARD_WIDGET_CATALOG.map((w) => [w.id, w.defaultVisible])
   );
-  const defaultPanelVis = new Map(
-    ADMIN_DASHBOARD_PANEL_CATALOG.map((w) => [w.id, w.defaultVisible])
+  const defaultSpan = new Map(
+    ADMIN_DASHBOARD_WIDGET_CATALOG.map((w) => [w.id, w.defaultColSpan])
   );
 
   return {
     version: ADMIN_DASHBOARD_LAYOUT_VERSION,
-    kpis: kpiOrder.map((id) => ({
+    kpiColumns: parseKpiColumns(obj.kpiColumns),
+    widgets: order.map((id) => ({
       id,
-      visible: kpiVisibility.has(id)
-        ? Boolean(kpiVisibility.get(id))
-        : Boolean(defaultKpiVis.get(id)),
-    })),
-    panels: panelOrder.map((id) => ({
-      id,
-      visible: panelVisibility.has(id)
-        ? Boolean(panelVisibility.get(id))
-        : Boolean(defaultPanelVis.get(id)),
+      visible: visibility.has(id)
+        ? Boolean(visibility.get(id))
+        : Boolean(defaultVis.get(id)),
+      colSpan: colSpans.get(id) ?? defaultSpan.get(id) ?? 2,
     })),
   };
 }
@@ -244,8 +370,19 @@ export function loadAdminDashboardLayout(
   if (typeof window === "undefined") return null;
   try {
     const raw = window.localStorage.getItem(storageKey(uid));
-    if (!raw) return null;
-    return normalizeAdminDashboardLayout(JSON.parse(raw));
+    if (raw) return normalizeAdminDashboardLayout(JSON.parse(raw));
+
+    // One-time migrate from v1 key
+    const legacy = window.localStorage.getItem(legacyStorageKey(uid, 1));
+    if (legacy) {
+      const migrated = migrateV1Layout(JSON.parse(legacy));
+      if (migrated) {
+        const normalized = normalizeAdminDashboardLayout(migrated);
+        saveAdminDashboardLayout(uid, normalized);
+        return normalized;
+      }
+    }
+    return null;
   } catch {
     return null;
   }
@@ -264,11 +401,11 @@ export function saveAdminDashboardLayout(
   }
 }
 
-export function moveLayoutItem<T extends string>(
-  items: AdminDashboardLayoutItem<T>[],
-  id: T,
+export function moveLayoutItem(
+  items: AdminDashboardLayoutItem[],
+  id: AdminDashboardWidgetId,
   direction: -1 | 1
-): AdminDashboardLayoutItem<T>[] {
+): AdminDashboardLayoutItem[] {
   const index = items.findIndex((item) => item.id === id);
   if (index < 0) return items;
   const nextIndex = index + direction;
@@ -280,11 +417,11 @@ export function moveLayoutItem<T extends string>(
 }
 
 /** Drag-and-drop: move `activeId` to the position of `overId`. */
-export function reorderLayoutItemToId<T extends string>(
-  items: AdminDashboardLayoutItem<T>[],
-  activeId: T,
-  overId: T
-): AdminDashboardLayoutItem<T>[] {
+export function reorderLayoutItemToId(
+  items: AdminDashboardLayoutItem[],
+  activeId: AdminDashboardWidgetId,
+  overId: AdminDashboardWidgetId
+): AdminDashboardLayoutItem[] {
   if (activeId === overId) return items;
   const from = items.findIndex((item) => item.id === activeId);
   const to = items.findIndex((item) => item.id === overId);
@@ -295,17 +432,56 @@ export function reorderLayoutItemToId<T extends string>(
   return next;
 }
 
-export function toggleLayoutItem<T extends string>(
-  items: AdminDashboardLayoutItem<T>[],
-  id: T
-): AdminDashboardLayoutItem<T>[] {
+export function toggleLayoutItem(
+  items: AdminDashboardLayoutItem[],
+  id: AdminDashboardWidgetId
+): AdminDashboardLayoutItem[] {
   return items.map((item) =>
     item.id === id ? { ...item, visible: !item.visible } : item
   );
 }
 
-export function visibleOrderedIds<T extends string>(
-  items: AdminDashboardLayoutItem<T>[]
-): T[] {
-  return items.filter((item) => item.visible).map((item) => item.id);
+export function setLayoutItemColSpan(
+  items: AdminDashboardLayoutItem[],
+  id: AdminDashboardWidgetId,
+  colSpan: AdminDashboardColSpan
+): AdminDashboardLayoutItem[] {
+  return items.map((item) =>
+    item.id === id ? { ...item, colSpan } : item
+  );
+}
+
+export function applyKpiColumnsToWidgets(
+  items: AdminDashboardLayoutItem[],
+  columns: AdminDashboardKpiColumns
+): AdminDashboardLayoutItem[] {
+  const span = kpiColSpanForColumns(columns);
+  return items.map((item) =>
+    isAdminDashboardKpiId(item.id) ? { ...item, colSpan: span } : item
+  );
+}
+
+export function visibleOrderedWidgets(
+  layout: AdminDashboardLayout
+): AdminDashboardLayoutItem[] {
+  return layout.widgets.filter((item) => item.visible);
+}
+
+/** Tailwind class for col-span on a 12-col grid. */
+export function colSpanClass(colSpan: AdminDashboardColSpan): string {
+  switch (colSpan) {
+    case 1:
+      return "col-span-12 sm:col-span-1";
+    case 2:
+      return "col-span-12 sm:col-span-6 lg:col-span-2";
+    case 3:
+      return "col-span-12 sm:col-span-6 lg:col-span-3";
+    case 4:
+      return "col-span-12 sm:col-span-6 lg:col-span-4";
+    case 6:
+      return "col-span-12 sm:col-span-6";
+    case 12:
+    default:
+      return "col-span-12";
+  }
 }

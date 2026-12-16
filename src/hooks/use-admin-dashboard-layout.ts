@@ -2,16 +2,20 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  applyKpiColumnsToWidgets,
   getDefaultAdminDashboardLayout,
   loadAdminDashboardLayout,
   moveLayoutItem,
   reorderLayoutItemToId,
   saveAdminDashboardLayout,
+  setLayoutItemColSpan,
   toggleLayoutItem,
-  visibleOrderedIds,
-  type AdminDashboardKpiId,
+  visibleOrderedWidgets,
+  type AdminDashboardColSpan,
+  type AdminDashboardKpiColumns,
   type AdminDashboardLayout,
-  type AdminDashboardPanelId,
+  type AdminDashboardLayoutItem,
+  type AdminDashboardWidgetId,
 } from "@/lib/admin-dashboard-layout";
 
 export function useAdminDashboardLayout(uid: string | undefined) {
@@ -50,69 +54,66 @@ export function useAdminDashboardLayout(uid: string | undefined) {
     persist(getDefaultAdminDashboardLayout());
   }, [persist]);
 
-  const toggleKpi = useCallback(
-    (id: AdminDashboardKpiId) => {
-      persist({ ...layout, kpis: toggleLayoutItem(layout.kpis, id) });
-    },
-    [layout, persist]
-  );
-
-  const togglePanel = useCallback(
-    (id: AdminDashboardPanelId) => {
-      persist({ ...layout, panels: toggleLayoutItem(layout.panels, id) });
-    },
-    [layout, persist]
-  );
-
-  const moveKpi = useCallback(
-    (id: AdminDashboardKpiId, direction: -1 | 1) => {
-      persist({ ...layout, kpis: moveLayoutItem(layout.kpis, id, direction) });
-    },
-    [layout, persist]
-  );
-
-  const movePanel = useCallback(
-    (id: AdminDashboardPanelId, direction: -1 | 1) => {
+  const toggleWidget = useCallback(
+    (id: AdminDashboardWidgetId) => {
       persist({
         ...layout,
-        panels: moveLayoutItem(layout.panels, id, direction),
+        widgets: toggleLayoutItem(layout.widgets, id),
       });
     },
     [layout, persist]
   );
 
-  const reorderKpi = useCallback(
-    (activeId: AdminDashboardKpiId, overId: AdminDashboardKpiId) => {
+  const moveWidget = useCallback(
+    (id: AdminDashboardWidgetId, direction: -1 | 1) => {
       persist({
         ...layout,
-        kpis: reorderLayoutItemToId(layout.kpis, activeId, overId),
+        widgets: moveLayoutItem(layout.widgets, id, direction),
       });
     },
     [layout, persist]
   );
 
-  const reorderPanel = useCallback(
-    (activeId: AdminDashboardPanelId, overId: AdminDashboardPanelId) => {
+  const reorderWidget = useCallback(
+    (activeId: AdminDashboardWidgetId, overId: AdminDashboardWidgetId) => {
       persist({
         ...layout,
-        panels: reorderLayoutItemToId(layout.panels, activeId, overId),
+        widgets: reorderLayoutItemToId(layout.widgets, activeId, overId),
       });
     },
     [layout, persist]
   );
 
-  const visibleKpiIds = useMemo(
-    () => visibleOrderedIds(layout.kpis),
-    [layout.kpis]
-  );
-  const visiblePanelIds = useMemo(
-    () => visibleOrderedIds(layout.panels),
-    [layout.panels]
+  const setWidgetColSpan = useCallback(
+    (id: AdminDashboardWidgetId, colSpan: AdminDashboardColSpan) => {
+      persist({
+        ...layout,
+        widgets: setLayoutItemColSpan(layout.widgets, id, colSpan),
+      });
+    },
+    [layout, persist]
   );
 
-  const isPanelVisible = useCallback(
-    (id: AdminDashboardPanelId) => visiblePanelIds.includes(id),
-    [visiblePanelIds]
+  const setKpiColumns = useCallback(
+    (columns: AdminDashboardKpiColumns) => {
+      persist({
+        ...layout,
+        kpiColumns: columns,
+        widgets: applyKpiColumnsToWidgets(layout.widgets, columns),
+      });
+    },
+    [layout, persist]
+  );
+
+  const visibleWidgets = useMemo(
+    () => visibleOrderedWidgets(layout),
+    [layout]
+  );
+
+  const isWidgetVisible = useCallback(
+    (id: AdminDashboardWidgetId) =>
+      layout.widgets.some((w) => w.id === id && w.visible),
+    [layout.widgets]
   );
 
   return {
@@ -120,14 +121,14 @@ export function useAdminDashboardLayout(uid: string | undefined) {
     hydrated,
     setLayout,
     resetLayout,
-    toggleKpi,
-    togglePanel,
-    moveKpi,
-    movePanel,
-    reorderKpi,
-    reorderPanel,
-    visibleKpiIds,
-    visiblePanelIds,
-    isPanelVisible,
+    toggleWidget,
+    moveWidget,
+    reorderWidget,
+    setWidgetColSpan,
+    setKpiColumns,
+    visibleWidgets,
+    isWidgetVisible,
   };
 }
+
+export type { AdminDashboardLayoutItem };
