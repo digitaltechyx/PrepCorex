@@ -53,9 +53,9 @@ import {
   isShopifyOrderCancelled,
   isShopifyOrderPaid,
   isShopifyOrderRefunded,
-  isShopifyOrderUnfulfilledStatus,
   isShopifyOrderUnpaid,
 } from "@/lib/shopify-order-status";
+import { isPendingShopifyNormalizedOrder } from "@/lib/marketplace-pending-orders";
 import {
   ChevronsUpDown,
   Eye,
@@ -449,9 +449,13 @@ export function ShopifyOrdersPanel() {
       if (cancelledFilter === "cancelled" && !isShopifyOrderCancelled(o)) return false;
       if (cancelledFilter === "refunded" && !isShopifyOrderRefunded(o)) return false;
 
-      const fs = o.fulfillmentStatus || "unfulfilled";
-      if (fulfillmentFilter === "unfulfilled" && !isShopifyOrderUnfulfilledStatus(fs)) return false;
-      if (fulfillmentFilter === "fulfilled" && fs !== "fulfilled") return false;
+      if (fulfillmentFilter === "unfulfilled" && !isPendingShopifyNormalizedOrder(o)) {
+        return false;
+      }
+      if (fulfillmentFilter === "fulfilled") {
+        const fs = String(o.fulfillmentStatus || "").trim().toLowerCase();
+        if (fs !== "fulfilled" || isShopifyOrderCancelled(o)) return false;
+      }
 
       if (selectedStates.size > 0) {
         const code = orderShipStateCode(o);
@@ -507,9 +511,8 @@ export function ShopifyOrdersPanel() {
     dateTo,
   ]);
 
-  const unfulfilledCount = orders.filter(
-    (o) => !isShopifyOrderCancelled(o) && isShopifyOrderUnfulfilledStatus(o.fulfillmentStatus)
-  ).length;
+  // Same rules as Marketplace sidebar Shopify badge.
+  const unfulfilledCount = orders.filter((o) => isPendingShopifyNormalizedOrder(o)).length;
   const fulfilledCount = orders.filter((o) => o.fulfillmentStatus === "fulfilled").length;
   const cancelledCount = orders.filter((o) => isShopifyOrderCancelled(o)).length;
   const refundedCount = orders.filter((o) => isShopifyOrderRefunded(o)).length;
@@ -758,8 +761,8 @@ export function ShopifyOrdersPanel() {
         </Card>
       </div>
       <p className="text-[11px] text-muted-foreground sm:text-xs">
-        Total / Unfulfilled / Fulfilled are all loaded orders. Showing is the list after filters.
-        Click a status card to filter. Use Clear filters or click Total to reset.
+        Unfulfilled matches the Marketplace sidebar badge (open work only — not cancelled/refunded).
+        Showing is the list after filters. Click a status card to filter.
       </p>
 
       <Card className="min-w-0 overflow-hidden">

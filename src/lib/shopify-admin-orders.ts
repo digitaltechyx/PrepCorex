@@ -1,6 +1,9 @@
 import type { Firestore } from "firebase-admin/firestore";
 import { shopifyOrderFromFirestore, type ShopifyNormalizedOrder } from "@/lib/shopify-order-normalize";
-import { syncShopifyOrdersForUser } from "@/lib/shopify-order-sync";
+import {
+  loadUserShopifyOrdersFromFirestore,
+  syncShopifyOrdersForUser,
+} from "@/lib/shopify-order-sync";
 
 export type AdminShopifyOrder = ShopifyNormalizedOrder & {
   ownerUserId: string;
@@ -15,6 +18,15 @@ type OwnerProfile = {
   clientId?: string | null;
   email?: string | null;
 };
+
+/** Per-client history cap when merging after live sync (matches client orders API). */
+const ADMIN_PER_USER_ORDER_LIMIT = 2000;
+/**
+ * Soft cap across all clients for the admin list UI.
+ * Must stay high enough that Unfulfilled cards can match sidebar badges
+ * (badges read the full collectionGroup; a low slice hid pending rows).
+ */
+const ADMIN_GLOBAL_ORDER_LIMIT = 10000;
 
 async function listShopifyOwnerIds(db: Firestore, userId?: string): Promise<string[]> {
   if (userId && userId !== "all") return [userId];
@@ -58,11 +70,38 @@ function attachOwner(
   };
 }
 
+function mergeOrdersById(
+  cached: ShopifyNormalizedOrder[],
+  live: ShopifyNormalizedOrder[]
+): ShopifyNormalizedOrder[] {
+  const byId = new Map<string, ShopifyNormalizedOrder>();
+  for (const o of cached) {
+    if (o.id) byId.set(o.id, o);
+  }
+  // Live sync wins for overlapping ids (fresher Shopify payload).
+  for (const o of live) {
+    if (o.id) byId.set(o.id, o);
+  }
+  return Array.from(byId.values()).sort((a, b) => {
+    const aMs = a.createdAt ? Date.parse(a.createdAt) : 0;
+    const bMs = b.createdAt ? Date.parse(b.createdAt) : 0;
+    return (Number.isNaN(bMs) ? 0 : bMs) - (Number.isNaN(aMs) ? 0 : aMs);
+  });
+}
+
+function sortAdminOrders(orders: AdminShopifyOrder[]): AdminShopifyOrder[] {
+  return [...orders].sort((a, b) => {
+    const aMs = a.createdAt ? Date.parse(a.createdAt) : 0;
+    const bMs = b.createdAt ? Date.parse(b.createdAt) : 0;
+    return bMs - aMs;
+  });
+}
+
 export async function loadAdminShopifyOrdersFromCache(
   db: Firestore,
   options?: { userId?: string; limit?: number }
 ): Promise<AdminShopifyOrder[]> {
-  const limit = options?.limit ?? 500;
+  const limit = options?.limit ?? ADMIN_GLOBAL_ORDER_LIMIT;
   const ownerIds = await listShopifyOwnerIds(db, options?.userId);
   if (ownerIds.length === 0) return [];
 
@@ -77,20 +116,16 @@ export async function loadAdminShopifyOrdersFromCache(
     ownerIds.map(async (uid) => {
       const owner = profiles.get(uid);
       if (!owner) return;
-      const snap = await db.collection("users").doc(uid).collection("shopifyOrders").get();
-      for (const doc of snap.docs) {
-        orders.push(attachOwner(shopifyOrderFromFirestore(doc.id, doc.data()), owner));
+      const cached = await loadUserShopifyOrdersFromFirestore(db, uid, {
+        limit: ADMIN_PER_USER_ORDER_LIMIT,
+      });
+      for (const order of cached) {
+        orders.push(attachOwner(order, owner));
       }
     })
   );
 
-  orders.sort((a, b) => {
-    const aMs = a.createdAt ? Date.parse(a.createdAt) : 0;
-    const bMs = b.createdAt ? Date.parse(b.createdAt) : 0;
-    return bMs - aMs;
-  });
-
-  return orders.slice(0, limit);
+  return sortAdminOrders(orders).slice(0, limit);
 }
 
 export async function syncAdminShopifyOrdersLive(
@@ -113,7 +148,12 @@ export async function syncAdminShopifyOrdersLive(
       syncedUsers += 1;
       const owner = profiles.get(uid);
       if (!owner) continue;
-      for (const order of result.orders) {
+      // Merge Firestore history so Unfulfilled / badges stay aligned with
+      // orders that fall outside the live Shopify pull window.
+      const cached = await loadUserShopifyOrdersFromFirestore(db, uid, {
+        limit: ADMIN_PER_USER_ORDER_LIMIT,
+      });
+      for (const order of mergeOrdersById(cached, result.orders)) {
         allOrders.push(attachOwner(order, owner));
       }
     } catch (err) {
@@ -123,11 +163,9 @@ export async function syncAdminShopifyOrdersLive(
     }
   }
 
-  allOrders.sort((a, b) => {
-    const aMs = a.createdAt ? Date.parse(a.createdAt) : 0;
-    const bMs = b.createdAt ? Date.parse(b.createdAt) : 0;
-    return bMs - aMs;
-  });
-
-  return { orders: allOrders, syncedUsers, errors };
+  return {
+    orders: sortAdminOrders(allOrders).slice(0, ADMIN_GLOBAL_ORDER_LIMIT),
+    syncedUsers,
+    errors,
+  };
 }

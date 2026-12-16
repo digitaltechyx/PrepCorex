@@ -1,8 +1,9 @@
 import { isShopifyOrderUnfulfilledStatus } from "@/lib/shopify-order-status";
 
 /**
- * Pending marketplace orders for sidebar badges.
+ * Pending marketplace orders for sidebar badges + Admin Shopify Unfulfilled card.
  * Shopify REST leaves fulfillment_status null when nothing is fulfilled.
+ * Excludes cancelled / refunded / voided so badge and page stay aligned.
  */
 export function isPendingShopifySidebarOrder(data: Record<string, unknown>): boolean {
   if (data.cancelledAt || data.cancelled_at) return false;
@@ -19,6 +20,19 @@ export function isPendingShopifySidebarOrder(data: Record<string, unknown>): boo
   }
   const raw = data.fulfillmentStatus ?? data.fulfillment_status;
   return isShopifyOrderUnfulfilledStatus(raw == null ? null : String(raw));
+}
+
+/** Same pending rules for normalized Admin / client Shopify order objects. */
+export function isPendingShopifyNormalizedOrder(order: {
+  cancelledAt?: string | null;
+  financialStatus?: string | null;
+  fulfillmentStatus?: string | null;
+}): boolean {
+  return isPendingShopifySidebarOrder({
+    cancelledAt: order.cancelledAt,
+    financialStatus: order.financialStatus,
+    fulfillmentStatus: order.fulfillmentStatus,
+  });
 }
 
 export function isPendingEbaySidebarOrder(data: Record<string, unknown>): boolean {
