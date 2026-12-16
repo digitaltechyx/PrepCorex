@@ -17,7 +17,11 @@ export type QuickFulfillLineInput = {
   shopifyLineItemId: string;
   /** PrepCorex warehouse inventory doc id. */
   inventoryId: string;
-  /** Units to ship from warehouse. */
+  /**
+   * Units to deduct from warehouse.
+   * May exceed the Shopify line qty (e.g. listing "1 pack" = 15 warehouse units).
+   * Multiple rows may share the same shopifyLineItemId for multi-product packs.
+   */
   quantity: number;
   /** Shopify order line title (for shipped details). */
   shopifyLineTitle?: string | null;

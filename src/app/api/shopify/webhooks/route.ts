@@ -13,6 +13,7 @@ import {
   resolveShopifyInventoryPaths,
   shopifyShopKey,
 } from "@/lib/shopify-inventory-pull";
+import { notifyAdminNewShopifyOrder } from "@/lib/shopify-order-admin-email";
 
 export const dynamic = "force-dynamic";
 
@@ -267,6 +268,28 @@ export async function POST(request: NextRequest) {
       const orderData = stripUndefined(shopifyOrderToFirestoreDoc(normalized)) as Record<string, unknown>;
       await db.collection("users").doc(userId).collection("shopifyOrders").doc(orderId).set(orderData, { merge: true });
       console.log("[Shopify webhooks] orders saved", { shop: shopNorm, orderId, userId });
+
+      // Email admin once when a new order is created (not on every update).
+      if (topic === "orders/create") {
+        const emailResult = await notifyAdminNewShopifyOrder({
+          userId,
+          orderId,
+          order: normalized,
+        });
+        if (emailResult.sent) {
+          console.log("[Shopify webhooks] admin order email sent", {
+            shop: shopNorm,
+            orderId,
+            to: emailResult.to,
+          });
+        } else if (emailResult.error) {
+          console.warn("[Shopify webhooks] admin order email failed", {
+            shop: shopNorm,
+            orderId,
+            error: emailResult.error,
+          });
+        }
+      }
 
       // Backup Shopify → PrepCorex qty sync when inventory_levels webhook is missing/late.
       const lineItems = Array.isArray(order.line_items)

@@ -22,6 +22,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -30,6 +32,11 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import {
+  normalizeShippoCountry,
+  normalizeShippoState,
+  US_STATES,
+} from "@/lib/location-shipping-address";
 import { ShopifyOrderDetailBody } from "@/components/integrations/shopify-order-detail";
 import { ShopifyOrderStatusBadges } from "@/components/integrations/shopify-order-status-badges";
 import { ShopifyOrdersCsvDownload } from "@/components/integrations/shopify-orders-csv-download";
@@ -53,6 +60,7 @@ import {
   ChevronsUpDown,
   Eye,
   Loader2,
+  Mail,
   Package,
   RefreshCw,
   Search,
@@ -91,6 +99,15 @@ function endOfDay(isoDate: string): Date | null {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
+function orderShipStateCode(order: AdminShopifyOrder): string {
+  const province = order.shippingAddress?.province?.trim();
+  if (!province) return "";
+  const country = normalizeShippoCountry(order.shippingAddress?.country || undefined) || "US";
+  return normalizeShippoState(province, country === "CA" ? "CA" : "US");
+}
+
+const US_STATE_LABEL = new Map(US_STATES.map((s) => [s.value, s.label]));
+
 export function ShopifyOrdersPanel() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -104,12 +121,16 @@ export function ShopifyOrdersPanel() {
   const [orders, setOrders] = useState<AdminShopifyOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
+  const [testingOrderEmail, setTestingOrderEmail] = useState(false);
 
   const [search, setSearch] = useState("");
   const [fulfillmentFilter, setFulfillmentFilter] = useState<FulfillmentFilter>("all");
   const [cancelledFilter, setCancelledFilter] = useState<CancelledFilter>("all");
   const [paymentFilter, setPaymentFilter] = useState<PaymentFilter>("all");
   const [shopFilter, setShopFilter] = useState("all");
+  const [stateFilters, setStateFilters] = useState<string[]>([]);
+  const [statePickerOpen, setStatePickerOpen] = useState(false);
+  const [stateSearch, setStateSearch] = useState("");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
@@ -336,6 +357,34 @@ export function ShopifyOrdersPanel() {
     await syncFromShopify({ silent: false });
   };
 
+  const handleTestOrderEmail = async () => {
+    if (!user) return;
+    setTestingOrderEmail(true);
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch("/api/admin/shopify/test-order-email", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to send test email");
+      }
+      toast({
+        title: "Test email sent",
+        description: `Check ${data.to || "info@prepservicesfba.com"} for the sample Shopify order email.`,
+      });
+    } catch (e) {
+      toast({
+        variant: "destructive",
+        title: "Test email failed",
+        description: e instanceof Error ? e.message : "Could not send test email.",
+      });
+    } finally {
+      setTestingOrderEmail(false);
+    }
+  };
+
   const shopOptions = useMemo(() => {
     const set = new Set<string>();
     for (const o of orders) {
@@ -344,10 +393,52 @@ export function ShopifyOrdersPanel() {
     return Array.from(set).sort();
   }, [orders]);
 
+  const stateOrderCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const o of orders) {
+      const code = orderShipStateCode(o);
+      if (!code || !US_STATE_LABEL.has(code)) continue;
+      counts.set(code, (counts.get(code) || 0) + 1);
+    }
+    return counts;
+  }, [orders]);
+
+  const statePickerOptions = useMemo(() => {
+    const q = stateSearch.trim().toLowerCase();
+    return US_STATES.filter((s) => {
+      if (!q) return true;
+      return (
+        s.value.toLowerCase().includes(q) ||
+        s.label.toLowerCase().includes(q)
+      );
+    }).sort((a, b) => {
+      const aCount = stateOrderCounts.get(a.value) || 0;
+      const bCount = stateOrderCounts.get(b.value) || 0;
+      if (aCount !== bCount) return bCount - aCount;
+      return a.label.localeCompare(b.label);
+    });
+  }, [stateOrderCounts, stateSearch]);
+
+  const stateFilterLabel = useMemo(() => {
+    if (stateFilters.length === 0) return "All states";
+    if (stateFilters.length === 1) {
+      const code = stateFilters[0];
+      return `${US_STATE_LABEL.get(code) || code} (${code})`;
+    }
+    return `${stateFilters.length} states`;
+  }, [stateFilters]);
+
+  const toggleStateFilter = (code: string) => {
+    setStateFilters((prev) =>
+      prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code]
+    );
+  };
+
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
     const from = startOfDay(dateFrom);
     const to = endOfDay(dateTo);
+    const selectedStates = new Set(stateFilters);
 
     const filtered = orders.filter((o) => {
       if (shopFilter !== "all" && o.shop !== shopFilter) return false;
@@ -361,6 +452,11 @@ export function ShopifyOrdersPanel() {
       const fs = o.fulfillmentStatus || "unfulfilled";
       if (fulfillmentFilter === "unfulfilled" && !isShopifyOrderUnfulfilledStatus(fs)) return false;
       if (fulfillmentFilter === "fulfilled" && fs !== "fulfilled") return false;
+
+      if (selectedStates.size > 0) {
+        const code = orderShipStateCode(o);
+        if (!code || !selectedStates.has(code)) return false;
+      }
 
       if (from || to) {
         const raw = o.createdAt;
@@ -406,6 +502,7 @@ export function ShopifyOrdersPanel() {
     cancelledFilter,
     paymentFilter,
     shopFilter,
+    stateFilters,
     dateFrom,
     dateTo,
   ]);
@@ -423,6 +520,7 @@ export function ShopifyOrdersPanel() {
     cancelledFilter !== "all" ||
     paymentFilter !== "all" ||
     shopFilter !== "all" ||
+    stateFilters.length > 0 ||
     dateFrom !== "" ||
     dateTo !== "" ||
     userFilter !== "all";
@@ -433,6 +531,8 @@ export function ShopifyOrdersPanel() {
     setCancelledFilter("all");
     setPaymentFilter("all");
     setShopFilter("all");
+    setStateFilters([]);
+    setStateSearch("");
     setDateFrom("");
     setDateTo("");
     setCurrentPage(1);
@@ -447,6 +547,7 @@ export function ShopifyOrdersPanel() {
     cancelledFilter,
     paymentFilter,
     shopFilter,
+    stateFilters,
     dateFrom,
     dateTo,
     userFilter,
@@ -509,7 +610,7 @@ export function ShopifyOrdersPanel() {
           </h1>
           <p className="mt-0.5 text-xs text-muted-foreground sm:mt-1 sm:text-sm">
             All client Shopify orders in one place. Orders auto-sync when you open this page.
-            Filter by client, store, status, or date — then fulfill or purchase labels.
+            Filter by client, store, state, status, or date — then fulfill or purchase labels.
           </p>
         </div>
         <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
@@ -518,6 +619,21 @@ export function ShopifyOrdersPanel() {
             filePrefix="shopify-orders-admin"
             disabled={loading || orders.length === 0}
           />
+          <Button
+            type="button"
+            variant="outline"
+            className="w-full shrink-0 sm:w-auto"
+            size="sm"
+            onClick={() => void handleTestOrderEmail()}
+            disabled={testingOrderEmail || !user}
+          >
+            {testingOrderEmail ? (
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+            ) : (
+              <Mail className="mr-2 h-4 w-4" />
+            )}
+            Test order email
+          </Button>
           <Button
             className="w-full shrink-0 sm:w-auto"
             size="sm"
@@ -744,6 +860,87 @@ export function ShopifyOrdersPanel() {
                   ))}
                 </SelectContent>
               </Select>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label>State</Label>
+              <Popover
+                open={statePickerOpen}
+                onOpenChange={(open) => {
+                  setStatePickerOpen(open);
+                  if (!open) setStateSearch("");
+                }}
+              >
+                <PopoverTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="h-10 w-full justify-between px-3 font-normal"
+                  >
+                    <span className="truncate">{stateFilterLabel}</span>
+                    <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent className="w-[min(100vw-2rem,20rem)] p-2" align="start">
+                  <div className="space-y-2">
+                    <Input
+                      placeholder="Search states…"
+                      value={stateSearch}
+                      onChange={(e) => setStateSearch(e.target.value)}
+                      className="h-9"
+                    />
+                    <div className="flex items-center justify-between gap-2 px-1">
+                      <p className="text-xs text-muted-foreground">
+                        {stateFilters.length === 0
+                          ? "Select one or more states"
+                          : `${stateFilters.length} selected`}
+                      </p>
+                      {stateFilters.length > 0 ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 px-2 text-xs"
+                          onClick={() => setStateFilters([])}
+                        >
+                          Clear
+                        </Button>
+                      ) : null}
+                    </div>
+                    <div className="max-h-64 space-y-0.5 overflow-y-auto">
+                      {statePickerOptions.map((state) => {
+                        const checked = stateFilters.includes(state.value);
+                        const count = stateOrderCounts.get(state.value) || 0;
+                        return (
+                          <label
+                            key={state.value}
+                            className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-accent"
+                          >
+                            <Checkbox
+                              checked={checked}
+                              onCheckedChange={() => toggleStateFilter(state.value)}
+                            />
+                            <span className="min-w-0 flex-1 truncate">
+                              {state.label}{" "}
+                              <span className="text-muted-foreground">({state.value})</span>
+                            </span>
+                            {count > 0 ? (
+                              <Badge variant="secondary" className="tabular-nums text-[10px]">
+                                {count}
+                              </Badge>
+                            ) : null}
+                          </label>
+                        );
+                      })}
+                      {statePickerOptions.length === 0 ? (
+                        <p className="px-2 py-3 text-center text-xs text-muted-foreground">
+                          No states match your search.
+                        </p>
+                      ) : null}
+                    </div>
+                  </div>
+                </PopoverContent>
+              </Popover>
             </div>
 
             <div className="space-y-1.5">

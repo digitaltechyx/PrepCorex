@@ -1,6 +1,6 @@
 import type { ShippingAddress } from "@/types";
 
-const US_STATES: { value: string; label: string }[] = [
+export const US_STATES: { value: string; label: string }[] = [
   { value: "AL", label: "Alabama" },
   { value: "AK", label: "Alaska" },
   { value: "AZ", label: "Arizona" },

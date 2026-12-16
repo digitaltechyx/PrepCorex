@@ -16,23 +16,14 @@ import {
 } from "@/lib/label-billing";
 import { getUserRoles } from "@/lib/permissions";
 import type { UserProfile } from "@/types";
-import { countPendingNotificationItems } from "@/lib/pending-notification-count";
-
-/** Explicit unfulfilled only — missing/null must not inflate sidebar badges. */
-function isUnfulfilledShopifyOrder(status: unknown): boolean {
-  const s = status == null ? "" : String(status).trim().toLowerCase();
-  return s === "unfulfilled";
-}
-
-/** Matches admin eBay orders "Quick Fulfill" eligibility. */
-function isActionableEbayOrder(data: Record<string, unknown>): boolean {
-  if (String(data.orderFulfillmentStatus || "") === "FULFILLED") return false;
-  const items = Array.isArray(data.lineItems) ? data.lineItems : [];
-  return items.some((li) => {
-    const fs = String((li as Record<string, unknown>).lineItemFulfillmentStatus || "");
-    return fs === "NOT_STARTED" || fs === "IN_PROGRESS";
-  });
-}
+import {
+  countPendingNotificationItems,
+  INVENTORY_PENDING_STATUS_QUERY,
+} from "@/lib/pending-notification-count";
+import {
+  isPendingEbaySidebarOrder,
+  isPendingShopifySidebarOrder,
+} from "@/lib/marketplace-pending-orders";
 
 function ownerUid(doc: QueryDocumentSnapshot): string | null {
   return doc.ref.parent.parent?.id ?? null;
@@ -295,7 +286,7 @@ export function useAdminSidebarBadges(
     const inventoryQ = query(
       collectionGroup(db, "inventoryRequests"),
       ...orgEq,
-      where("status", "in", ["pending", "Pending"])
+      where("status", "in", [...INVENTORY_PENDING_STATUS_QUERY])
     );
     const returnsQ = query(
       collectionGroup(db, "productReturns"),
@@ -390,10 +381,7 @@ export function useAdminSidebarBadges(
           state.shopifyDocs,
           managed,
           state.shopifyConnectedUids,
-          (data) =>
-            isUnfulfilledShopifyOrder(
-              data.fulfillmentStatus ?? data.fulfillment_status
-            )
+          isPendingShopifySidebarOrder
         )
       );
       setUnfulfilledEbayOrdersCount(
@@ -401,7 +389,7 @@ export function useAdminSidebarBadges(
           state.ebayDocs,
           managed,
           state.ebayConnectedUids,
-          isActionableEbayOrder
+          isPendingEbaySidebarOrder
         )
       );
     };

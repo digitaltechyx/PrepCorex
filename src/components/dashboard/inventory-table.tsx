@@ -95,7 +95,12 @@ import {
   expiryBatchIso,
   reconcileExpiryBatchesToOnHand,
 } from "@/lib/inventory-expiry-batches";
-import { sortRemarksLogNewestFirst } from "@/lib/inventory-remarks-log";
+import {
+  appendAdminInventoryRemark,
+  remarksLogForDisplay,
+  sortRemarksLogNewestFirst,
+} from "@/lib/inventory-remarks-log";
+import { Textarea } from "@/components/ui/textarea";
 import { formatInboundQuantityDisplay, getRequestedQuantity } from "@/lib/inventory-qty-display";
 import { formatLoadContentsLabel, formatShipmentTypeLabel, inboundBatchesPath, inboundBatchLinesPath, mirrorUnlinkedPendingBatchLines } from "@/lib/inbound-batch";
 import { resolveInboundTrackings } from "@/lib/inbound-tracking";
@@ -1036,6 +1041,13 @@ export function InventoryTable({
     []
   );
   const [isRemarksDialogOpen, setIsRemarksDialogOpen] = useState(false);
+  const [remarksTarget, setRemarksTarget] = useState<{
+    inventoryId: string | null;
+    sourceRequestId: string | null;
+    productName: string;
+  } | null>(null);
+  const [adminRemarkDraft, setAdminRemarkDraft] = useState("");
+  const [isSavingAdminRemark, setIsSavingAdminRemark] = useState(false);
   const [isImagePreviewOpen, setIsImagePreviewOpen] = useState(false);
   const [previewImageUrl, setPreviewImageUrl] = useState("");
   const [previewImageName, setPreviewImageName] = useState("");
@@ -1430,7 +1442,12 @@ export function InventoryTable({
     remarks: string,
     imageUrls?: string | string[],
     photoAt?: unknown,
-    remarksLog?: InventoryRemarksLogEntry[] | null
+    remarksLog?: InventoryRemarksLogEntry[] | null,
+    target?: {
+      inventoryId?: string | null;
+      sourceRequestId?: string | null;
+      productName?: string;
+    } | null
   ) => {
     setSelectedRemarks(remarks);
     if (Array.isArray(imageUrls)) {
@@ -1441,8 +1458,83 @@ export function InventoryTable({
       setSelectedImageUrls([]);
     }
     setSelectedPhotosAt(formatDateTime(photoAt));
-    setSelectedRemarksLog(Array.isArray(remarksLog) ? remarksLog : []);
+    setSelectedRemarksLog(remarksLogForDisplay(remarksLog, remarks));
+    setRemarksTarget(
+      target
+        ? {
+            inventoryId: target.inventoryId ? String(target.inventoryId) : null,
+            sourceRequestId: target.sourceRequestId ? String(target.sourceRequestId) : null,
+            productName: String(target.productName || "Inventory item"),
+          }
+        : null
+    );
+    setAdminRemarkDraft("");
     setIsRemarksDialogOpen(true);
+  };
+
+  const handleSaveAdminInventoryRemark = async () => {
+    if (!hasAdminActions || !effectiveUserId || !remarksTarget) return;
+    const text = adminRemarkDraft.trim();
+    if (!text) {
+      toast({
+        variant: "destructive",
+        title: "Remark required",
+        description: "Type a remark before saving.",
+      });
+      return;
+    }
+    const inventoryId = remarksTarget.inventoryId;
+    const sourceRequestId = remarksTarget.sourceRequestId;
+    if (!inventoryId && !sourceRequestId) {
+      toast({
+        variant: "destructive",
+        title: "Cannot save remark",
+        description: "Missing inventory or request id for this row.",
+      });
+      return;
+    }
+    setIsSavingAdminRemark(true);
+    try {
+      const entry = await appendAdminInventoryRemark({
+        clientUserId: effectiveUserId,
+        inventoryId,
+        sourceRequestId,
+        text,
+        by: userProfile?.uid || user?.uid || null,
+        byName: userProfile?.name || userProfile?.email || "Admin",
+      });
+      if (entry) {
+        setSelectedRemarksLog((prev) => remarksLogForDisplay([...prev, entry], selectedRemarks));
+        setSelectedRemarks((prev) => (prev.trim() ? `${prev.trim()}\n\n${text}` : text));
+      }
+      setAdminRemarkDraft("");
+      toast({ title: "Remark added" });
+    } catch (e) {
+      toast({
+        variant: "destructive",
+        title: "Could not save remark",
+        description: e instanceof Error ? e.message : "Please try again.",
+      });
+    } finally {
+      setIsSavingAdminRemark(false);
+    }
+  };
+
+  const openRemarksForItem = (item: any) => {
+    const isRequest = Boolean(item?.isRequest);
+    const requestId = String(item?.requestId || item?.sourceRequestId || "").trim() || null;
+    const inventoryId = isRequest ? null : String(item?.id || "").trim() || null;
+    handleRemarksClick(
+      item.remarks || "",
+      getRemarksImageUrls(item),
+      item.remarksPhotoAt,
+      item.remarksLog,
+      {
+        inventoryId,
+        sourceRequestId: requestId,
+        productName: String(item.productName || "Inventory item"),
+      }
+    );
   };
 
   const handleEditClick = (request: InventoryRequest) => {
@@ -2759,22 +2851,17 @@ export function InventoryTable({
                       {item.receivingDate ? (
                         <p>Receiving: {formatReceivingDate(item.receivingDate)}</p>
                       ) : null}
-                      {hasRemarks ? (
+                      {hasRemarks || hasAdminActions ? (
                         <Button
                           variant="ghost"
                           size="sm"
                           className="h-auto justify-start p-0 text-left text-[11px]"
-                          onClick={() =>
-                            handleRemarksClick(
-                              item.remarks || "",
-                              getRemarksImageUrls(item as any),
-                              (item as any).remarksPhotoAt,
-                              (item as any).remarksLog
-                            )
-                          }
+                          onClick={() => openRemarksForItem(item)}
                         >
                           {item.remarks?.trim() ? (
                             <span className="italic text-blue-600 line-clamp-2">{item.remarks}</span>
+                          ) : hasAdminActions ? (
+                            <span className="text-blue-600">Add remark</span>
                           ) : (
                             <span className="text-blue-600">View remarks log</span>
                           )}
@@ -3088,24 +3175,20 @@ export function InventoryTable({
                       {(item.remarks && item.remarks.trim()) ||
                       getRemarksImageUrls(item as any).length > 0 ||
                       (Array.isArray((item as any).remarksLog) &&
-                        (item as any).remarksLog.length > 0) ? (
+                        (item as any).remarksLog.length > 0) ||
+                      hasAdminActions ? (
                         <Button
                           variant="ghost"
                           size="sm"
                           className="h-auto p-1 text-left justify-start w-full max-w-[180px] truncate"
-                          onClick={() =>
-                            handleRemarksClick(
-                              item.remarks || "",
-                              getRemarksImageUrls(item as any),
-                              (item as any).remarksPhotoAt,
-                              (item as any).remarksLog
-                            )
-                          }
+                          onClick={() => openRemarksForItem(item)}
                         >
                           <span className="truncate text-xs">
                             {item.remarks && item.remarks.trim()
                               ? item.remarks
-                              : "View remarks log"}
+                              : hasAdminActions
+                                ? "Add remark"
+                                : "View remarks log"}
                           </span>
                           <Eye className="h-3 w-3 ml-1 flex-shrink-0" />
                         </Button>
@@ -3305,12 +3388,23 @@ export function InventoryTable({
       </CardContent>
 
       {/* Remarks Dialog */}
-      <Dialog open={isRemarksDialogOpen} onOpenChange={setIsRemarksDialogOpen}>
+      <Dialog
+        open={isRemarksDialogOpen}
+        onOpenChange={(open) => {
+          setIsRemarksDialogOpen(open);
+          if (!open) {
+            setAdminRemarkDraft("");
+            setRemarksTarget(null);
+          }
+        }}
+      >
         <DialogContent className="max-w-full sm:max-w-md md:max-w-lg lg:max-w-xl xl:max-w-2xl h-[100dvh] sm:h-auto sm:max-h-[80vh] overflow-hidden">
           <DialogHeader>
             <DialogTitle>Remarks</DialogTitle>
             <DialogDescription>
-              Receive and close remarks with photos for this inventory item
+              {remarksTarget?.productName
+                ? `Notes for ${remarksTarget.productName}`
+                : "Receive and close remarks with photos for this inventory item"}
             </DialogDescription>
           </DialogHeader>
           <div className="mt-4 overflow-y-auto max-h-[60vh] space-y-4">
@@ -3340,10 +3434,14 @@ export function InventoryTable({
                           ? "Closed"
                           : entry.source === "admin_receive"
                             ? "Admin receive"
-                            : entry.source === "warehouse_receive" ||
-                                entry.source === "inbound_receive"
-                              ? "Warehouse receive"
-                              : "Remark";
+                            : entry.source === "admin_note"
+                              ? "Admin note"
+                              : entry.source === "warehouse_receive" ||
+                                  entry.source === "inbound_receive"
+                                ? "Warehouse receive"
+                                : entry.source === "legacy"
+                                  ? "Earlier remark"
+                                  : "Remark";
                       return (
                         <div
                           key={entry.id || `remark-${entryIndex}`}
@@ -3438,11 +3536,31 @@ export function InventoryTable({
             <div className="bg-gray-50 p-4 rounded-lg">
               <p className="text-sm font-semibold mb-2">Remarks</p>
               <p className="text-sm whitespace-pre-wrap break-words overflow-wrap-anywhere">
-                {selectedRemarks || "No remarks available"}
+                {selectedRemarks || "No remarks yet"}
               </p>
             </div>
               </>
             )}
+            {hasAdminActions ? (
+              <div className="space-y-2 rounded-lg border border-dashed p-3">
+                <p className="text-sm font-medium">Add remark</p>
+                <Textarea
+                  value={adminRemarkDraft}
+                  onChange={(e) => setAdminRemarkDraft(e.target.value)}
+                  placeholder="Type a new remark. Previous remarks stay."
+                  rows={3}
+                  disabled={isSavingAdminRemark}
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => void handleSaveAdminInventoryRemark()}
+                  disabled={isSavingAdminRemark || !adminRemarkDraft.trim()}
+                >
+                  {isSavingAdminRemark ? "Saving…" : "Save remark"}
+                </Button>
+              </div>
+            ) : null}
           </div>
         </DialogContent>
       </Dialog>

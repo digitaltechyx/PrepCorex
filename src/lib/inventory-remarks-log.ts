@@ -219,3 +219,167 @@ export async function appendInboundRemarksLog(input: {
   await updateDoc(invDoc.ref, invPatch);
   return built;
 }
+
+function seedLogFromLegacyRemarks(
+  existing: InventoryRemarksLogEntry[] | undefined | null,
+  legacyRemarks?: string | null
+): InventoryRemarksLogEntry[] {
+  if (Array.isArray(existing) && existing.length > 0) {
+    return existing.map((e) => ({
+      ...e,
+      imageUrls: Array.isArray(e.imageUrls) ? [...e.imageUrls] : [],
+    }));
+  }
+  const text = String(legacyRemarks || "").trim();
+  if (!text) return [];
+  return [
+    {
+      id: "legacy_remark",
+      text,
+      imageUrls: [],
+      at: Timestamp.now(),
+      by: null,
+      byName: null,
+      source: "legacy",
+      inventoryRequestId: null,
+      goodQty: null,
+    },
+  ];
+}
+
+async function appendRemarksToDoc(input: {
+  ref: ReturnType<typeof doc>;
+  text: string;
+  by?: string | null;
+  byName?: string | null;
+  source: InventoryRemarksLogEntry["source"];
+  inventoryRequestId?: string | null;
+}): Promise<InventoryRemarksLogEntry | null> {
+  const text = String(input.text || "").trim();
+  if (!text) return null;
+
+  const entry = buildRemarksLogEntry({
+    text,
+    by: input.by,
+    byName: input.byName,
+    source: input.source || "admin_note",
+    inventoryRequestId: input.inventoryRequestId,
+    idPrefix: "admin_note",
+  });
+  if (!entry) return null;
+
+  const snap = await getDoc(input.ref);
+  if (!snap.exists()) return entry;
+
+  const data = snap.data() as {
+    remarks?: string;
+    remarksImageUrls?: string[];
+    remarksLog?: InventoryRemarksLogEntry[];
+  };
+  const seeded = seedLogFromLegacyRemarks(data.remarksLog, data.remarks);
+  const nextLog = mergeRemarksLog(seeded, [entry]);
+  await updateDoc(input.ref, {
+    remarksLog: nextLog,
+    remarks: flattenRemarksLogText(nextLog, data.remarks),
+    remarksImageUrls: flattenRemarksLogImageUrls(nextLog, data.remarksImageUrls),
+    updatedAt: serverTimestamp(),
+  });
+  return entry;
+}
+
+/**
+ * Admin appends a free-form remark on an inventory row (and linked inbound request when present).
+ * Previous remarks stay; the new note is added.
+ */
+export async function appendAdminInventoryRemark(input: {
+  clientUserId: string;
+  inventoryId?: string | null;
+  text: string;
+  by?: string | null;
+  byName?: string | null;
+  sourceRequestId?: string | null;
+}): Promise<InventoryRemarksLogEntry | null> {
+  const inventoryId = String(input.inventoryId || "").trim();
+  const requestId = String(input.sourceRequestId || "").trim();
+  if (!inventoryId && !requestId) return null;
+
+  let entry: InventoryRemarksLogEntry | null = null;
+
+  if (inventoryId) {
+    entry = await appendRemarksToDoc({
+      ref: doc(db, "users", input.clientUserId, "inventory", inventoryId),
+      text: input.text,
+      by: input.by,
+      byName: input.byName,
+      source: "admin_note",
+      inventoryRequestId: requestId || null,
+    });
+  }
+
+  if (requestId) {
+    const reqEntry = await appendRemarksToDoc({
+      ref: doc(db, "users", input.clientUserId, "inventoryRequests", requestId),
+      text: input.text,
+      by: input.by,
+      byName: input.byName,
+      source: "admin_note",
+      inventoryRequestId: requestId,
+    });
+    entry = entry || reqEntry;
+  }
+
+  return entry;
+}
+
+/**
+ * Admin appends a free-form remark on a shipped order and/or outbound request.
+ * Previous remarks stay; the new note is added.
+ */
+export async function appendAdminOutboundRemark(input: {
+  clientUserId: string;
+  text: string;
+  by?: string | null;
+  byName?: string | null;
+  shippedId?: string | null;
+  shipmentRequestId?: string | null;
+}): Promise<InventoryRemarksLogEntry | null> {
+  const text = String(input.text || "").trim();
+  if (!text) return null;
+
+  const shippedId = String(input.shippedId || "").trim();
+  const shipmentRequestId = String(input.shipmentRequestId || "").trim();
+  if (!shippedId && !shipmentRequestId) return null;
+
+  let entry: InventoryRemarksLogEntry | null = null;
+
+  if (shippedId) {
+    entry = await appendRemarksToDoc({
+      ref: doc(db, "users", input.clientUserId, "shipped", shippedId),
+      text,
+      by: input.by,
+      byName: input.byName,
+      source: "admin_note",
+    });
+  }
+
+  if (shipmentRequestId) {
+    const reqEntry = await appendRemarksToDoc({
+      ref: doc(db, "users", input.clientUserId, "shipmentRequests", shipmentRequestId),
+      text,
+      by: input.by,
+      byName: input.byName,
+      source: "admin_note",
+    });
+    entry = entry || reqEntry;
+  }
+
+  return entry;
+}
+
+/** Prefer structured log; fall back to legacy flat remarks string for dialogs. */
+export function remarksLogForDisplay(
+  log: InventoryRemarksLogEntry[] | undefined | null,
+  legacyRemarks?: string | null
+): InventoryRemarksLogEntry[] {
+  return seedLogFromLegacyRemarks(log, legacyRemarks);
+}

@@ -4,12 +4,19 @@ import { useState, useMemo, useEffect } from "react";
 import { useSearchParams } from "next/navigation";
 import type {
   InventoryItem,
+  InventoryRemarksLogEntry,
   OutboundShipmentTrackingEntry,
   ShippedItem,
   ShipmentRequest,
   RestockHistory,
   UserProfile,
 } from "@/types";
+import {
+  appendAdminOutboundRemark,
+  remarksLogForDisplay,
+  sortRemarksLogNewestFirst,
+} from "@/lib/inventory-remarks-log";
+import { Textarea } from "@/components/ui/textarea";
 import {
   shippedNeedsCrmDraftServices,
   shippedNeedsOutboundInvoice,
@@ -34,7 +41,6 @@ import {
 import { doc, updateDoc, Timestamp, runTransaction } from "firebase/firestore";
 import { restoreClientInventoryForOutboundRequest } from "@/lib/client-inventory-outbound-sync";
 import { db } from "@/lib/firebase";
-import { uploadLabelViaApi } from "@/lib/label-upload-client";
 import {
   Card,
   CardContent,
@@ -418,7 +424,15 @@ export function ShippedTable({
   }, [searchParams]);
   const itemsPerPage = 10;
   const [selectedRemarks, setSelectedRemarks] = useState<string>("");
+  const [selectedRemarksLog, setSelectedRemarksLog] = useState<InventoryRemarksLogEntry[]>([]);
   const [isRemarksDialogOpen, setIsRemarksDialogOpen] = useState(false);
+  const [remarksTarget, setRemarksTarget] = useState<{
+    shippedId: string | null;
+    shipmentRequestId: string | null;
+    productName: string;
+  } | null>(null);
+  const [adminRemarkDraft, setAdminRemarkDraft] = useState("");
+  const [isSavingAdminRemark, setIsSavingAdminRemark] = useState(false);
   const [selectedShipTo, setSelectedShipTo] = useState<string>("");
   const [isShipToDialogOpen, setIsShipToDialogOpen] = useState(false);
   const [selectedProducts, setSelectedProducts] = useState<Array<{productName: string, quantity: number, packOf: number, shippedQty: number, unitPrice: number}>>([]);
@@ -595,9 +609,85 @@ export function ShippedTable({
     }
   };
 
-  const handleRemarksClick = (remarks: string) => {
+  const handleRemarksClick = (
+    remarks: string,
+    remarksLog?: InventoryRemarksLogEntry[] | null,
+    target?: {
+      shippedId?: string | null;
+      shipmentRequestId?: string | null;
+      productName?: string;
+    } | null
+  ) => {
     setSelectedRemarks(remarks);
+    setSelectedRemarksLog(remarksLogForDisplay(remarksLog, remarks));
+    setRemarksTarget(
+      target
+        ? {
+            shippedId: target.shippedId ? String(target.shippedId) : null,
+            shipmentRequestId: target.shipmentRequestId
+              ? String(target.shipmentRequestId)
+              : null,
+            productName: String(target.productName || "Shipment"),
+          }
+        : null
+    );
+    setAdminRemarkDraft("");
     setIsRemarksDialogOpen(true);
+  };
+
+  const openRemarksForItem = (item: any) => {
+    const ids = proofOfDeliveryIds(item);
+    handleRemarksClick(item.remarks || "", item.remarksLog, {
+      shippedId: ids.shippedId,
+      shipmentRequestId: ids.shipmentRequestId,
+      productName: String(item.productName || "Shipment"),
+    });
+  };
+
+  const handleSaveAdminOutboundRemark = async () => {
+    if (!isAdminView || !clientUserId || !remarksTarget) return;
+    const text = adminRemarkDraft.trim();
+    if (!text) {
+      toast({
+        variant: "destructive",
+        title: "Remark required",
+        description: "Type a remark before saving.",
+      });
+      return;
+    }
+    if (!remarksTarget.shippedId && !remarksTarget.shipmentRequestId) {
+      toast({
+        variant: "destructive",
+        title: "Cannot save remark",
+        description: "Missing shipped or request id for this row.",
+      });
+      return;
+    }
+    setIsSavingAdminRemark(true);
+    try {
+      const entry = await appendAdminOutboundRemark({
+        clientUserId,
+        shippedId: remarksTarget.shippedId,
+        shipmentRequestId: remarksTarget.shipmentRequestId,
+        text,
+        by: userProfile?.uid || user?.uid || null,
+        byName: userProfile?.name || userProfile?.email || "Admin",
+      });
+      if (entry) {
+        setSelectedRemarksLog((prev) => remarksLogForDisplay([...prev, entry], selectedRemarks));
+        setSelectedRemarks((prev) => (prev.trim() ? `${prev.trim()}\n\n${text}` : text));
+      }
+      setAdminRemarkDraft("");
+      toast({ title: "Remark added" });
+    } catch (e) {
+      toast({
+        variant: "destructive",
+        title: "Could not save remark",
+        description: e instanceof Error ? e.message : "Please try again.",
+      });
+    } finally {
+      setIsSavingAdminRemark(false);
+    }
   };
 
   const handleShipToClick = (shipTo: string) => {
@@ -731,19 +821,26 @@ export function ShippedTable({
       String(userProfile.name || userProfile.email || userProfile.uid || "client")
         .replace(/[\\/:*?"<>|]/g, "_")
         .trim() || "client";
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("clientName", clientName);
+    if (file.name) {
+      formData.append("fileName", file.name);
+    }
     const year = currentDate.getFullYear().toString();
     const month = currentDate.toLocaleString("en-US", { month: "long" });
     const dateStr = currentDate.toISOString().split("T")[0];
+    formData.append("folderPath", `${year}/${month}/${clientName}/${dateStr}`);
 
-    // Partner orgs → Firebase Storage; PrepCorex master → OneDrive (resolved server-side).
-    const uploaded = await uploadLabelViaApi({
-      file,
-      clientName,
-      folderPath: `${year}/${month}/${clientName}/${dateStr}`,
-      fileName: file.name,
-      clientUserId: userProfile.uid,
-    });
-    return uploaded.url;
+    const response = await fetch("/api/onedrive/upload", { method: "POST", body: formData });
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      throw new Error(errorData.error || "Label upload failed.");
+    }
+    const result = await response.json();
+    const urlToStore = result.webUrl || result.downloadURL;
+    if (!urlToStore) throw new Error("Label upload failed.");
+    return urlToStore;
   };
 
   const handleDirectLabelUpload = async () => {
@@ -881,6 +978,9 @@ export function ShippedTable({
             : status === "Cancelled"
               ? ((req as { cancellationReason?: string }).cancellationReason || req.remarks || "")
               : (req.remarks || ""),
+        remarksLog: Array.isArray((req as { remarksLog?: InventoryRemarksLogEntry[] }).remarksLog)
+          ? (req as { remarksLog?: InventoryRemarksLogEntry[] }).remarksLog
+          : [],
         status: status as ShippedRowStatus,
         isRequest: true,
         requestId: req.id,
@@ -1039,6 +1139,20 @@ export function ShippedTable({
         ? pendingShipmentRequests.find((r) => r.id === reqId) ?? null
         : null;
 
+      const mergedRemarksLog: InventoryRemarksLogEntry[] = [];
+      const seenRemarkIds = new Set<string>();
+      const pushRemarkLogs = (logs: InventoryRemarksLogEntry[] | undefined | null) => {
+        for (const entry of Array.isArray(logs) ? logs : []) {
+          if (!entry?.id || seenRemarkIds.has(entry.id)) continue;
+          seenRemarkIds.add(entry.id);
+          mergedRemarksLog.push(entry);
+        }
+      };
+      for (const docRow of sorted) pushRemarkLogs(docRow.remarksLog);
+      pushRemarkLogs(
+        (linkedRequest as { remarksLog?: InventoryRemarksLogEntry[] } | null)?.remarksLog
+      );
+
       return {
         ...primary,
         shippedDocId: primary.id,
@@ -1057,6 +1171,8 @@ export function ShippedTable({
         totalBoxes: sumBoxes,
         totalUnits: sumUnits,
         packOf: packSizes.size === 1 ? [...packSizes][0]! : "Mixed",
+        remarks: primary.remarks || linkedRequest?.remarks || "",
+        remarksLog: mergedRemarksLog,
         status: "Shipped" as const,
         isRequest: false,
         additionalServices: resolveClientVisibleAdditionalServices({
@@ -1487,16 +1603,18 @@ export function ShippedTable({
                     </Button>
                   </div>
                 </div>
-                {item.remarks && (
+                {(item.remarks || isAdminView) && (
                   <div className="mt-2">
                     <div className="text-xs text-muted-foreground">Remarks</div>
                     <Button
                       variant="ghost"
                       size="sm"
                       className="h-auto p-0 text-left justify-start text-xs"
-                      onClick={() => handleRemarksClick(item.remarks || "")}
+                      onClick={() => openRemarksForItem(item)}
                     >
-                      <span className="truncate max-w-[200px] inline-block align-middle">{item.remarks}</span>
+                      <span className="truncate max-w-[200px] inline-block align-middle">
+                        {item.remarks || "Add remark"}
+                      </span>
                       <Eye className="h-3 w-3 ml-1 inline-block align-middle" />
                     </Button>
                   </div>
@@ -1781,16 +1899,18 @@ export function ShippedTable({
                               <span>Ship To: {item.shipTo}</span>
                               <Eye className="h-3 w-3 ml-1 flex-shrink-0" />
                             </Button>
-                            {item.remarks && (
+                            {(item.remarks || isAdminView) && (
                               <>
                                 <br />
                                 <Button
                                   variant="ghost"
                                   size="sm"
                                   className="h-auto p-0 text-left justify-start text-xs text-gray-500"
-                                  onClick={() => handleRemarksClick(item.remarks || "")}
+                                  onClick={() => openRemarksForItem(item)}
                                 >
-                                  <span>Remarks: {item.remarks}</span>
+                                  <span>
+                                    Remarks: {item.remarks || (isAdminView ? "Add remark" : "—")}
+                                  </span>
                                   <Eye className="h-3 w-3 ml-1 flex-shrink-0" />
                                 </Button>
                               </>
@@ -1848,14 +1968,16 @@ export function ShippedTable({
                         </Button>
                       </TableCell>
                       <TableCell className="hidden lg:table-cell">
-                        {item.remarks ? (
+                        {item.remarks || isAdminView ? (
                           <Button
                             variant="ghost"
                             size="sm"
-                            className="h-auto p-1 text-left justify-start max-w-20 truncate"
-                            onClick={() => handleRemarksClick(item.remarks || "")}
+                            className="h-auto p-1 text-left justify-start max-w-28 truncate"
+                            onClick={() => openRemarksForItem(item)}
                           >
-                            <span className="truncate">{item.remarks}</span>
+                            <span className="truncate">
+                              {item.remarks || "Add remark"}
+                            </span>
                             <Eye className="h-3 w-3 ml-1 flex-shrink-0" />
                           </Button>
                         ) : (
@@ -2124,18 +2246,95 @@ export function ShippedTable({
       />
 
       {/* Remarks Dialog */}
-      <Dialog open={isRemarksDialogOpen} onOpenChange={setIsRemarksDialogOpen}>
+      <Dialog
+        open={isRemarksDialogOpen}
+        onOpenChange={(open) => {
+          setIsRemarksDialogOpen(open);
+          if (!open) {
+            setAdminRemarkDraft("");
+            setRemarksTarget(null);
+          }
+        }}
+      >
         <DialogContent className="max-w-full sm:max-w-md md:max-w-lg lg:max-w-xl xl:max-w-2xl h-[100dvh] sm:h-auto sm:max-h-[80vh] overflow-hidden">
           <DialogHeader>
-            <DialogTitle>Full Remarks</DialogTitle>
-            <DialogDescription>Complete remarks for this shipment</DialogDescription>
+            <DialogTitle>Remarks</DialogTitle>
+            <DialogDescription>
+              {remarksTarget?.productName
+                ? `Notes for ${remarksTarget.productName}`
+                : "Complete remarks for this shipment"}
+            </DialogDescription>
           </DialogHeader>
-          <div className="mt-4 overflow-y-auto max-h-[60vh]">
-            <div className="bg-gray-50 p-4 rounded-lg">
-              <p className="text-sm whitespace-pre-wrap break-words overflow-wrap-anywhere">
-                {selectedRemarks || "No remarks available"}
-              </p>
-            </div>
+          <div className="mt-4 overflow-y-auto max-h-[60vh] space-y-4">
+            {selectedRemarksLog.length > 0 ? (
+              sortRemarksLogNewestFirst(selectedRemarksLog).map((entry, entryIndex) => {
+                const when = (() => {
+                  const at = entry.at;
+                  if (!at) return "";
+                  if (typeof at === "string" || at instanceof Date) {
+                    const d = new Date(at);
+                    return Number.isNaN(d.getTime()) ? "" : d.toLocaleString();
+                  }
+                  if (typeof at === "object" && at !== null && "seconds" in at) {
+                    return new Date(Number((at as { seconds: number }).seconds) * 1000).toLocaleString();
+                  }
+                  return "";
+                })();
+                const sourceLabel =
+                  entry.source === "admin_note"
+                    ? "Admin note"
+                    : entry.source === "legacy"
+                      ? "Earlier remark"
+                      : "Remark";
+                return (
+                  <div
+                    key={entry.id || `remark-${entryIndex}`}
+                    className="rounded-lg border bg-muted/30 p-3 space-y-2"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold">{sourceLabel}</span>
+                      {when ? (
+                        <span className="text-[11px] text-muted-foreground">{when}</span>
+                      ) : null}
+                    </div>
+                    {entry.byName || entry.by ? (
+                      <p className="text-[11px] text-muted-foreground">
+                        By {entry.byName || entry.by}
+                      </p>
+                    ) : null}
+                    {entry.text?.trim() ? (
+                      <p className="text-sm whitespace-pre-wrap break-words">{entry.text.trim()}</p>
+                    ) : null}
+                  </div>
+                );
+              })
+            ) : (
+              <div className="bg-gray-50 p-4 rounded-lg">
+                <p className="text-sm whitespace-pre-wrap break-words overflow-wrap-anywhere">
+                  {selectedRemarks || "No remarks yet"}
+                </p>
+              </div>
+            )}
+            {isAdminView ? (
+              <div className="space-y-2 rounded-lg border border-dashed p-3">
+                <p className="text-sm font-medium">Add remark</p>
+                <Textarea
+                  value={adminRemarkDraft}
+                  onChange={(e) => setAdminRemarkDraft(e.target.value)}
+                  placeholder="Type a new remark. Previous remarks stay."
+                  rows={3}
+                  disabled={isSavingAdminRemark}
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => void handleSaveAdminOutboundRemark()}
+                  disabled={isSavingAdminRemark || !adminRemarkDraft.trim()}
+                >
+                  {isSavingAdminRemark ? "Saving…" : "Save remark"}
+                </Button>
+              </div>
+            ) : null}
           </div>
         </DialogContent>
       </Dialog>

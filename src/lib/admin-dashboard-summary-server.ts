@@ -6,6 +6,8 @@ import {
 } from "@/lib/admin-dashboard-finance-server";
 import {
   countPendingNotificationItems,
+  INVENTORY_PENDING_STATUS_QUERY,
+  isPendingInventoryNotificationStatus,
   isPendingRequestStatus,
   type PendingNotificationCountItem,
 } from "@/lib/pending-notification-count";
@@ -102,6 +104,30 @@ async function pendingDocs(
   }
 }
 
+/** Inbound lines on the Notifications Pending tab, including pending_approval. */
+async function pendingInventoryDocs(allowedUserIds: Set<string>): Promise<QueryDoc[]> {
+  const db = adminDb();
+  try {
+    const snap = await db
+      .collectionGroup("inventoryRequests")
+      .where("status", "in", [...INVENTORY_PENDING_STATUS_QUERY])
+      .get();
+    return snap.docs
+      .filter((d) => {
+        if (!isPendingInventoryNotificationStatus(d.data().status)) return false;
+        return allowedUserIds.has(uidFromDocPath(d.ref.path));
+      })
+      .map((d) => ({
+        id: d.id,
+        ref: { path: d.ref.path },
+        data: () => d.data() as Record<string, unknown>,
+      }));
+  } catch (e) {
+    console.warn("[dashboard-summary] inventory pending query failed:", e);
+    return [];
+  }
+}
+
 function mapScopedDocs(
   docs: Array<{ id: string; ref: { path: string }; data: () => Record<string, unknown> }>,
   allowedUserIds: Set<string>,
@@ -159,8 +185,7 @@ async function scopedDocs(
 
 /**
  * Pending-only count for Notifications types (Pending tab).
- * Dedupes multi-line inbound/dispose batches to one parent row, matching the Notifications UI.
- * Uses shared rules with the sidebar badge (includes partial batches).
+ * Each inbound line is its own row. Dispose batches stay one row, including partial.
  */
 export async function countPendingRequests(allowedUserIds: Set<string>): Promise<number> {
   const [
@@ -170,19 +195,17 @@ export async function countPendingRequests(allowedUserIds: Set<string>): Promise
     disposeDocs,
     deleteDocs,
     labelDocs,
-    inboundBatchDocs,
     disposeBatchDocs,
     quarantineDocs,
     walletTopupDocs,
     apiFeeDocs,
   ] = await Promise.all([
     pendingDocs("shipmentRequests", allowedUserIds),
-    pendingDocs("inventoryRequests", allowedUserIds),
+    pendingInventoryDocs(allowedUserIds),
     pendingDocs("productReturns", allowedUserIds),
     pendingDocs("disposeRequests", allowedUserIds),
     pendingDocs("deleteRequests", allowedUserIds),
     pendingDocs("labelRefundRequests", allowedUserIds),
-    scopedDocs("inboundBatches", allowedUserIds),
     scopedDocs("disposeBatches", allowedUserIds),
     pendingDocs("quarantineRequests", allowedUserIds, { topLevelUserIdField: true }),
     pendingDocs("labelWalletTopupRequests", allowedUserIds),
@@ -213,7 +236,7 @@ export async function countPendingRequests(allowedUserIds: Set<string>): Promise
     del: deleteDocs.map((d) => toItem(d)),
     quarantine: quarantineDocs.map((d) => toItem(d, { topLevelUserIdField: true })),
     labelRefund: labelDocs.map((d) => toItem(d)),
-    inboundBatches: inboundBatchDocs.map((d) => toItem(d)),
+    inboundBatches: [],
     disposeBatches: disposeBatchDocs.map((d) => toItem(d)),
     wallet: walletTopupDocs.map((d) => toItem(d)),
     apiFee: apiFeeDocs.map((d) => toItem(d)),

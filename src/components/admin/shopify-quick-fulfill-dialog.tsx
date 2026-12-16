@@ -21,20 +21,34 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Loader2, Package, Truck, ChevronsUpDown, Check, Search } from "lucide-react";
+import { Loader2, Package, Truck, ChevronsUpDown, Check, Search, Plus, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { QuickFulfillInvoiceOffer } from "@/components/admin/quick-fulfill-invoice-offer";
 import { CreateOutboundInvoiceDialog } from "@/components/admin/create-outbound-invoice-dialog";
 import type { ShippedItem } from "@/types";
 
+type WarehouseAllocDraft = {
+  key: string;
+  inventoryId: string;
+  quantity: number;
+};
+
 type LineDraft = {
   shopifyLineItemId: string;
   title: string;
   sku: string | null;
+  /** Shopify order line qty (fulfilled on Shopify as the listing qty). */
   orderQty: number;
-  inventoryId: string;
-  quantity: number;
+  /** One or more warehouse products + units to deduct in PrepCorex. */
+  warehouseItems: WarehouseAllocDraft[];
 };
+
+function newWarehouseAllocKey(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `wh_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
 
 type Props = {
   open: boolean;
@@ -79,7 +93,10 @@ export function ShopifyQuickFulfillDialog({
   const [trackingCompany, setTrackingCompany] = useState("");
   const [notifyCustomer, setNotifyCustomer] = useState(true);
   const [submitting, setSubmitting] = useState(false);
-  const [productPickerLineIndex, setProductPickerLineIndex] = useState<number | null>(null);
+  const [productPickerTarget, setProductPickerTarget] = useState<{
+    lineIndex: number;
+    warehouseIndex: number;
+  } | null>(null);
   const [productPickerSearch, setProductPickerSearch] = useState("");
   const [postFulfillShippedId, setPostFulfillShippedId] = useState<string | null>(null);
   const [invoiceShipment, setInvoiceShipment] = useState<ShippedItem | null>(null);
@@ -103,7 +120,7 @@ export function ShopifyQuickFulfillDialog({
       (labelHandoff?.trackingCompany || "").trim() || order.trackingCompanies[0] || ""
     );
     setNotifyCustomer(true);
-    setProductPickerLineIndex(null);
+    setProductPickerTarget(null);
     setProductPickerSearch("");
     setLabelPrice(
       labelHandoff?.labelPrice != null && Number.isFinite(Number(labelHandoff.labelPrice))
@@ -137,8 +154,14 @@ export function ShopifyQuickFulfillDialog({
             title: li.variantTitle ? `${li.title} · ${li.variantTitle}` : li.title,
             sku: li.sku,
             orderQty: li.quantity,
-            inventoryId: useHandoff ? handoffProductId : suggested,
-            quantity: li.quantity,
+            warehouseItems: [
+              {
+                key: newWarehouseAllocKey(),
+                inventoryId: useHandoff ? handoffProductId : suggested,
+                // Default warehouse qty to Shopify qty; admin can raise it (e.g. pack of 15).
+                quantity: li.quantity,
+              },
+            ],
           };
         });
         if (drafts.length === 0 && handoffProductId && items.some((i) => i.id === handoffProductId)) {
@@ -148,8 +171,13 @@ export function ShopifyQuickFulfillDialog({
             title: product.productName || "Warehouse product",
             sku: product.sku || null,
             orderQty: 1,
-            inventoryId: handoffProductId,
-            quantity: 1,
+            warehouseItems: [
+              {
+                key: newWarehouseAllocKey(),
+                inventoryId: handoffProductId,
+                quantity: 1,
+              },
+            ],
           });
         }
         setLines(drafts);
@@ -193,53 +221,99 @@ export function ShopifyQuickFulfillDialog({
     );
   }, [selectableInventory, productPickerSearch]);
 
-  const updateLine = (index: number, patch: Partial<LineDraft>) => {
-    setLines((prev) => prev.map((line, i) => (i === index ? { ...line, ...patch } : line)));
+  const updateWarehouseItem = (
+    lineIndex: number,
+    warehouseIndex: number,
+    patch: Partial<WarehouseAllocDraft>
+  ) => {
+    setLines((prev) =>
+      prev.map((line, i) => {
+        if (i !== lineIndex) return line;
+        return {
+          ...line,
+          warehouseItems: line.warehouseItems.map((row, wi) =>
+            wi === warehouseIndex ? { ...row, ...patch } : row
+          ),
+        };
+      })
+    );
+  };
+
+  const addWarehouseItem = (lineIndex: number) => {
+    setLines((prev) =>
+      prev.map((line, i) => {
+        if (i !== lineIndex) return line;
+        return {
+          ...line,
+          warehouseItems: [
+            ...line.warehouseItems,
+            { key: newWarehouseAllocKey(), inventoryId: "", quantity: 1 },
+          ],
+        };
+      })
+    );
+  };
+
+  const removeWarehouseItem = (lineIndex: number, warehouseIndex: number) => {
+    setLines((prev) =>
+      prev.map((line, i) => {
+        if (i !== lineIndex) return line;
+        if (line.warehouseItems.length <= 1) return line;
+        return {
+          ...line,
+          warehouseItems: line.warehouseItems.filter((_, wi) => wi !== warehouseIndex),
+        };
+      })
+    );
   };
 
   const submit = async () => {
     if (!order) return;
 
     for (const line of lines) {
-      if (!line.inventoryId) {
+      if (!line.warehouseItems.length) {
         toast({
           variant: "destructive",
-          title: "Select warehouse products",
-          description: `Choose a warehouse product for "${line.title}".`,
+          title: "Add a warehouse product",
+          description: `Add at least one warehouse product for "${line.title}".`,
         });
         return;
       }
-      if (line.quantity <= 0) {
-        toast({
-          variant: "destructive",
-          title: "Invalid quantity",
-          description: `Enter a quantity greater than 0 for "${line.title}".`,
-        });
-        return;
-      }
-      if (line.quantity > line.orderQty) {
-        toast({
-          variant: "destructive",
-          title: "Quantity too high",
-          description: `"${line.title}" cannot exceed the Shopify order quantity (${line.orderQty}).`,
-        });
-        return;
-      }
-      const inv = inventory.find((item) => item.id === line.inventoryId);
-      if (!inv) {
-        toast({
-          variant: "destructive",
-          title: "Product missing",
-          description: `Warehouse product for "${line.title}" was not found.`,
-        });
-        return;
+      for (const row of line.warehouseItems) {
+        if (!row.inventoryId) {
+          toast({
+            variant: "destructive",
+            title: "Select warehouse products",
+            description: `Choose a warehouse product for "${line.title}".`,
+          });
+          return;
+        }
+        if (row.quantity <= 0) {
+          toast({
+            variant: "destructive",
+            title: "Invalid warehouse quantity",
+            description: `Enter a warehouse ship quantity greater than 0 for "${line.title}".`,
+          });
+          return;
+        }
+        const inv = inventory.find((item) => item.id === row.inventoryId);
+        if (!inv) {
+          toast({
+            variant: "destructive",
+            title: "Product missing",
+            description: `Warehouse product for "${line.title}" was not found.`,
+          });
+          return;
+        }
       }
     }
 
     // Aggregate per inventory for stock check against duplicates
     const needed = new Map<string, number>();
     for (const line of lines) {
-      needed.set(line.inventoryId, (needed.get(line.inventoryId) || 0) + line.quantity);
+      for (const row of line.warehouseItems) {
+        needed.set(row.inventoryId, (needed.get(row.inventoryId) || 0) + row.quantity);
+      }
     }
     for (const [inventoryId, qty] of needed) {
       const inv = inventory.find((item) => item.id === inventoryId);
@@ -252,6 +326,16 @@ export function ShopifyQuickFulfillDialog({
         return;
       }
     }
+
+    const apiLines = lines.flatMap((line) =>
+      line.warehouseItems.map((row) => ({
+        shopifyLineItemId: line.shopifyLineItemId,
+        inventoryId: row.inventoryId,
+        quantity: row.quantity,
+        shopifyLineTitle: line.title || undefined,
+        shopifyLineSku: line.sku || undefined,
+      }))
+    );
 
     setSubmitting(true);
     try {
@@ -280,13 +364,7 @@ export function ShopifyQuickFulfillDialog({
           ]
             .filter(Boolean)
             .join(", ") || undefined,
-          lines: lines.map((line) => ({
-            shopifyLineItemId: line.shopifyLineItemId,
-            inventoryId: line.inventoryId,
-            quantity: line.quantity,
-            shopifyLineTitle: line.title || undefined,
-            shopifyLineSku: line.sku || undefined,
-          })),
+          lines: apiLines,
           tracking_number: trackingNumber || undefined,
           tracking_company: trackingCompany || undefined,
           notify_customer: notifyCustomer,
@@ -367,7 +445,7 @@ export function ShopifyQuickFulfillDialog({
           <DialogDescription>
             {postFulfillShippedId
               ? "Invoice now or skip and create it later from Shipped Orders."
-              : "Select warehouse products, enter quantities and tracking, then fulfill directly — no pick, pack, or dispatch workflow."}
+              : "Shopify keeps the order line qty. Map one or more warehouse products with their own ship qty (can be higher for packs/samples), then fulfill."}
           </DialogDescription>
         </DialogHeader>
 
@@ -409,8 +487,10 @@ export function ShopifyQuickFulfillDialog({
             ) : (
               <div className="space-y-3">
                   {lines.map((line, index) => {
-                    const selected = inventory.find((item) => item.id === line.inventoryId);
-                    const pickerOpen = productPickerLineIndex === index;
+                    const warehouseTotal = line.warehouseItems.reduce(
+                      (sum, row) => sum + Math.max(0, row.quantity || 0),
+                      0
+                    );
                     return (
                       <div key={line.shopifyLineItemId} className="rounded-lg border p-3 space-y-3">
                         <div className="flex items-start justify-between gap-2">
@@ -419,165 +499,220 @@ export function ShopifyQuickFulfillDialog({
                             <p className="text-xs text-muted-foreground">
                               Shopify qty: {line.orderQty}
                               {line.sku ? ` · SKU: ${line.sku}` : ""}
+                              {" · "}
+                              Warehouse ship: {warehouseTotal}
                             </p>
                           </div>
                           <Package className="h-4 w-4 shrink-0 text-muted-foreground" />
                         </div>
 
-                        <div className="grid gap-3 sm:grid-cols-2">
-                          <div className="space-y-1.5">
-                            <Label>Warehouse product</Label>
-                            <Popover
-                              open={pickerOpen}
-                              modal={false}
-                              onOpenChange={(openNext) => {
-                                setProductPickerLineIndex(openNext ? index : null);
-                                if (!openNext) setProductPickerSearch("");
-                              }}
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <Label className="text-xs text-muted-foreground">
+                              Warehouse products (qty can differ from Shopify)
+                            </Label>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="h-7 px-2 text-xs"
+                              onClick={() => addWarehouseItem(index)}
                             >
-                              <PopoverTrigger asChild>
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  role="combobox"
-                                  aria-expanded={pickerOpen}
-                                  className="w-full justify-between font-normal"
-                                >
-                                  <span className="flex min-w-0 flex-1 items-center gap-2 truncate text-left">
-                                    <span className="truncate">
-                                      {selected
-                                        ? `${selected.productName}${
-                                            selected.sku ? ` (${selected.sku})` : ""
-                                          }`
-                                        : "Select product…"}
-                                    </span>
-                                    {selected?.source === "shopify" ? (
-                                      <Badge
-                                        variant="secondary"
-                                        className="shrink-0 border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0 text-[10px] font-medium text-emerald-800 dark:text-emerald-200"
-                                      >
-                                        Shopify
-                                      </Badge>
-                                    ) : null}
-                                  </span>
-                                  <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
-                                </Button>
-                              </PopoverTrigger>
-                              <PopoverContent
-                                className="z-[200] w-[min(100vw-2rem,28rem)] overflow-hidden p-0"
-                                align="start"
-                                side="bottom"
-                                sideOffset={4}
-                                collisionPadding={16}
-                                onOpenAutoFocus={(e) => e.preventDefault()}
-                                onCloseAutoFocus={(e) => e.preventDefault()}
-                                onWheel={(e) => e.stopPropagation()}
-                              >
-                                <div className="flex items-center gap-2 border-b px-3 py-2">
-                                  <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
-                                  <Input
-                                    value={productPickerSearch}
-                                    onChange={(e) => setProductPickerSearch(e.target.value)}
-                                    placeholder="Search warehouse products…"
-                                    className="h-8 border-0 bg-transparent px-0 shadow-none focus-visible:ring-0"
-                                    autoFocus
-                                  />
-                                </div>
-                                <div
-                                  className="max-h-[240px] overflow-y-scroll overscroll-contain p-1 touch-pan-y"
-                                  onWheel={(e) => e.stopPropagation()}
-                                >
-                                  {filteredPickerInventory.length === 0 ? (
-                                    <p className="py-6 text-center text-sm text-muted-foreground">
-                                      No inventory found
-                                    </p>
-                                  ) : (
-                                    filteredPickerInventory.map((item) => {
-                                      const isSelected = line.inventoryId === item.id;
-                                      const isShopifyLinked = item.source === "shopify";
-                                      return (
-                                        <button
-                                          key={item.id}
-                                          type="button"
-                                          className={cn(
-                                            "flex w-full items-start gap-2 rounded-sm px-2 py-2 text-left text-sm hover:bg-accent hover:text-accent-foreground",
-                                            isSelected && "bg-accent"
-                                          )}
-                                          onClick={() => {
-                                            updateLine(index, { inventoryId: item.id });
-                                            setProductPickerLineIndex(null);
-                                            setProductPickerSearch("");
-                                          }}
-                                        >
-                                          <Check
-                                            className={cn(
-                                              "mt-0.5 h-4 w-4 shrink-0",
-                                              isSelected ? "opacity-100" : "opacity-0"
-                                            )}
-                                          />
-                                          <div className="min-w-0 flex-1">
-                                            <div className="flex items-start gap-2">
-                                              <span className="min-w-0 flex-1 truncate font-medium">
-                                                {item.productName}
-                                              </span>
-                                              {isShopifyLinked ? (
-                                                <Badge
-                                                  variant="secondary"
-                                                  className="shrink-0 border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0 text-[10px] font-medium text-emerald-800 dark:text-emerald-200"
-                                                >
-                                                  Shopify
-                                                </Badge>
-                                              ) : null}
-                                            </div>
-                                            <div className="truncate text-xs text-muted-foreground">
-                                              {[
-                                                item.sku ? `SKU: ${item.sku}` : null,
-                                                `${item.quantity} avail`,
-                                                isShopifyLinked ? "Linked catalog" : "Warehouse stock",
-                                              ]
-                                                .filter(Boolean)
-                                                .join(" · ")}
-                                            </div>
-                                          </div>
-                                        </button>
-                                      );
-                                    })
-                                  )}
-                                </div>
-                              </PopoverContent>
-                            </Popover>
-                            {selected ? (
-                              <p className="text-[11px] text-muted-foreground">
-                                Available: {selected.quantity}
-                                {selected.source === "shopify" ? (
-                                  <>
-                                    {" · "}
-                                    <span className="text-emerald-700 dark:text-emerald-300">
-                                      Shopify-linked — prefer a warehouse-only product if this was
-                                      selected by mistake
-                                    </span>
-                                  </>
-                                ) : (
-                                  " · Warehouse stock"
-                                )}
-                              </p>
-                            ) : null}
+                              <Plus className="mr-1 h-3.5 w-3.5" />
+                              Add product
+                            </Button>
                           </div>
 
-                          <div className="space-y-1.5">
-                            <Label>Ship quantity</Label>
-                            <Input
-                              type="number"
-                              min={1}
-                              max={line.orderQty}
-                              value={line.quantity}
-                              onChange={(e) =>
-                                updateLine(index, {
-                                  quantity: Math.max(0, Math.floor(Number(e.target.value) || 0)),
-                                })
-                              }
-                            />
-                          </div>
+                          {line.warehouseItems.map((row, warehouseIndex) => {
+                            const selected = inventory.find((item) => item.id === row.inventoryId);
+                            const pickerOpen =
+                              productPickerTarget?.lineIndex === index &&
+                              productPickerTarget?.warehouseIndex === warehouseIndex;
+                            return (
+                              <div
+                                key={row.key}
+                                className="grid gap-3 rounded-md border bg-muted/20 p-2 sm:grid-cols-[1fr_7rem_auto]"
+                              >
+                                <div className="space-y-1.5">
+                                  <Label className="text-xs">Warehouse product</Label>
+                                  <Popover
+                                    open={pickerOpen}
+                                    modal={false}
+                                    onOpenChange={(openNext) => {
+                                      setProductPickerTarget(
+                                        openNext
+                                          ? { lineIndex: index, warehouseIndex }
+                                          : null
+                                      );
+                                      if (!openNext) setProductPickerSearch("");
+                                    }}
+                                  >
+                                    <PopoverTrigger asChild>
+                                      <Button
+                                        type="button"
+                                        variant="outline"
+                                        role="combobox"
+                                        aria-expanded={pickerOpen}
+                                        className="w-full justify-between font-normal"
+                                      >
+                                        <span className="flex min-w-0 flex-1 items-center gap-2 truncate text-left">
+                                          <span className="truncate">
+                                            {selected
+                                              ? `${selected.productName}${
+                                                  selected.sku ? ` (${selected.sku})` : ""
+                                                }`
+                                              : "Select product…"}
+                                          </span>
+                                          {selected?.source === "shopify" ? (
+                                            <Badge
+                                              variant="secondary"
+                                              className="shrink-0 border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0 text-[10px] font-medium text-emerald-800 dark:text-emerald-200"
+                                            >
+                                              Shopify
+                                            </Badge>
+                                          ) : null}
+                                        </span>
+                                        <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                                      </Button>
+                                    </PopoverTrigger>
+                                    <PopoverContent
+                                      className="z-[200] w-[min(100vw-2rem,28rem)] overflow-hidden p-0"
+                                      align="start"
+                                      side="bottom"
+                                      sideOffset={4}
+                                      collisionPadding={16}
+                                      onOpenAutoFocus={(e) => e.preventDefault()}
+                                      onCloseAutoFocus={(e) => e.preventDefault()}
+                                      onWheel={(e) => e.stopPropagation()}
+                                    >
+                                      <div className="flex items-center gap-2 border-b px-3 py-2">
+                                        <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
+                                        <Input
+                                          value={productPickerSearch}
+                                          onChange={(e) => setProductPickerSearch(e.target.value)}
+                                          placeholder="Search warehouse products…"
+                                          className="h-8 border-0 bg-transparent px-0 shadow-none focus-visible:ring-0"
+                                          autoFocus
+                                        />
+                                      </div>
+                                      <div
+                                        className="max-h-[240px] overflow-y-scroll overscroll-contain p-1 touch-pan-y"
+                                        onWheel={(e) => e.stopPropagation()}
+                                      >
+                                        {filteredPickerInventory.length === 0 ? (
+                                          <p className="py-6 text-center text-sm text-muted-foreground">
+                                            No inventory found
+                                          </p>
+                                        ) : (
+                                          filteredPickerInventory.map((item) => {
+                                            const isSelected = row.inventoryId === item.id;
+                                            const isShopifyLinked = item.source === "shopify";
+                                            return (
+                                              <button
+                                                key={item.id}
+                                                type="button"
+                                                className={cn(
+                                                  "flex w-full items-start gap-2 rounded-sm px-2 py-2 text-left text-sm hover:bg-accent hover:text-accent-foreground",
+                                                  isSelected && "bg-accent"
+                                                )}
+                                                onClick={() => {
+                                                  updateWarehouseItem(index, warehouseIndex, {
+                                                    inventoryId: item.id,
+                                                  });
+                                                  setProductPickerTarget(null);
+                                                  setProductPickerSearch("");
+                                                }}
+                                              >
+                                                <Check
+                                                  className={cn(
+                                                    "mt-0.5 h-4 w-4 shrink-0",
+                                                    isSelected ? "opacity-100" : "opacity-0"
+                                                  )}
+                                                />
+                                                <div className="min-w-0 flex-1">
+                                                  <div className="flex items-start gap-2">
+                                                    <span className="min-w-0 flex-1 truncate font-medium">
+                                                      {item.productName}
+                                                    </span>
+                                                    {isShopifyLinked ? (
+                                                      <Badge
+                                                        variant="secondary"
+                                                        className="shrink-0 border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0 text-[10px] font-medium text-emerald-800 dark:text-emerald-200"
+                                                      >
+                                                        Shopify
+                                                      </Badge>
+                                                    ) : null}
+                                                  </div>
+                                                  <div className="truncate text-xs text-muted-foreground">
+                                                    {[
+                                                      item.sku ? `SKU: ${item.sku}` : null,
+                                                      `${item.quantity} avail`,
+                                                      isShopifyLinked
+                                                        ? "Linked catalog"
+                                                        : "Warehouse stock",
+                                                    ]
+                                                      .filter(Boolean)
+                                                      .join(" · ")}
+                                                  </div>
+                                                </div>
+                                              </button>
+                                            );
+                                          })
+                                        )}
+                                      </div>
+                                    </PopoverContent>
+                                  </Popover>
+                                  {selected ? (
+                                    <p className="text-[11px] text-muted-foreground">
+                                      Available: {selected.quantity}
+                                      {selected.source === "shopify" ? (
+                                        <>
+                                          {" · "}
+                                          <span className="text-emerald-700 dark:text-emerald-300">
+                                            Shopify-linked — prefer warehouse-only stock if this was
+                                            selected by mistake
+                                          </span>
+                                        </>
+                                      ) : (
+                                        " · Warehouse stock"
+                                      )}
+                                    </p>
+                                  ) : null}
+                                </div>
+
+                                <div className="space-y-1.5">
+                                  <Label className="text-xs">Warehouse qty</Label>
+                                  <Input
+                                    type="number"
+                                    min={1}
+                                    value={row.quantity}
+                                    onChange={(e) =>
+                                      updateWarehouseItem(index, warehouseIndex, {
+                                        quantity: Math.max(
+                                          0,
+                                          Math.floor(Number(e.target.value) || 0)
+                                        ),
+                                      })
+                                    }
+                                  />
+                                </div>
+
+                                <div className="flex items-end">
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-10 w-10 text-muted-foreground hover:text-destructive"
+                                    disabled={line.warehouseItems.length <= 1}
+                                    onClick={() => removeWarehouseItem(index, warehouseIndex)}
+                                    aria-label="Remove warehouse product"
+                                  >
+                                    <Trash2 className="h-4 w-4" />
+                                  </Button>
+                                </div>
+                              </div>
+                            );
+                          })}
                         </div>
                       </div>
                     );

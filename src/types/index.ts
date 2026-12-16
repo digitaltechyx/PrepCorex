@@ -937,12 +937,13 @@ export type InventoryRemarksLogEntry = {
   at?: { seconds: number; nanoseconds: number } | string | Date;
   by?: string | null;
   byName?: string | null;
-  source?:
-    | "admin_receive"
-    | "admin_close"
-    | "warehouse_receive"
-    | "inbound_receive"
-    | string;
+    source?:
+      | "admin_receive"
+      | "admin_close"
+      | "admin_note"
+      | "warehouse_receive"
+      | "inbound_receive"
+      | string;
   inventoryRequestId?: string | null;
   goodQty?: number | null;
 };

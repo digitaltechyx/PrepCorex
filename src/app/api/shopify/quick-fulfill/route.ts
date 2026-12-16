@@ -14,11 +14,12 @@ export const dynamic = "force-dynamic";
  * POST: Quick-fulfill a Shopify order from warehouse inventory.
  * Body: {
  *   userId, shop, orderId, orderName?, orderNumber?,
- *   lines: [{ shopifyLineItemId, inventoryId, quantity }],
+ *   lines: [{ shopifyLineItemId, inventoryId, quantity, shopifyLineTitle?, shopifyLineSku? }],
  *   tracking_number?, tracking_company?, notify_customer?
  * }
- * Admin / sub_admin only. Deducts warehouse stock, creates shipped entry,
- * fulfills on Shopify with tracking. Idempotent per shop+order.
+ * Admin / sub_admin only. Deducts warehouse stock (qty may exceed Shopify line qty
+ * for packs/samples; multiple warehouse products may share one Shopify line),
+ * creates shipped entry, fulfills on Shopify with tracking. Idempotent per shop+order.
  */
 export async function POST(request: NextRequest) {
   const authHeader = request.headers.get("authorization");
@@ -80,23 +81,44 @@ export async function POST(request: NextRequest) {
         : undefined;
 
   const rawLines = Array.isArray(body.lines) ? body.lines : [];
-  const lines: QuickFulfillLineInput[] = rawLines.map((line: Record<string, unknown>) => ({
-    shopifyLineItemId: String(line.shopifyLineItemId || line.lineItemId || "").trim(),
-    inventoryId: String(line.inventoryId || "").trim(),
-    quantity: Math.floor(Number(line.quantity) || 0),
-    shopifyLineTitle:
+  const lines: QuickFulfillLineInput[] = [];
+  for (const line of rawLines as Record<string, unknown>[]) {
+    const shopifyLineItemId = String(line.shopifyLineItemId || line.lineItemId || "").trim();
+    const shopifyLineTitle =
       typeof line.shopifyLineTitle === "string"
         ? line.shopifyLineTitle.trim()
         : typeof line.title === "string"
           ? line.title.trim()
-          : undefined,
-    shopifyLineSku:
+          : undefined;
+    const shopifyLineSku =
       typeof line.shopifyLineSku === "string"
         ? line.shopifyLineSku.trim()
         : typeof line.sku === "string"
           ? line.sku.trim()
-          : undefined,
-  }));
+          : undefined;
+    const nested = Array.isArray(line.warehouseItems)
+      ? (line.warehouseItems as Record<string, unknown>[])
+      : null;
+    if (nested && nested.length > 0) {
+      for (const row of nested) {
+        lines.push({
+          shopifyLineItemId,
+          inventoryId: String(row.inventoryId || "").trim(),
+          quantity: Math.floor(Number(row.quantity) || 0),
+          shopifyLineTitle,
+          shopifyLineSku,
+        });
+      }
+      continue;
+    }
+    lines.push({
+      shopifyLineItemId,
+      inventoryId: String(line.inventoryId || "").trim(),
+      quantity: Math.floor(Number(line.quantity) || 0),
+      shopifyLineTitle,
+      shopifyLineSku,
+    });
+  }
 
   if (!userId || !shop || !orderId) {
     return NextResponse.json(

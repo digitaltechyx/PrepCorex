@@ -53,8 +53,7 @@ import {
   Building2,
 } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
-import { useManagedUsers } from "@/hooks/use-managed-users";
-import { useAdminSidebarBadges } from "@/hooks/use-admin-sidebar-badges";
+import { useAdminSidebarBadgesContext } from "@/components/admin/admin-sidebar-badges-context";
 import { useClientSidebarBadges } from "@/hooks/use-client-sidebar-badges";
 import type { UserFeature } from "@/types";
 import { cn } from "@/lib/utils";
@@ -231,8 +230,7 @@ export function AdminSidebar() {
     }
   }, [pathname]);
 
-  // Use managed users so sub admin badge counts reflect only assigned users
-  const { managedUsers, isPartnerOperator } = useManagedUsers();
+  // Shared with Admin Dashboard (single Firestore subscription via provider)
   const {
     pendingDocumentRequestsCount,
     pendingRequestsCount,
@@ -241,9 +239,7 @@ export function AdminSidebar() {
     pendingCommissionAgentsCount,
     unfulfilledShopifyOrdersCount,
     unfulfilledEbayOrdersCount,
-  } = useAdminSidebarBadges(managedUsers, Boolean(userProfile?.uid), {
-    organizationId: isPartnerOperator ? userProfile?.organizationId : null,
-  });
+  } = useAdminSidebarBadgesContext();
   const {
     affiliateAttentionCount,
     pendingInvoicesCount: clientPendingInvoicesCount,

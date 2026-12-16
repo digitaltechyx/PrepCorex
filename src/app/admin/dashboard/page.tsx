@@ -27,6 +27,8 @@ import {
   XCircle,
   Loader2,
   Cloud,
+  ShoppingBag,
+  Store,
 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -40,6 +42,9 @@ import {
 import { collection, collectionGroup, getCountFromServer, getDocs, onSnapshot, query, limit } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { useAdminDashboardSummary } from "@/hooks/use-admin-dashboard-summary";
+import { useAdminDashboardLayout } from "@/hooks/use-admin-dashboard-layout";
+import { useAdminSidebarBadgesContext } from "@/components/admin/admin-sidebar-badges-context";
+import { AdminDashboardCustomizeSheet } from "@/components/admin/admin-dashboard-customize-sheet";
 import { DateRangePicker } from "@/components/ui/date-range-picker";
 import {
   ChartContainer,
@@ -51,6 +56,8 @@ import {
 } from "@/components/ui/chart";
 import { Area, AreaChart, Bar, BarChart, Pie, PieChart, CartesianGrid, XAxis, YAxis, Cell } from "recharts";
 import { cn } from "@/lib/utils";
+import type { AdminDashboardKpiId, AdminDashboardPanelId } from "@/lib/admin-dashboard-layout";
+import type { LucideIcon } from "lucide-react";
 
 function toMs(v: unknown): number {
   if (!v) return 0;
@@ -242,6 +249,18 @@ export default function AdminDashboardPage() {
   // White-label partners use Firebase Storage (not OneDrive / Google Drive connectors).
   const showExternalDriveConnectors = isMaster;
   const { managedUsers: users, managedUserIds, loading: usersLoading } = useManagedUsers();
+  const {
+    layout,
+    resetLayout,
+    toggleKpi,
+    togglePanel,
+    moveKpi,
+    movePanel,
+    visibleKpiIds,
+    visiblePanelIds,
+  } = useAdminDashboardLayout(adminUser?.uid);
+  const { unfulfilledShopifyOrdersCount, unfulfilledEbayOrdersCount } =
+    useAdminSidebarBadgesContext();
 
   const [dateRangeFrom, setDateRangeFrom] = useState<Date | undefined>();
   const [dateRangeTo, setDateRangeTo] = useState<Date | undefined>();
@@ -565,10 +584,37 @@ export default function AdminDashboardPage() {
     count: { label: "Revenue", color: "#06b6d4" },
   } satisfies ChartConfig;
 
-  const kpiCards = [
-    { title: "Pending Users", value: String(pendingUsersCount), hint: "Awaiting approval", icon: Shield, iconBg: "bg-orange-500/10 text-orange-600", href: "/admin/dashboard/users?tab=users&status=pending" },
-    { title: "Active Users", value: String(activeUsersCount), hint: "Approved users", icon: Users, iconBg: "bg-emerald-500/10 text-emerald-600", href: "/admin/dashboard/users?tab=users&status=approved" },
-    {
+  type KpiCard = {
+    id: AdminDashboardKpiId;
+    title: string;
+    value: string;
+    hint: string;
+    icon: LucideIcon;
+    iconBg: string;
+    href: string;
+  };
+
+  const kpiCardsById: Record<AdminDashboardKpiId, KpiCard> = {
+    kpi_pending_users: {
+      id: "kpi_pending_users",
+      title: "Pending Users",
+      value: String(pendingUsersCount),
+      hint: "Awaiting approval",
+      icon: Shield,
+      iconBg: "bg-orange-500/10 text-orange-600",
+      href: "/admin/dashboard/users?tab=users&status=pending",
+    },
+    kpi_active_users: {
+      id: "kpi_active_users",
+      title: "Active Users",
+      value: String(activeUsersCount),
+      hint: "Approved users",
+      icon: Users,
+      iconBg: "bg-emerald-500/10 text-emerald-600",
+      href: "/admin/dashboard/users?tab=users&status=approved",
+    },
+    kpi_pending_invoices: {
+      id: "kpi_pending_invoices",
       title: "Pending Invoices",
       value: kpiInvoicesLoading ? "…" : String(pendingInvoicesCount),
       hint: kpiInvoicesLoading
@@ -580,8 +626,17 @@ export default function AdminDashboardPage() {
       iconBg: "bg-blue-500/10 text-blue-600",
       href: "/admin/dashboard/invoices?tab=pending",
     },
-    { title: "Pending Requests", value: requestsLoading ? "…" : String(pendingRequestsCount), hint: "Awaiting admin action", icon: Bell, iconBg: "bg-indigo-500/10 text-indigo-600", href: "/admin/dashboard/notifications?tab=pending" },
-    {
+    kpi_pending_requests: {
+      id: "kpi_pending_requests",
+      title: "Pending Requests",
+      value: requestsLoading ? "…" : String(pendingRequestsCount),
+      hint: "Awaiting admin action",
+      icon: Bell,
+      iconBg: "bg-indigo-500/10 text-indigo-600",
+      href: "/admin/dashboard/notifications?tab=pending",
+    },
+    kpi_today_shipped: {
+      id: "kpi_today_shipped",
       title: "Today Shipped Orders",
       value: shippedAndReceivedLoading ? "…" : String(ordersShippedToday),
       hint: "Shipments recorded",
@@ -589,7 +644,8 @@ export default function AdminDashboardPage() {
       iconBg: "bg-teal-500/10 text-teal-600",
       href: "/admin/dashboard/notifications?type=shipment_request&user=all&period=today",
     },
-    {
+    kpi_today_received: {
+      id: "kpi_today_received",
       title: "Today Received Inventory",
       value: shippedAndReceivedLoading ? "…" : String(receivedUnitsToday),
       hint: "Units added",
@@ -597,7 +653,50 @@ export default function AdminDashboardPage() {
       iconBg: "bg-amber-500/10 text-amber-600",
       href: "/admin/dashboard/notifications?type=inventory_request&user=all&period=today",
     },
-  ];
+    kpi_shopify_orders: {
+      id: "kpi_shopify_orders",
+      title: "Shopify Orders",
+      value: String(unfulfilledShopifyOrdersCount),
+      hint: "Unfulfilled",
+      icon: ShoppingBag,
+      iconBg: "bg-green-500/10 text-green-700",
+      href: "/admin/dashboard/shopify-orders",
+    },
+    kpi_ebay_orders: {
+      id: "kpi_ebay_orders",
+      title: "eBay Orders",
+      value: String(unfulfilledEbayOrdersCount),
+      hint: "Unfulfilled",
+      icon: Store,
+      iconBg: "bg-yellow-500/10 text-yellow-700",
+      href: "/admin/dashboard/ebay-orders",
+    },
+  };
+
+  const kpiCards = visibleKpiIds.map((id) => kpiCardsById[id]).filter(Boolean);
+
+  const snapshotPanelIds = visiblePanelIds.filter(
+    (id): id is Extract<
+      AdminDashboardPanelId,
+      "panel_finance" | "panel_today_revenue" | "panel_alerts"
+    > =>
+      id === "panel_finance" ||
+      id === "panel_today_revenue" ||
+      id === "panel_alerts"
+  );
+  const stackedPanelIds = visiblePanelIds.filter(
+    (id) =>
+      id === "panel_integrations" ||
+      id === "panel_charts" ||
+      id === "panel_recent_activity"
+  );
+  const snapshotColSpan =
+    snapshotPanelIds.length <= 1
+      ? "lg:col-span-12"
+      : snapshotPanelIds.length === 2
+        ? "lg:col-span-6"
+        : "lg:col-span-4";
+
   const collectionRate = financialMetrics.billedInRange > 0
     ? Math.round((financialMetrics.paidInRange / financialMetrics.billedInRange) * 100)
     : 0;
@@ -616,6 +715,16 @@ export default function AdminDashboardPage() {
 
   const cardPad = "px-4 pb-4 pt-4 sm:px-6 sm:pb-6 sm:pt-6";
   const cardHeaderPad = "px-4 pb-2 pt-4 sm:px-6 sm:pt-6";
+  const kpiGridCols =
+    kpiCards.length <= 1
+      ? "xl:grid-cols-1"
+      : kpiCards.length === 2
+        ? "xl:grid-cols-2"
+        : kpiCards.length <= 4
+          ? "xl:grid-cols-4"
+          : kpiCards.length <= 6
+            ? "xl:grid-cols-6"
+            : "xl:grid-cols-4";
 
   return (
     <div className="min-h-full bg-gradient-to-b from-slate-50/95 to-slate-100/80">
@@ -631,24 +740,35 @@ export default function AdminDashboardPage() {
               PrepCorex — operations overview
             </p>
           </div>
-          <div className="flex min-w-0 w-full items-center gap-2 sm:w-auto">
-            <Calendar className="hidden h-4 w-4 shrink-0 text-slate-500 sm:block" />
-            <DateRangePicker
-              fromDate={dateRangeFrom}
-              toDate={dateRangeTo}
-              setFromDate={setDateRangeFrom}
-              setToDate={setDateRangeTo}
-              className="h-9 w-full min-w-0 border-slate-200 bg-white text-sm shadow-sm sm:w-[260px]"
+          <div className="flex min-w-0 w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+            <AdminDashboardCustomizeSheet
+              layout={layout}
+              onToggleKpi={toggleKpi}
+              onTogglePanel={togglePanel}
+              onMoveKpi={moveKpi}
+              onMovePanel={movePanel}
+              onReset={resetLayout}
             />
+            <div className="flex min-w-0 flex-1 items-center gap-2 sm:flex-initial">
+              <Calendar className="hidden h-4 w-4 shrink-0 text-slate-500 sm:block" />
+              <DateRangePicker
+                fromDate={dateRangeFrom}
+                toDate={dateRangeTo}
+                setFromDate={setDateRangeFrom}
+                setToDate={setDateRangeTo}
+                className="h-9 w-full min-w-0 border-slate-200 bg-white text-sm shadow-sm sm:w-[260px]"
+              />
+            </div>
           </div>
         </div>
 
-        {/* KPI Cards — 1 per row on mobile (tight), multi-col from sm up */}
-        <section className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-6">
+        {/* KPI Cards — order/visibility from Customize */}
+        {kpiCards.length > 0 && (
+        <section className={cn("grid grid-cols-1 gap-1.5 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3", kpiGridCols)}>
           {kpiCards.map((kpi) => {
             const Icon = kpi.icon;
             return (
-              <Link key={kpi.title} href={kpi.href} className="block min-w-0 cursor-pointer">
+              <Link key={kpi.id} href={kpi.href} className="block min-w-0 cursor-pointer">
                 <Card className="h-full overflow-hidden rounded-xl border-neutral-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.08)] transition-shadow hover:shadow-[0_4px_12px_rgba(0,0,0,0.08)]">
                   <CardContent className="px-3 py-2.5 sm:p-5">
                     <div className="flex items-center gap-3 sm:block">
@@ -680,10 +800,15 @@ export default function AdminDashboardPage() {
             );
           })}
         </section>
+        )}
 
-        {/* Financial + Integrations + Alerts */}
+        {/* Snapshot cards (finance / revenue / alerts) */}
+        {snapshotPanelIds.length > 0 && (
         <section className="grid gap-3 sm:gap-4 lg:grid-cols-12 lg:gap-6">
-          <Card className="min-w-0 overflow-hidden rounded-xl border-slate-200/80 bg-white/95 shadow-[0_1px_3px_rgba(0,0,0,0.06)] lg:col-span-4">
+          {snapshotPanelIds.map((panelId) => {
+            if (panelId === "panel_finance") {
+              return (
+          <Card key={panelId} className={cn("min-w-0 overflow-hidden rounded-xl border-slate-200/80 bg-white/95 shadow-[0_1px_3px_rgba(0,0,0,0.06)]", snapshotColSpan)}>
             <CardHeader className={cardHeaderPad}>
               <div className="flex min-w-0 items-center gap-2">
                 <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600 sm:h-9 sm:w-9">
@@ -731,8 +856,11 @@ export default function AdminDashboardPage() {
             )}
           </CardContent>
         </Card>
-
-          <Card className="min-w-0 overflow-hidden rounded-xl border-slate-200/80 bg-white/95 shadow-[0_1px_3px_rgba(0,0,0,0.06)] lg:col-span-4">
+              );
+            }
+            if (panelId === "panel_today_revenue") {
+              return (
+          <Card key={panelId} className={cn("min-w-0 overflow-hidden rounded-xl border-slate-200/80 bg-white/95 shadow-[0_1px_3px_rgba(0,0,0,0.06)]", snapshotColSpan)}>
             <CardHeader className={cardHeaderPad}>
               <div className="flex min-w-0 items-center gap-2">
                 <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600 sm:h-9 sm:w-9">
@@ -772,8 +900,10 @@ export default function AdminDashboardPage() {
             )}
           </CardContent>
         </Card>
-
-          <Card className="min-w-0 overflow-hidden rounded-xl border-slate-200/80 bg-white/95 shadow-[0_1px_3px_rgba(0,0,0,0.06)] lg:col-span-4">
+              );
+            }
+            return (
+          <Card key={panelId} className={cn("min-w-0 overflow-hidden rounded-xl border-slate-200/80 bg-white/95 shadow-[0_1px_3px_rgba(0,0,0,0.06)]", snapshotColSpan)}>
             <CardHeader className={cardHeaderPad}>
               <div className="flex min-w-0 items-center gap-2">
                 <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-rose-500/10 text-rose-600 sm:h-9 sm:w-9">
@@ -800,7 +930,15 @@ export default function AdminDashboardPage() {
               </div>
           </CardContent>
         </Card>
+            );
+          })}
+        </section>
+        )}
 
+        {stackedPanelIds.map((stackedId) => {
+          if (stackedId === "panel_integrations") {
+            return (
+        <section key={stackedId} className="grid gap-3 sm:gap-4 lg:grid-cols-12 lg:gap-6">
           <Card className="min-w-0 overflow-hidden rounded-xl border-slate-200/80 bg-white/95 shadow-[0_1px_3px_rgba(0,0,0,0.06)] lg:col-span-12">
             <CardHeader className={cardHeaderPad}>
               <div className="flex min-w-0 items-center gap-2">
@@ -1009,7 +1147,12 @@ export default function AdminDashboardPage() {
           </CardContent>
         </Card>
         </section>
+            );
+          }
 
+          if (stackedId === "panel_charts") {
+            return (
+              <React.Fragment key={stackedId}>
         {/* Charts row 1: Trend + Status donut */}
         <section className="grid gap-3 sm:gap-4 lg:grid-cols-12 lg:gap-6">
           <Card className="min-w-0 overflow-hidden rounded-xl border-slate-200/80 bg-white/95 shadow-[0_1px_3px_rgba(0,0,0,0.06)] backdrop-blur-sm lg:col-span-8">
@@ -1256,9 +1399,13 @@ export default function AdminDashboardPage() {
         </CardContent>
       </Card>
         </section>
+              </React.Fragment>
+            );
+          }
 
-        {/* Recent activity table */}
-        <section className="grid gap-3 sm:gap-4 lg:grid-cols-12 lg:gap-6">
+          if (stackedId === "panel_recent_activity") {
+            return (
+        <section key={stackedId} className="grid gap-3 sm:gap-4 lg:grid-cols-12 lg:gap-6">
           <Card className="min-w-0 overflow-hidden rounded-xl border-slate-200/80 bg-white/95 shadow-[0_1px_3px_rgba(0,0,0,0.06)] backdrop-blur-sm lg:col-span-12">
             <CardHeader className={cardHeaderPad}>
               <CardTitle className="text-sm font-semibold text-slate-900 sm:text-base">Recent activity</CardTitle>
@@ -1320,6 +1467,11 @@ export default function AdminDashboardPage() {
             </CardContent>
           </Card>
         </section>
+            );
+          }
+
+          return null;
+        })}
       </div>
     </div>
   );
