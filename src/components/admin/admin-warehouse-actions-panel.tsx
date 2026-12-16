@@ -894,7 +894,7 @@ export function AdminWarehouseActionsPanel(props: AdminWarehouseActionsPanelProp
         <p className="text-xs text-muted-foreground">
           {isPartialReceive
             ? "Partial workflow: receive in lots anytime — including more than requested. Request stays open until you close it manually. First receive chooses the bin; later receives reuse it unless you change it."
-            : "Normal workflow: receive & put away once. The request closes automatically after putaway. First receive chooses the storage bin."}
+            : "Normal workflow: receive & put away once (closes automatically after putaway). If nothing more will arrive — or it was already handled — use Close inbound request."}
         </p>
         <div className="grid grid-cols-3 gap-2 rounded-md border bg-background/80 p-2 text-center text-xs">
           <div>
@@ -1353,7 +1353,7 @@ export function AdminWarehouseActionsPanel(props: AdminWarehouseActionsPanelProp
                   : "Receive partial & put away"
               : "Receive & put away"}
           </Button>
-          {isPartialReceive ? (
+          {isOpen ? (
             <Button
               type="button"
               variant="outline"
