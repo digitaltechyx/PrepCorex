@@ -334,8 +334,17 @@ export function ShopifyQuickFulfillDialog({
         quantity: row.quantity,
         shopifyLineTitle: line.title || undefined,
         shopifyLineSku: line.sku || undefined,
+        shopifyOrderQty: line.orderQty,
       }))
     );
+    const shopifyOrderLines = lines
+      .filter((line) => line.shopifyLineItemId && line.shopifyLineItemId !== "manual")
+      .map((line) => ({
+        id: line.shopifyLineItemId,
+        title: line.title || "Shopify line",
+        sku: line.sku || null,
+        quantity: line.orderQty,
+      }));
 
     setSubmitting(true);
     try {
@@ -365,6 +374,8 @@ export function ShopifyQuickFulfillDialog({
             .filter(Boolean)
             .join(", ") || undefined,
           lines: apiLines,
+          shopifyOrderLines:
+            shopifyOrderLines.length > 0 ? shopifyOrderLines : undefined,
           tracking_number: trackingNumber || undefined,
           tracking_company: trackingCompany || undefined,
           notify_customer: notifyCustomer,

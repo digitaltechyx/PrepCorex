@@ -1765,7 +1765,17 @@ export interface ShipmentProductItem {
   shopifyLineTitle?: string | null;
   /** Shopify order line SKU when fulfilled via Quick Fulfill. */
   shopifyLineSku?: string | null;
+  /** Original Shopify order line qty (listing qty), when known. */
+  shopifyOrderQty?: number | null;
 }
+
+/** Snapshot of original Shopify order lines at quick-fulfill time. */
+export type ShopifyShippedOrderLine = {
+  id: string;
+  title: string;
+  sku?: string | null;
+  quantity: number;
+};
 
 export interface LabelProductDetail {
   name: string;
@@ -1825,6 +1835,8 @@ export interface ShippedItem {
   shopifyOrderId?: string;
   shopifyOrderName?: string;
   shopifyShop?: string;
+  /** Original Shopify order lines (listing qty) for Shipment details. */
+  shopifyOrderLines?: ShopifyShippedOrderLine[];
   trackingNumber?: string;
   trackingCompany?: string;
   /** Live carrier status trail for client Shipped Orders (Shippo). */

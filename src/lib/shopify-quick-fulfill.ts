@@ -27,6 +27,15 @@ export type QuickFulfillLineInput = {
   shopifyLineTitle?: string | null;
   /** Shopify order line SKU (for shipped details). */
   shopifyLineSku?: string | null;
+  /** Original Shopify order line qty (listing qty). */
+  shopifyOrderQty?: number | null;
+};
+
+export type ShopifyQuickFulfillOrderLineSnapshot = {
+  id: string;
+  title: string;
+  sku?: string | null;
+  quantity: number;
 };
 
 export type ShopifyInventorySyncHint = {
@@ -181,6 +190,8 @@ export async function executeShopifyQuickFulfill(input: {
   orderNumber?: number | null;
   shipTo?: string | null;
   lines: QuickFulfillLineInput[];
+  /** Explicit original Shopify order lines (preferred). Otherwise derived from lines. */
+  shopifyOrderLines?: ShopifyQuickFulfillOrderLineSnapshot[] | null;
   trackingNumber?: string;
   trackingCompany?: string;
   notifyCustomer?: boolean;
@@ -222,8 +233,13 @@ export async function executeShopifyQuickFulfill(input: {
   const qtyByInventoryId = new Map<string, number>();
   const shopifyMetaByInventoryId = new Map<
     string,
-    { shopifyLineTitle?: string; shopifyLineSku?: string }
+    {
+      shopifyLineTitle?: string;
+      shopifyLineSku?: string;
+      shopifyOrderQty?: number;
+    }
   >();
+  const derivedOrderLines = new Map<string, ShopifyQuickFulfillOrderLineSnapshot>();
   for (const line of input.lines) {
     const inventoryId = String(line.inventoryId || "").trim();
     const quantity = Math.floor(Number(line.quantity) || 0);
@@ -232,14 +248,53 @@ export async function executeShopifyQuickFulfill(input: {
     qtyByInventoryId.set(inventoryId, (qtyByInventoryId.get(inventoryId) || 0) + quantity);
     const title = String(line.shopifyLineTitle || "").trim();
     const lineSku = String(line.shopifyLineSku || "").trim();
+    const orderQty = Math.max(0, Math.floor(Number(line.shopifyOrderQty) || 0));
+    const shopifyLineItemId = String(line.shopifyLineItemId || "").trim();
     if (title || lineSku) {
       const prev = shopifyMetaByInventoryId.get(inventoryId);
       shopifyMetaByInventoryId.set(inventoryId, {
         shopifyLineTitle: prev?.shopifyLineTitle || title || undefined,
         shopifyLineSku: prev?.shopifyLineSku || lineSku || undefined,
+        shopifyOrderQty: prev?.shopifyOrderQty || orderQty || undefined,
       });
     }
+    if (shopifyLineItemId && shopifyLineItemId !== "manual" && (title || lineSku)) {
+      const existing = derivedOrderLines.get(shopifyLineItemId);
+      if (!existing) {
+        derivedOrderLines.set(shopifyLineItemId, {
+          id: shopifyLineItemId,
+          title: title || lineSku || "Shopify line",
+          sku: lineSku || null,
+          quantity: orderQty > 0 ? orderQty : 0,
+        });
+      } else if (orderQty > 0 && !(existing.quantity > 0)) {
+        existing.quantity = orderQty;
+      }
+    }
   }
+
+  const shopifyOrderLines: ShopifyQuickFulfillOrderLineSnapshot[] = (() => {
+    const fromInput = Array.isArray(input.shopifyOrderLines) ? input.shopifyOrderLines : [];
+    const cleaned: ShopifyQuickFulfillOrderLineSnapshot[] = [];
+    const seen = new Set<string>();
+    for (const raw of fromInput) {
+      if (!raw || typeof raw !== "object") continue;
+      const title = String(raw.title || "").trim();
+      if (!title) continue;
+      const id = String(raw.id || title).trim() || title;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const sku = raw.sku != null && String(raw.sku).trim() ? String(raw.sku).trim() : null;
+      cleaned.push({
+        id,
+        title,
+        sku,
+        quantity: Math.max(0, Math.floor(Number(raw.quantity) || 0)),
+      });
+    }
+    if (cleaned.length > 0) return cleaned;
+    return Array.from(derivedOrderLines.values());
+  })();
 
   // Pre-validate inventory exists and has stock
   const inventorySnaps = await Promise.all(
@@ -403,6 +458,10 @@ export async function executeShopifyQuickFulfill(input: {
         retailIdentifier: retailIdentifier || null,
         shopifyLineTitle: shopifyMeta?.shopifyLineTitle || null,
         shopifyLineSku: shopifyMeta?.shopifyLineSku || null,
+        shopifyOrderQty:
+          shopifyMeta?.shopifyOrderQty != null && shopifyMeta.shopifyOrderQty > 0
+            ? shopifyMeta.shopifyOrderQty
+            : null,
       });
       totalUnits += shipQty;
 
@@ -445,6 +504,7 @@ export async function executeShopifyQuickFulfill(input: {
       shopifyOrderId: orderId,
       shopifyOrderName: orderName,
       shopifyShop: shop,
+      ...(shopifyOrderLines.length > 0 ? { shopifyOrderLines } : {}),
       trackingNumber: input.trackingNumber || null,
       trackingCompany: input.trackingCompany || null,
       labelPrice: labelPrice > 0 ? labelPrice : null,

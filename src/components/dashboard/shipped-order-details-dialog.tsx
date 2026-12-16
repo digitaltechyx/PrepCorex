@@ -84,7 +84,7 @@ export function ShippedOrderDetailsDialog({
         if (aShopify !== bShopify) return aShopify - bShopify;
         return a.productName.localeCompare(b.productName);
       });
-  }, [correction?.inventory, selectedInventoryId]);
+  }, [correction?.inventory]);
 
   const filteredInventory = useMemo(() => {
     const q = pickerSearch.trim().toLowerCase();
@@ -278,6 +278,38 @@ export function ShippedOrderDetailsDialog({
                 {details.trackingCompany ? (
                   <p className="mt-1 text-muted-foreground">Carrier: {details.trackingCompany}</p>
                 ) : null}
+              </div>
+            ) : null}
+
+            {details.originalOrderLines && details.originalOrderLines.length > 0 ? (
+              <div className="space-y-2">
+                <div className="text-sm font-medium">
+                  Original Shopify order lines ({details.originalOrderLines.length})
+                </div>
+                <ul className="space-y-2">
+                  {details.originalOrderLines.map((line) => (
+                    <li
+                      key={line.id}
+                      className="rounded-md border border-sky-200/80 bg-sky-50/60 p-3 text-xs dark:border-sky-900 dark:bg-sky-950/30"
+                    >
+                      <div className="font-medium text-sm text-foreground">{line.title}</div>
+                      <div className="mt-1 text-muted-foreground">
+                        Order qty:{" "}
+                        <span className="font-medium text-foreground">
+                          {line.quantity > 0 ? line.quantity : "—"}
+                        </span>
+                        {line.sku ? (
+                          <>
+                            {" · "}SKU:{" "}
+                            <span className="font-mono font-medium text-foreground">
+                              {line.sku}
+                            </span>
+                          </>
+                        ) : null}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
               </div>
             ) : null}
 

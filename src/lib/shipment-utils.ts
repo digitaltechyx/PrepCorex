@@ -12,6 +12,13 @@ export type ShippedOrderDetailLine = NormalizedShipmentItem & {
   lineTotal: number;
 };
 
+export type ShippedOrderOriginalLine = {
+  id: string;
+  title: string;
+  sku?: string;
+  quantity: number;
+};
+
 export type ShippedOrderDetails = {
   title: string;
   dateLabel?: string;
@@ -25,6 +32,8 @@ export type ShippedOrderDetails = {
   trackingCompany?: string;
   /** Marketplace channel on quick-fulfill shipped docs (shopify, ebay, amazon, …). */
   source?: string;
+  /** Original marketplace order lines (e.g. Shopify listing qty), when available. */
+  originalOrderLines?: ShippedOrderOriginalLine[];
   lines: ShippedOrderDetailLine[];
   totalBoxes: number;
   totalUnits: number;
@@ -68,6 +77,10 @@ export function normalizeShipmentItems(shipment: ShippedItem): NormalizedShipmen
       shopifyLineSku:
         item.shopifyLineSku != null && String(item.shopifyLineSku).trim()
           ? String(item.shopifyLineSku).trim()
+          : undefined,
+      shopifyOrderQty:
+        item.shopifyOrderQty != null && Number.isFinite(Number(item.shopifyOrderQty))
+          ? Math.max(0, Math.floor(Number(item.shopifyOrderQty)))
           : undefined,
       ...(typeof (item as { totalPrice?: unknown }).totalPrice !== "undefined"
         ? { totalPrice: (item as { totalPrice?: unknown }).totalPrice }
@@ -588,6 +601,64 @@ export function resolveShippedCourierTracking(input: {
   };
 }
 
+/** Original Shopify (or marketplace) order lines for Shipment details. */
+export function resolveOriginalOrderLines(
+  shipment: ShippedItem
+): ShippedOrderOriginalLine[] | undefined {
+  const fromDoc = Array.isArray(shipment.shopifyOrderLines)
+    ? shipment.shopifyOrderLines
+    : [];
+  const fromSnapshot: ShippedOrderOriginalLine[] = [];
+  const seen = new Set<string>();
+  for (const raw of fromDoc) {
+    if (!raw || typeof raw !== "object") continue;
+    const title = String((raw as { title?: unknown }).title || "").trim();
+    if (!title) continue;
+    const id = String((raw as { id?: unknown }).id || title).trim() || title;
+    const skuRaw = (raw as { sku?: unknown }).sku;
+    const sku =
+      skuRaw != null && String(skuRaw).trim() ? String(skuRaw).trim() : undefined;
+    const quantity = Math.max(
+      0,
+      Math.floor(Number((raw as { quantity?: unknown }).quantity) || 0)
+    );
+    const key = `${id}|${title}|${sku || ""}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    fromSnapshot.push({ id, title, ...(sku ? { sku } : {}), quantity });
+  }
+  if (fromSnapshot.length > 0) return fromSnapshot;
+
+  // Older quick-fulfill docs: unique titles from warehouse line mappings
+  const derived: ShippedOrderOriginalLine[] = [];
+  const derivedSeen = new Set<string>();
+  for (const item of shipment.items || []) {
+    const title =
+      item.shopifyLineTitle != null && String(item.shopifyLineTitle).trim()
+        ? String(item.shopifyLineTitle).trim()
+        : "";
+    if (!title) continue;
+    const sku =
+      item.shopifyLineSku != null && String(item.shopifyLineSku).trim()
+        ? String(item.shopifyLineSku).trim()
+        : undefined;
+    const key = `${title}|${sku || ""}`;
+    if (derivedSeen.has(key)) continue;
+    derivedSeen.add(key);
+    const qty =
+      item.shopifyOrderQty != null && Number.isFinite(Number(item.shopifyOrderQty))
+        ? Math.max(0, Math.floor(Number(item.shopifyOrderQty)))
+        : 0;
+    derived.push({
+      id: key,
+      title,
+      ...(sku ? { sku } : {}),
+      quantity: qty,
+    });
+  }
+  return derived.length > 0 ? derived : undefined;
+}
+
 /** Build line items + totals for the shipped-order details dialog. */
 export function buildShippedOrderDetails(
   shipment: ShippedItem,
@@ -609,6 +680,7 @@ export function buildShippedOrderDetails(
       lineTotal: money.lineTotal,
     };
   });
+  const originalOrderLines = resolveOriginalOrderLines(shipment);
   const productsTotal = lines.reduce((sum, line) => sum + line.lineTotal, 0);
   const rawBilled = (shipment as { adminInvoiceServices?: unknown }).adminInvoiceServices;
   const billedLines = normalizeAdminInvoiceServiceLines(rawBilled);
@@ -678,6 +750,7 @@ export function buildShippedOrderDetails(
     ...(courierTracking ? { courierTracking } : {}),
     ...(trackingCompany ? { trackingCompany } : {}),
     ...(source ? { source } : {}),
+    ...(originalOrderLines ? { originalOrderLines } : {}),
     lines,
     totalBoxes: summary.totalBoxes,
     totalUnits: summary.totalUnits,

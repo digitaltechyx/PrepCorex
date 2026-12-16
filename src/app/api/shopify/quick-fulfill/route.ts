@@ -6,6 +6,7 @@ import { getShopifyAccessTokenForUserShop } from "@/lib/shopify-access-token";
 import {
   executeShopifyQuickFulfill,
   type QuickFulfillLineInput,
+  type ShopifyQuickFulfillOrderLineSnapshot,
 } from "@/lib/shopify-quick-fulfill";
 
 export const dynamic = "force-dynamic";
@@ -14,7 +15,8 @@ export const dynamic = "force-dynamic";
  * POST: Quick-fulfill a Shopify order from warehouse inventory.
  * Body: {
  *   userId, shop, orderId, orderName?, orderNumber?,
- *   lines: [{ shopifyLineItemId, inventoryId, quantity, shopifyLineTitle?, shopifyLineSku? }],
+ *   lines: [{ shopifyLineItemId, inventoryId, quantity, shopifyLineTitle?, shopifyLineSku?, shopifyOrderQty? }],
+ *   shopifyOrderLines?: [{ id, title, sku?, quantity }],
  *   tracking_number?, tracking_company?, notify_customer?
  * }
  * Admin / sub_admin only. Deducts warehouse stock (qty may exceed Shopify line qty
@@ -96,6 +98,10 @@ export async function POST(request: NextRequest) {
         : typeof line.sku === "string"
           ? line.sku.trim()
           : undefined;
+    const shopifyOrderQtyRaw = Number(line.shopifyOrderQty ?? line.orderQty);
+    const shopifyOrderQty = Number.isFinite(shopifyOrderQtyRaw)
+      ? Math.max(0, Math.floor(shopifyOrderQtyRaw))
+      : undefined;
     const nested = Array.isArray(line.warehouseItems)
       ? (line.warehouseItems as Record<string, unknown>[])
       : null;
@@ -107,6 +113,7 @@ export async function POST(request: NextRequest) {
           quantity: Math.floor(Number(row.quantity) || 0),
           shopifyLineTitle,
           shopifyLineSku,
+          shopifyOrderQty,
         });
       }
       continue;
@@ -117,6 +124,23 @@ export async function POST(request: NextRequest) {
       quantity: Math.floor(Number(line.quantity) || 0),
       shopifyLineTitle,
       shopifyLineSku,
+      shopifyOrderQty,
+    });
+  }
+
+  const shopifyOrderLines: ShopifyQuickFulfillOrderLineSnapshot[] = [];
+  const rawOrderLines = Array.isArray(body.shopifyOrderLines) ? body.shopifyOrderLines : [];
+  for (const raw of rawOrderLines as Record<string, unknown>[]) {
+    const title = String(raw.title || "").trim();
+    if (!title) continue;
+    const id = String(raw.id || title).trim() || title;
+    const sku =
+      raw.sku != null && String(raw.sku).trim() ? String(raw.sku).trim() : null;
+    shopifyOrderLines.push({
+      id,
+      title,
+      sku,
+      quantity: Math.max(0, Math.floor(Number(raw.quantity) || 0)),
     });
   }
 
@@ -138,6 +162,7 @@ export async function POST(request: NextRequest) {
       orderNumber,
       shipTo,
       lines,
+      shopifyOrderLines: shopifyOrderLines.length > 0 ? shopifyOrderLines : undefined,
       trackingNumber,
       trackingCompany,
       notifyCustomer,
