@@ -2809,8 +2809,9 @@ export function BuyLabelsForm({
                           />
                         </FormControl>
                         <FormDescription>
-                          Printed on Shippo labels (carrier limits apply). Sent as the ShipBest
-                          order remark. {watchedLabelNote.length}/{BUY_LABEL_NOTE_MAX_CHARS}
+                          Shown on the shipping label when the carrier supports it (length limits
+                          apply). Also saved as the order note.{" "}
+                          {watchedLabelNote.length}/{BUY_LABEL_NOTE_MAX_CHARS}
                         </FormDescription>
                         <FormMessage />
                       </FormItem>
