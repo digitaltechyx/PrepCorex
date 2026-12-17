@@ -153,23 +153,41 @@ export async function sendShopifyOrderAdminEmail(
     text,
     html,
     fromName: "PrepCorex Shopify Orders",
+    // Webhooks must stay fast; verify() alone can take several seconds.
+    skipVerify: true,
   });
   return { to };
 }
 
+const RECENT_ORDER_EMAIL_MAX_AGE_MS = 72 * 60 * 60 * 1000; // 72 hours
+
+function isRecentlyCreatedOrder(order: ShopifyNormalizedOrder): boolean {
+  if (!order.createdAt) return true;
+  const ms = Date.parse(order.createdAt);
+  if (Number.isNaN(ms)) return true;
+  return Date.now() - ms <= RECENT_ORDER_EMAIL_MAX_AGE_MS;
+}
+
 /**
- * Email admin once when a Shopify order is first created via webhook.
+ * Email admin once when a Shopify order is first seen.
  * Idempotent: skips if adminOrderEmailSentAt is already set.
+ * When requireRecent is true (sync / orders/updated backup), skips old history.
  */
 export async function notifyAdminNewShopifyOrder(input: {
   userId: string;
   orderId: string;
   order: ShopifyNormalizedOrder;
+  /** Skip orders older than 72h (use for sync / updated backups). */
+  requireRecent?: boolean;
 }): Promise<{ sent: boolean; skipped?: boolean; to?: string; error?: string }> {
   const db = adminDb();
   const ref = db.collection("users").doc(input.userId).collection("shopifyOrders").doc(input.orderId);
 
   try {
+    if (input.requireRecent && !isRecentlyCreatedOrder(input.order)) {
+      return { sent: false, skipped: true };
+    }
+
     const existing = await ref.get();
     if (existing.exists && existing.data()?.adminOrderEmailSentAt) {
       return { sent: false, skipped: true };

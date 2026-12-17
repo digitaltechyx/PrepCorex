@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import { createHmac, timingSafeEqual } from "crypto";
 import { adminDb } from "@/lib/firebase-admin";
 import { shopifyAdminRestUrl } from "@/lib/shopify-api";
@@ -14,6 +14,7 @@ import {
   shopifyShopKey,
 } from "@/lib/shopify-inventory-pull";
 import { notifyAdminNewShopifyOrder } from "@/lib/shopify-order-admin-email";
+import type { QueryDocumentSnapshot } from "firebase-admin/firestore";
 
 export const dynamic = "force-dynamic";
 
@@ -269,58 +270,72 @@ export async function POST(request: NextRequest) {
       await db.collection("users").doc(userId).collection("shopifyOrders").doc(orderId).set(orderData, { merge: true });
       console.log("[Shopify webhooks] orders saved", { shop: shopNorm, orderId, userId });
 
-      // Email admin once when a new order is created (not on every update).
-      if (topic === "orders/create") {
-        const emailResult = await notifyAdminNewShopifyOrder({
-          userId,
-          orderId,
-          order: normalized,
-        });
-        if (emailResult.sent) {
-          console.log("[Shopify webhooks] admin order email sent", {
-            shop: shopNorm,
-            orderId,
-            to: emailResult.to,
-          });
-        } else if (emailResult.error) {
-          console.warn("[Shopify webhooks] admin order email failed", {
-            shop: shopNorm,
-            orderId,
-            error: emailResult.error,
-          });
-        }
-      }
-
-      // Backup Shopify → PrepCorex qty sync when inventory_levels webhook is missing/late.
       const lineItems = Array.isArray(order.line_items)
         ? (order.line_items as Array<Record<string, unknown>>)
         : [];
       const variantIds = lineItems
         .map((li) => (li.variant_id != null ? String(li.variant_id) : ""))
         .filter(Boolean);
-      if (variantIds.length > 0 && !connSnap.empty) {
+      const connDoc = connSnap.empty
+        ? null
+        : (connSnap.docs[0] as QueryDocumentSnapshot);
+
+      // Ack Shopify quickly. SMTP + inventory pull often exceed Shopify's ~5s timeout,
+      // which aborted the request before the admin email could finish.
+      after(async () => {
         try {
-          const accessToken = await getValidShopifyAccessToken(
-            connSnap.docs[0].ref,
-            connSnap.docs[0].data(),
-            shopNorm
-          );
-          const pull = await pullShopifyVariantQuantities({
-            db,
+          // orders/create always; orders/updated as backup if create was missed (idempotent).
+          const emailResult = await notifyAdminNewShopifyOrder({
             userId,
-            shop: shopNorm,
-            accessToken,
-            variantIds,
-          });
-          console.log("[Shopify webhooks] orders qty pull", {
-            shop: shopNorm,
             orderId,
-            updated: pull.updated,
+            order: normalized,
+            requireRecent: topic === "orders/updated",
           });
+          if (emailResult.sent) {
+            console.log("[Shopify webhooks] admin order email sent", {
+              shop: shopNorm,
+              orderId,
+              topic,
+              to: emailResult.to,
+            });
+          } else if (emailResult.error) {
+            console.warn("[Shopify webhooks] admin order email failed", {
+              shop: shopNorm,
+              orderId,
+              topic,
+              error: emailResult.error,
+            });
+          }
         } catch (e) {
-          console.warn("[Shopify webhooks] orders qty pull failed", e);
+          console.warn("[Shopify webhooks] admin order email exception", e);
         }
-      }
+
+        if (variantIds.length > 0 && connDoc) {
+          try {
+            const accessToken = await getValidShopifyAccessToken(
+              connDoc.ref,
+              connDoc.data(),
+              shopNorm
+            );
+            const pull = await pullShopifyVariantQuantities({
+              db,
+              userId,
+              shop: shopNorm,
+              accessToken,
+              variantIds,
+            });
+            console.log("[Shopify webhooks] orders qty pull", {
+              shop: shopNorm,
+              orderId,
+              updated: pull.updated,
+            });
+          } catch (e) {
+            console.warn("[Shopify webhooks] orders qty pull failed", e);
+          }
+        }
+      });
+
+      return NextResponse.json({ received: true });
     } catch (err: unknown) {
       console.error("[Shopify webhooks orders]", err);
       return NextResponse.json({ error: "Update failed" }, { status: 500 });

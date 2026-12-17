@@ -162,6 +162,7 @@ export async function syncShopifyOrdersForUser(
     const rawOrders = await fetchShopifyOrdersFromApi(shop, accessToken);
     let batch = db.batch();
     let batchCount = 0;
+    const connOrders: ShopifyNormalizedOrder[] = [];
 
     for (const raw of rawOrders) {
       const normalized = normalizeShopifyOrder(raw, {
@@ -171,6 +172,7 @@ export async function syncShopifyOrdersForUser(
       });
       normalized.syncedAt = syncedAt;
       allOrders.push(normalized);
+      connOrders.push(normalized);
 
       if (persist && normalized.id) {
         const doc = shopifyOrderToFirestoreDoc(normalized);
@@ -200,6 +202,45 @@ export async function syncShopifyOrdersForUser(
       },
       { merge: true }
     );
+
+    // Backup admin email when orders/create webhook is missing (e.g. PCD not approved).
+    // Only recent orders; idempotent via adminOrderEmailSentAt.
+    if (persist) {
+      const { notifyAdminNewShopifyOrder } = await import(
+        "@/lib/shopify-order-admin-email"
+      );
+      const recent = connOrders.filter((o) => {
+        if (!o.id || !o.createdAt) return false;
+        const ms = Date.parse(o.createdAt);
+        if (Number.isNaN(ms)) return false;
+        return Date.now() - ms <= 6 * 60 * 60 * 1000; // last 6 hours
+      });
+      for (const order of recent.slice(0, 20)) {
+        try {
+          const result = await notifyAdminNewShopifyOrder({
+            userId,
+            orderId: order.id,
+            order,
+            requireRecent: true,
+          });
+          if (result.sent) {
+            console.log("[shopify-order-sync] admin order email sent", {
+              userId,
+              orderId: order.id,
+              to: result.to,
+            });
+          } else if (result.error) {
+            console.warn("[shopify-order-sync] admin order email failed", {
+              userId,
+              orderId: order.id,
+              error: result.error,
+            });
+          }
+        } catch (e) {
+          console.warn("[shopify-order-sync] admin order email exception", e);
+        }
+      }
+    }
   }
 
   allOrders.sort((a, b) => {

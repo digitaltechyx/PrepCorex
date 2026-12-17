@@ -17,6 +17,8 @@ export type SendMailInput = {
   organizationId?: string | null;
   /** Resolve organizationId from this user when organizationId omitted. */
   userId?: string | null;
+  /** Skip SMTP verify() round-trip (faster for webhook/background sends). */
+  skipVerify?: boolean;
 };
 
 function getPlatformSmtpConfig() {
@@ -42,12 +44,9 @@ export async function sendTransactionalEmail(input: SendMailInput): Promise<void
     organizationId = await resolveOrganizationIdForUser(input.userId);
   }
 
-  // Partner org with SMTP enabled must use that connector — never silently fall back
-  // to PrepCorex mail (that made From look like TransportPro <info@prepservicesfba.com>).
-  let orgCfg = null;
-  if (organizationId) {
-    orgCfg = await resolveSmtpConfigForOrganization(organizationId);
-  }
+  const orgCfg = organizationId
+    ? await resolveSmtpConfigForOrganization(organizationId)
+    : null;
   const cfg = orgCfg || getPlatformSmtpConfig();
 
   let fromName = input.fromName || cfg.smtpFromName;
@@ -73,7 +72,9 @@ export async function sendTransactionalEmail(input: SendMailInput): Promise<void
     },
   });
 
-  await transporter.verify();
+  if (!input.skipVerify) {
+    await transporter.verify();
+  }
   await transporter.sendMail({
     from: `${fromName} <${cfg.smtpFrom}>`,
     to: input.to,
@@ -89,16 +90,6 @@ export async function sendTransactionalEmail(input: SendMailInput): Promise<void
 
 export function friendlySmtpErrorMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error || "");
-  if (
-    /invalid encrypted secret payload|ORG_CONNECTORS_SECRET|could not be unlocked|no password is saved|password is empty/i.test(
-      message
-    )
-  ) {
-    return (
-      message ||
-      "Partner email connector needs to be saved again (SMTP password). Then retry."
-    );
-  }
   if (/535|authentication failed|invalid login/i.test(message)) {
     return "Email could not be sent because the sender mailbox authentication failed. Please check SMTP username/password or app password.";
   }
