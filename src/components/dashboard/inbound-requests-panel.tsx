@@ -1,8 +1,10 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { format } from "date-fns";
 import { Layers, Package } from "lucide-react";
+
+const PAGE_SIZE = 10;
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -106,6 +108,7 @@ export function InboundRequestsPanel({
   canUpload = false,
 }: InboundRequestsPanelProps) {
   const [selectedBatch, setSelectedBatch] = useState<InboundBatch | null>(null);
+  const [currentPage, setCurrentPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState<
     "all" | "pending" | "pending_receive" | "complete" | "rejected" | "cancelled"
   >("all");
@@ -155,6 +158,16 @@ export function InboundRequestsPanel({
     });
   }, [batches, requests, statusFilter]);
 
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [statusFilter]);
+
+  const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const startIndex = (safePage - 1) * PAGE_SIZE;
+  const endIndex = startIndex + PAGE_SIZE;
+  const pageRows = rows.slice(startIndex, endIndex);
+
   const filters: Array<{
     id: typeof statusFilter;
     label: string;
@@ -202,7 +215,7 @@ export function InboundRequestsPanel({
           ) : (
             <>
               <div className="space-y-3 md:hidden">
-                {rows.map((row) => {
+                {pageRows.map((row) => {
                   if (row.kind === "batch") {
                     const batch = row.batch;
                     return (
@@ -312,7 +325,7 @@ export function InboundRequestsPanel({
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {rows.map((row) => {
+                    {pageRows.map((row) => {
                       if (row.kind === "batch") {
                         const batch = row.batch;
                         return (
@@ -418,6 +431,40 @@ export function InboundRequestsPanel({
                   </TableBody>
                 </Table>
               </div>
+
+              {rows.length > PAGE_SIZE ? (
+                <div className="mt-4 flex flex-col items-center justify-between gap-2 border-t pt-3 sm:flex-row sm:gap-3 sm:pt-4">
+                  <div className="text-center text-xs text-muted-foreground sm:text-left sm:text-sm">
+                    Showing {startIndex + 1} to {Math.min(endIndex, rows.length)} of{" "}
+                    {rows.length} requests
+                  </div>
+                  <div className="flex w-full items-center justify-center gap-2 sm:w-auto">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="min-h-[44px] flex-1 sm:min-h-9 sm:flex-none"
+                      onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                      disabled={safePage <= 1}
+                    >
+                      Prev
+                    </Button>
+                    <span className="shrink-0 text-sm tabular-nums">
+                      {safePage} / {totalPages}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="min-h-[44px] flex-1 sm:min-h-9 sm:flex-none"
+                      onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                      disabled={safePage >= totalPages}
+                    >
+                      Next
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
             </>
           )}
         </CardContent>
