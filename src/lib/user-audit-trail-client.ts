@@ -84,6 +84,7 @@ export function friendlyPathAction(pathname: string): string {
     "/dashboard": "Viewed Dashboard",
     "/dashboard/inventory": "Viewed Inventory",
     "/dashboard/inbound": "Viewed Inbound",
+    "/dashboard/inbound-requests": "Viewed Inbound Requests",
     "/dashboard/outbound": "Viewed Outbound",
     "/dashboard/shipment-requests": "Viewed Shipment Requests",
     "/dashboard/integrations": "Viewed Integrations",

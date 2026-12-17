@@ -247,6 +247,27 @@ function inboundVideoRequestId(item: {
   return source || null;
 }
 
+function inboundEvidenceBatchId(
+  item: {
+    isRequest?: boolean;
+    requestData?: { batchId?: string };
+    batchId?: string;
+    sourceRequestId?: string;
+    requestId?: string;
+  },
+  inventoryRequests: Array<{ id?: string; batchId?: string }>
+): string | null {
+  const direct = String(
+    (item.isRequest ? item.requestData?.batchId : null) || item.batchId || ""
+  ).trim();
+  if (direct) return direct;
+  const requestId = inboundVideoRequestId(item);
+  if (!requestId) return null;
+  const match = inventoryRequests.find((r) => String(r.id || "") === requestId);
+  const fromReq = String(match?.batchId || "").trim();
+  return fromReq || null;
+}
+
 function inboundVideoRequestIdIfRecorded(
   item: {
     isRequest?: boolean;
@@ -2886,6 +2907,10 @@ export function InventoryTable({
                               ? null
                               : String((item as any).id || "").trim() || null
                           }
+                          inboundBatchId={inboundEvidenceBatchId(
+                            item as any,
+                            inventoryRequests || []
+                          )}
                           productLabel={String(item.productName || "")}
                           canUpload={hasAdminActions}
                         />
@@ -3263,6 +3288,10 @@ export function InventoryTable({
                               ? null
                               : String((item as any).id || "").trim() || null
                           }
+                          inboundBatchId={inboundEvidenceBatchId(
+                            item as any,
+                            inventoryRequests || []
+                          )}
                           productLabel={String(item.productName || "")}
                           canUpload={hasAdminActions}
                           compact

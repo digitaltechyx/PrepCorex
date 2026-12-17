@@ -185,6 +185,7 @@ export function DashboardSidebar() {
   }, [allActiveLocations]);
   const [selectedWarehouseId, setSelectedWarehouseId] = useState("");
   const inventoryChildPaths = [
+    "/dashboard/inbound-requests",
     "/dashboard/create-shipment-with-labels",
     "/dashboard/product-returns",
     "/dashboard/recycle-bin",
@@ -744,6 +745,9 @@ export function DashboardSidebar() {
     pathname?.startsWith("/dashboard/create-shipment-with-labels/");
   const isAddInventoryPath =
     pathname === "/dashboard/inventory" && searchParams?.get?.("action") === "add-inventory";
+  const isInboundRequestsPath =
+    pathname === "/dashboard/inbound-requests" ||
+    pathname?.startsWith("/dashboard/inbound-requests/");
   const inventoryNestedItems = menuItems.filter((item) =>
     [
       "/dashboard/product-returns",
@@ -1413,8 +1417,28 @@ export function DashboardSidebar() {
                                     className="flex w-full min-w-0 items-center gap-2 pr-1"
                                   >
                                     <NavMenuTruncatedLabel label="Inbound Shipment" />
+                                  </Link>
+                                </SidebarMenuButton>
+                                <SidebarMenuButton
+                                  asChild
+                                  isActive={isInboundRequestsPath}
+                                  className={cn(
+                                    "h-9 rounded-md text-sm",
+                                    isInboundRequestsPath
+                                      ? "bg-primary/10 text-primary"
+                                      : "text-muted-foreground hover:bg-accent/50 hover:text-foreground"
+                                  )}
+                                >
+                                  <Link
+                                    href="/dashboard/inbound-requests"
+                                    className="flex w-full min-w-0 items-center gap-2 pr-1"
+                                  >
+                                    <NavMenuTruncatedLabel label="Inbound Requests" />
                                     {pendingInboundCount > 0 && (
-                                      <NavMenuCountBadge count={pendingInboundCount} className="bg-primary text-primary-foreground shadow-sm" />
+                                      <NavMenuCountBadge
+                                        count={pendingInboundCount}
+                                        className="bg-primary text-primary-foreground shadow-sm"
+                                      />
                                     )}
                                   </Link>
                                 </SidebarMenuButton>

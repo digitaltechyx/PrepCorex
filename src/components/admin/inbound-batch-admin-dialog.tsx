@@ -31,6 +31,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { DatePicker } from "@/components/ui/date-picker";
+import { InboundEvidenceDialog } from "@/components/dashboard/inbound-evidence-dialog";
 import { db, storage } from "@/lib/firebase";
 import { useToast } from "@/hooks/use-toast";
 import type { InboundBatch, InboundBatchLine, InventoryRequest } from "@/types";
@@ -224,6 +225,21 @@ export function InboundBatchAdminDialog({
               {batch.pendingLines} pending, {batch.approvedLines} approved, {batch.rejectedLines} rejected
             </DialogDescription>
           </DialogHeader>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <InboundEvidenceDialog
+              clientUserId={userId}
+              clientDisplayName={batch.userName || userId}
+              inboundBatchId={batch.id}
+              inventoryRequestId={null}
+              inventoryItemId={null}
+              productLabel={`Inbound batch · ${batch.totalLines} item${
+                batch.totalLines === 1 ? "" : "s"
+              }`}
+              canUpload
+              triggerLabel="Upload inbound evidence (whole batch)"
+            />
+          </div>
 
           {batch.productNotes?.trim() ? (
             <div className="rounded-lg border bg-muted/30 px-3 py-2 text-sm">

@@ -66,6 +66,8 @@ type Props = {
   clientDisplayName: string;
   inventoryRequestId?: string | null;
   inventoryItemId?: string | null;
+  /** Multi-SKU inbound — upload/list once for the whole batch. */
+  inboundBatchId?: string | null;
   productLabel?: string;
   /** Admin capture/upload; clients get view-only files + receive video. */
   canUpload?: boolean;
@@ -95,6 +97,7 @@ export function InboundEvidenceDialog({
   clientDisplayName,
   inventoryRequestId,
   inventoryItemId,
+  inboundBatchId,
   productLabel,
   canUpload = true,
   compact = false,
@@ -136,7 +139,8 @@ export function InboundEvidenceDialog({
   const selectedWarehouse = activeWarehouses.find((w) => w.id === warehouseId) || null;
   const requestId = String(inventoryRequestId || "").trim() || null;
   const itemId = String(inventoryItemId || "").trim() || null;
-  const canCapture = Boolean(requestId || itemId);
+  const batchId = String(inboundBatchId || "").trim() || null;
+  const canCapture = Boolean(requestId || itemId || batchId);
 
   useEffect(() => {
     if (warehouseId || activeWarehouses.length === 0) return;
@@ -187,13 +191,14 @@ export function InboundEvidenceDialog({
   }, [clientUserId, requestId, itemId, canUpload]);
 
   const refresh = useCallback(async () => {
-    if (!user || !clientUserId || (!requestId && !itemId)) return;
+    if (!user || !clientUserId || (!requestId && !itemId && !batchId)) return;
     setLoading(true);
     try {
       const list = await listProofOfDeliveryFilesClient(user, {
         clientUserId,
         inventoryRequestId: requestId,
         inventoryItemId: itemId,
+        inboundBatchId: batchId,
       });
       setFiles(list.filter((f) => f.purpose !== "dispatch"));
       await refreshTracking();
@@ -206,7 +211,7 @@ export function InboundEvidenceDialog({
     } finally {
       setLoading(false);
     }
-  }, [user, clientUserId, requestId, itemId, toast, refreshTracking]);
+  }, [user, clientUserId, requestId, itemId, batchId, toast, refreshTracking]);
 
   const saveTrackingBreakdown = async () => {
     if (!canUpload || !trackingRequestId) {
@@ -271,6 +276,7 @@ export function InboundEvidenceDialog({
         clientUserId,
         inventoryRequestId: requestId,
         inventoryItemId: itemId,
+        inboundBatchId: batchId,
         purpose: "inbound",
         file,
         onProgress: setProgress,
@@ -671,7 +677,7 @@ export function InboundEvidenceDialog({
           </div>
         ) : canUpload && !canCapture ? (
           <p className="text-sm text-muted-foreground">
-            This row has no inbound request or inventory item id to attach evidence to.
+            This row has no inbound request, batch, or inventory item id to attach evidence to.
           </p>
         ) : null}
 

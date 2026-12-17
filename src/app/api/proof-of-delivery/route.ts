@@ -27,6 +27,9 @@ export async function GET(request: NextRequest) {
   const inventoryItemId = String(
     request.nextUrl.searchParams.get("inventoryItemId") || ""
   ).trim();
+  const inboundBatchId = String(
+    request.nextUrl.searchParams.get("inboundBatchId") || ""
+  ).trim();
 
   if (!clientUserId) {
     return NextResponse.json({ error: "clientUserId is required" }, { status: 400 });
@@ -35,11 +38,17 @@ export async function GET(request: NextRequest) {
   if (!clientAccess.ok) {
     return NextResponse.json({ error: clientAccess.error }, { status: clientAccess.status });
   }
-  if (!shipmentRequestId && !shippedId && !inventoryRequestId && !inventoryItemId) {
+  if (
+    !shipmentRequestId &&
+    !shippedId &&
+    !inventoryRequestId &&
+    !inventoryItemId &&
+    !inboundBatchId
+  ) {
     return NextResponse.json(
       {
         error:
-          "shipmentRequestId, shippedId, inventoryRequestId, or inventoryItemId is required",
+          "shipmentRequestId, shippedId, inventoryRequestId, inventoryItemId, or inboundBatchId is required",
       },
       { status: 400 }
     );
@@ -52,6 +61,7 @@ export async function GET(request: NextRequest) {
       shippedId: shippedId || null,
       inventoryRequestId: inventoryRequestId || null,
       inventoryItemId: inventoryItemId || null,
+      inboundBatchId: inboundBatchId || null,
     });
     // Platform/partner admins see uploading/failed rows; clients only ready files.
     const visible = access.auth.isAdmin

@@ -14,6 +14,8 @@ export type ProofOfDeliveryFile = {
   shippedId?: string | null;
   inventoryRequestId?: string | null;
   inventoryItemId?: string | null;
+  /** Multi-SKU inbound batch — one evidence bucket for the whole shipment. */
+  inboundBatchId?: string | null;
   orderLabel: string;
   fileName: string;
   mimeType: string;

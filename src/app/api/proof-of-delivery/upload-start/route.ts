@@ -43,8 +43,12 @@ export async function POST(request: NextRequest) {
   const shippedId = String(body.shippedId || "").trim();
   const inventoryRequestId = String(body.inventoryRequestId || "").trim();
   const inventoryItemId = String(body.inventoryItemId || "").trim();
+  const inboundBatchId = String(body.inboundBatchId || "").trim();
   const purpose =
-    String(body.purpose || "").trim() === "inbound" || inventoryRequestId || inventoryItemId
+    String(body.purpose || "").trim() === "inbound" ||
+    inventoryRequestId ||
+    inventoryItemId ||
+    inboundBatchId
       ? "inbound"
       : "dispatch";
   const fileName = String(body.fileName || "file").trim().slice(0, 180) || "file";
@@ -58,11 +62,17 @@ export async function POST(request: NextRequest) {
   if (!clientAccess.ok) {
     return NextResponse.json({ error: clientAccess.error }, { status: clientAccess.status });
   }
-  if (!shipmentRequestId && !shippedId && !inventoryRequestId && !inventoryItemId) {
+  if (
+    !shipmentRequestId &&
+    !shippedId &&
+    !inventoryRequestId &&
+    !inventoryItemId &&
+    !inboundBatchId
+  ) {
     return NextResponse.json(
       {
         error:
-          "shipmentRequestId, shippedId, inventoryRequestId, or inventoryItemId is required",
+          "shipmentRequestId, shippedId, inventoryRequestId, inventoryItemId, or inboundBatchId is required",
       },
       { status: 400 }
     );
@@ -90,6 +100,7 @@ export async function POST(request: NextRequest) {
     const orderLabel = (
       shipmentRequestId ||
       shippedId ||
+      inboundBatchId ||
       inventoryRequestId ||
       inventoryItemId ||
       "order"
@@ -139,6 +150,7 @@ export async function POST(request: NextRequest) {
         shippedId: shippedId || null,
         inventoryRequestId: inventoryRequestId || null,
         inventoryItemId: inventoryItemId || null,
+        inboundBatchId: inboundBatchId || null,
         orderLabel,
         fileName: safeBase,
         mimeType,
@@ -197,6 +209,7 @@ export async function POST(request: NextRequest) {
       shippedId: shippedId || null,
       inventoryRequestId: inventoryRequestId || null,
       inventoryItemId: inventoryItemId || null,
+      inboundBatchId: inboundBatchId || null,
       orderLabel,
       fileName: safeBase,
       mimeType,

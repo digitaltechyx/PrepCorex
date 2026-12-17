@@ -29,6 +29,7 @@ import {
   syncBatchLineStatus,
 } from "@/lib/inbound-batch";
 import { InboundBatchAdminDialog } from "@/components/admin/inbound-batch-admin-dialog";
+import { InboundEvidenceDialog } from "@/components/dashboard/inbound-evidence-dialog";
 import { InboundTrackingDetailDialog } from "@/components/inventory/inbound-tracking-detail-dialog";
 import { InboundTrackingStatusCell } from "@/components/inventory/inbound-tracking-status-cell";
 import {
@@ -1299,15 +1300,34 @@ export function InventoryRequestsManagement({
                                 : ""}
                             </p>
                           </div>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            className="h-8 shrink-0 px-2.5 text-xs"
-                            onClick={() => setSelectedBatch(batch)}
-                          >
-                            Preview
-                          </Button>
+                          <div className="flex shrink-0 flex-col gap-1">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              className="h-8 px-2.5 text-xs"
+                              onClick={() => setSelectedBatch(batch)}
+                            >
+                              Preview
+                            </Button>
+                            {userId ? (
+                              <InboundEvidenceDialog
+                                clientUserId={userId}
+                                clientDisplayName={
+                                  selectedUser?.name || selectedUser?.email || userId
+                                }
+                                inboundBatchId={batch.id}
+                                inventoryRequestId={null}
+                                inventoryItemId={null}
+                                productLabel={`Inbound batch · ${batch.totalLines} item${
+                                  batch.totalLines === 1 ? "" : "s"
+                                }`}
+                                canUpload
+                                compact
+                                triggerLabel="Evidence"
+                              />
+                            ) : null}
+                          </div>
                         </div>
                       </div>
                     );
@@ -1412,6 +1432,26 @@ export function InventoryRequestsManagement({
                               </Button>
                             </>
                           )}
+                          {userId ? (
+                            <InboundEvidenceDialog
+                              clientUserId={userId}
+                              clientDisplayName={
+                                selectedUser?.name || selectedUser?.email || userId
+                              }
+                              inventoryRequestId={request.id}
+                              inventoryItemId={null}
+                              inboundBatchId={
+                                String(
+                                  (request as InventoryRequest & { batchId?: string }).batchId ||
+                                    ""
+                                ).trim() || null
+                              }
+                              productLabel={request.productName || "Inbound request"}
+                              canUpload
+                              compact
+                              triggerLabel="Evidence"
+                            />
+                          ) : null}
                         </div>
                       </div>
                       {requestTrackings.length > 0 ? (
@@ -1518,9 +1558,28 @@ export function InventoryRequestsManagement({
                         />
                       </TableCell>
                       <TableCell>
-                        <Button type="button" size="sm" variant="outline" onClick={() => setSelectedBatch(batch)}>
-                          Preview
-                        </Button>
+                        <div className="flex flex-wrap items-center gap-1">
+                          <Button type="button" size="sm" variant="outline" onClick={() => setSelectedBatch(batch)}>
+                            Preview
+                          </Button>
+                          {userId ? (
+                            <InboundEvidenceDialog
+                              clientUserId={userId}
+                              clientDisplayName={
+                                selectedUser?.name || selectedUser?.email || userId
+                              }
+                              inboundBatchId={batch.id}
+                              inventoryRequestId={null}
+                              inventoryItemId={null}
+                              productLabel={`Inbound batch · ${batch.totalLines} item${
+                                batch.totalLines === 1 ? "" : "s"
+                              }`}
+                              canUpload
+                              compact
+                              triggerLabel="Evidence"
+                            />
+                          ) : null}
+                        </div>
                       </TableCell>
                     </TableRow>
                       );
@@ -1619,14 +1678,36 @@ export function InventoryRequestsManagement({
                       </TableCell>
                       <TableCell>
                         {request.status === "pending" ? (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => setSelectedRequest(request)}
-                          >
-                            <Eye className="h-4 w-4 mr-1" />
-                            Review
-                          </Button>
+                          <div className="flex flex-wrap items-center gap-1">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setSelectedRequest(request)}
+                            >
+                              <Eye className="h-4 w-4 mr-1" />
+                              Review
+                            </Button>
+                            {userId ? (
+                              <InboundEvidenceDialog
+                                clientUserId={userId}
+                                clientDisplayName={
+                                  selectedUser?.name || selectedUser?.email || userId
+                                }
+                                inventoryRequestId={request.id}
+                                inventoryItemId={null}
+                                inboundBatchId={
+                                  String(
+                                    (request as InventoryRequest & { batchId?: string }).batchId ||
+                                      ""
+                                  ).trim() || null
+                                }
+                                productLabel={request.productName || "Inbound request"}
+                                canUpload
+                                compact
+                                triggerLabel="Evidence"
+                              />
+                            ) : null}
+                          </div>
                         ) : (
                           <div className="flex flex-col gap-1">
                             <span className="text-muted-foreground text-sm">
@@ -1667,6 +1748,26 @@ export function InventoryRequestsManagement({
                                 <Eye className="h-3.5 w-3.5 mr-1" />
                                 View
                               </Button>
+                              {userId ? (
+                                <InboundEvidenceDialog
+                                  clientUserId={userId}
+                                  clientDisplayName={
+                                    selectedUser?.name || selectedUser?.email || userId
+                                  }
+                                  inventoryRequestId={request.id}
+                                  inventoryItemId={null}
+                                  inboundBatchId={
+                                    String(
+                                      (request as InventoryRequest & { batchId?: string })
+                                        .batchId || ""
+                                    ).trim() || null
+                                  }
+                                  productLabel={request.productName || "Inbound request"}
+                                  canUpload
+                                  compact
+                                  triggerLabel="Evidence"
+                                />
+                              ) : null}
                             </div>
                           </div>
                         )}

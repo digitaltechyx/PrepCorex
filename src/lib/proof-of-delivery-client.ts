@@ -34,6 +34,7 @@ export async function listProofOfDeliveryFilesClient(
     shippedId?: string | null;
     inventoryRequestId?: string | null;
     inventoryItemId?: string | null;
+    inboundBatchId?: string | null;
   }
 ): Promise<ProofOfDeliveryFile[]> {
   const params = new URLSearchParams({
@@ -43,6 +44,7 @@ export async function listProofOfDeliveryFilesClient(
   if (input.shippedId) params.set("shippedId", input.shippedId);
   if (input.inventoryRequestId) params.set("inventoryRequestId", input.inventoryRequestId);
   if (input.inventoryItemId) params.set("inventoryItemId", input.inventoryItemId);
+  if (input.inboundBatchId) params.set("inboundBatchId", input.inboundBatchId);
   const data = await podFetch<{ files: ProofOfDeliveryFile[] }>(
     user,
     `/api/proof-of-delivery?${params.toString()}`
@@ -58,6 +60,7 @@ export async function uploadProofOfDeliveryFile(
     shippedId?: string | null;
     inventoryRequestId?: string | null;
     inventoryItemId?: string | null;
+    inboundBatchId?: string | null;
     purpose?: "dispatch" | "inbound";
     file: File;
     onProgress?: (percent: number) => void;
@@ -81,6 +84,7 @@ export async function uploadProofOfDeliveryFile(
       shippedId: input.shippedId || null,
       inventoryRequestId: input.inventoryRequestId || null,
       inventoryItemId: input.inventoryItemId || null,
+      inboundBatchId: input.inboundBatchId || null,
       purpose: input.purpose || null,
       fileName: file.name,
       mimeType: file.type || "application/octet-stream",

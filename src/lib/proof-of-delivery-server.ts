@@ -68,7 +68,7 @@ export function serializeProofOfDeliveryFile(
   const purpose =
     purposeRaw === "inbound" || purposeRaw === "dispatch"
       ? purposeRaw
-      : data.inventoryRequestId || data.inventoryItemId
+      : data.inventoryRequestId || data.inventoryItemId || data.inboundBatchId
         ? "inbound"
         : "dispatch";
   return {
@@ -80,6 +80,7 @@ export function serializeProofOfDeliveryFile(
     inventoryRequestId:
       data.inventoryRequestId != null ? String(data.inventoryRequestId) : null,
     inventoryItemId: data.inventoryItemId != null ? String(data.inventoryItemId) : null,
+    inboundBatchId: data.inboundBatchId != null ? String(data.inboundBatchId) : null,
     orderLabel: String(data.orderLabel || "Order"),
     fileName: String(data.fileName || "file"),
     mimeType: String(data.mimeType || "application/octet-stream"),
@@ -215,6 +216,7 @@ export async function listProofOfDeliveryFiles(input: {
   shippedId?: string | null;
   inventoryRequestId?: string | null;
   inventoryItemId?: string | null;
+  inboundBatchId?: string | null;
 }): Promise<ProofOfDeliveryFile[]> {
   const clientUserId = String(input.clientUserId || "").trim();
   if (!clientUserId) return [];
@@ -222,6 +224,7 @@ export async function listProofOfDeliveryFiles(input: {
   const shippedId = String(input.shippedId || "").trim();
   const inventoryRequestId = String(input.inventoryRequestId || "").trim();
   const inventoryItemId = String(input.inventoryItemId || "").trim();
+  const inboundBatchId = String(input.inboundBatchId || "").trim();
   const col = adminDb().collection(PROOF_OF_DELIVERY_COLLECTION);
   const byId = new Map<string, ProofOfDeliveryFile>();
 
@@ -253,7 +256,20 @@ export async function listProofOfDeliveryFiles(input: {
       if (row.clientUserId === clientUserId) byId.set(row.id, row);
     }
   }
-  if (!shipmentRequestId && !shippedId && !inventoryRequestId && !inventoryItemId) {
+  if (inboundBatchId) {
+    const snap = await col.where("inboundBatchId", "==", inboundBatchId).limit(100).get();
+    for (const doc of snap.docs) {
+      const row = serializeProofOfDeliveryFile(doc.id, doc.data());
+      if (row.clientUserId === clientUserId) byId.set(row.id, row);
+    }
+  }
+  if (
+    !shipmentRequestId &&
+    !shippedId &&
+    !inventoryRequestId &&
+    !inventoryItemId &&
+    !inboundBatchId
+  ) {
     const snap = await col.where("clientUserId", "==", clientUserId).limit(100).get();
     for (const doc of snap.docs) {
       byId.set(doc.id, serializeProofOfDeliveryFile(doc.id, doc.data()));
