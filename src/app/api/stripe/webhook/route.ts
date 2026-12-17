@@ -8,6 +8,10 @@ import {
 } from '@/lib/shipbest-purchase';
 import { applyLabelBillingSpend } from '@/lib/label-billing-admin';
 import { cardSummaryFromPaymentIntent } from '@/lib/stripe-customer';
+import {
+  shipbestRemarkFromLabelNote,
+  shippoExtraFromLabelNote,
+} from '@/lib/buy-label-note';
 import Stripe from 'stripe';
 
 const SHIPPO_API_BASE = 'https://api.goshippo.com';
@@ -17,16 +21,20 @@ async function purchaseLabelFromShippo({
   shipmentId,
   labelPurchaseId,
   userId,
+  labelNote,
 }: {
   rateId: string;
   shipmentId: string;
   labelPurchaseId: string;
   userId: string;
+  labelNote?: string | null;
 }) {
   try {
     if (!process.env.SHIPPO_API_KEY) {
       throw new Error('Shippo API key not configured');
     }
+
+    const noteMeta = shippoExtraFromLabelNote(labelNote || '');
 
     // Purchase label from Shippo
     const transactionResponse = await fetch(`${SHIPPO_API_BASE}/transactions/`, {
@@ -38,6 +46,7 @@ async function purchaseLabelFromShippo({
       body: JSON.stringify({
         rate: rateId,
         async: false,
+        ...(noteMeta.metadata ? { metadata: noteMeta.metadata } : {}),
       }),
     });
 
@@ -308,6 +317,10 @@ async function handlePaymentSuccess(paymentIntent: Stripe.PaymentIntent) {
       });
 
       try {
+        const labelNote =
+          typeof labelPurchaseData.labelNote === "string"
+            ? labelPurchaseData.labelNote
+            : "";
         await purchaseLabelFromShipBest({
           labelPurchaseId: labelPurchaseDoc.id,
           userId,
@@ -322,6 +335,7 @@ async function handlePaymentSuccess(paymentIntent: Stripe.PaymentIntent) {
             height: Number(parcel.height),
             weight: Number(parcel.weight),
           },
+          remark: shipbestRemarkFromLabelNote(labelNote),
         });
       } catch (error: any) {
         console.error("Error purchasing ShipBest label:", error);
@@ -350,12 +364,17 @@ async function handlePaymentSuccess(paymentIntent: Stripe.PaymentIntent) {
           continue;
         }
 
+        const labelNote =
+          typeof labelPurchaseData.labelNote === "string"
+            ? labelPurchaseData.labelNote
+            : "";
         // Purchase label from Shippo directly
         await purchaseLabelFromShippo({
           rateId: selectedRate.objectId,
           shipmentId: shipmentId,
           labelPurchaseId: labelPurchaseDoc.id,
           userId: userId,
+          labelNote,
         });
       } catch (error: any) {
         console.error('Error purchasing label:', error);

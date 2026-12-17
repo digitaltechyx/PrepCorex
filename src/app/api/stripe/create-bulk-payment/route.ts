@@ -12,12 +12,14 @@ import {
   resolveConnectChargeContextForUser,
 } from "@/lib/stripe-connect-server";
 import type { LabelPurchase } from "@/types";
+import { normalizeBuyLabelNote } from "@/lib/buy-label-note";
 
 type BulkItem = {
   fromAddress: LabelPurchase["fromAddress"];
   toAddress: LabelPurchase["toAddress"];
   parcel: LabelPurchase["parcel"];
   selectedRate: LabelPurchase["selectedRate"];
+  labelNote?: string | null;
 };
 
 export async function POST(request: NextRequest) {
@@ -152,6 +154,7 @@ export async function POST(request: NextRequest) {
 
     const batchId = `bulk_${Date.now()}`;
     const writes = items.map((item, index) => {
+      const labelNote = normalizeBuyLabelNote(item.labelNote);
       const purchaseData: Omit<LabelPurchase, "id" | "createdAt"> & {
         bulkBatchId: string;
         bulkBatchIndex: number;
@@ -171,6 +174,7 @@ export async function POST(request: NextRequest) {
         labelProvider: item.selectedRate.labelProvider || "shippo",
         bulkBatchId: batchId,
         bulkBatchIndex: index,
+        ...(labelNote ? { labelNote } : {}),
         ...(stripePaymentMethodId ? { stripePaymentMethodId } : {}),
         ...(cardBrand ? { cardBrand } : {}),
         ...(cardLast4 ? { cardLast4 } : {}),

@@ -47,6 +47,7 @@ export type BuyLabelCartImportItem = {
   parcel: ParcelDetails & { weight: number; weightUnit: "lb" };
   selectedRate: ShippingRate;
   shipmentId: string | null;
+  labelNote?: string;
 };
 
 type BulkImportRatedRow = {
@@ -214,6 +215,7 @@ export function BuyLabelsBulkImportDialog({
             fromAddress: row.fromAddress,
             toAddress: row.toAddress,
             parcel: row.parcel,
+            ...(row.labelNote ? { labelNote: row.labelNote } : {}),
           }),
         });
 
@@ -340,6 +342,7 @@ export function BuyLabelsBulkImportDialog({
         parcel: entry.row.parcel,
         selectedRate: entry.selectedRate!,
         shipmentId: entry.shipmentId || entry.selectedRate!.shipment || null,
+        ...(entry.row.labelNote ? { labelNote: entry.row.labelNote } : {}),
       }));
 
     if (cartItems.length === 0) {

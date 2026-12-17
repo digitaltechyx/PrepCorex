@@ -301,7 +301,7 @@ export async function shipbestCreateOrder(input: {
     width: Number(input.parcel.width),
     height: Number(input.parcel.height),
     weight: Number(input.parcel.weight),
-    remark: input.remark || "PrepCorex Buy Labels",
+    remark: (input.remark && String(input.remark).trim()) || "PrepCorex Buy Labels",
     declareQuantity: 1,
     declaredAmount: 1,
     declaredAmountCurrency: "USD",

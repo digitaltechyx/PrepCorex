@@ -4,6 +4,10 @@ import {
   buildShipBestCustomNo,
   purchaseLabelFromShipBest,
 } from "@/lib/shipbest-purchase";
+import {
+  normalizeBuyLabelNote,
+  shipbestRemarkFromLabelNote,
+} from "@/lib/buy-label-note";
 
 export async function POST(request: NextRequest) {
   try {
@@ -18,6 +22,9 @@ export async function POST(request: NextRequest) {
       parcel,
       customNo,
     } = body;
+    const labelNote = normalizeBuyLabelNote(
+      body.labelNote ?? body.note ?? body.remark ?? body.reference
+    );
 
     if (
       !labelPurchaseId ||
@@ -83,6 +90,7 @@ export async function POST(request: NextRequest) {
         height: Number(parcel.height),
         weight: Number(parcel.weight),
       },
+      remark: shipbestRemarkFromLabelNote(labelNote),
     });
 
     return NextResponse.json(result);

@@ -3,6 +3,10 @@ import { applyBuyLabelsMarkup } from '@/lib/buy-labels-markup';
 import { verifyBearerToken } from '@/lib/api-admin-auth';
 import { adminDb } from '@/lib/firebase-admin';
 import { resolveBuyLabelsRateOptions } from '@/lib/label-billing-admin';
+import {
+  normalizeBuyLabelNote,
+  shippoExtraFromLabelNote,
+} from '@/lib/buy-label-note';
 
 const SHIPPO_API_BASE = 'https://api.goshippo.com';
 
@@ -43,6 +47,8 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
     const { fromAddress, toAddress, parcel } = body;
+    const labelNote = normalizeBuyLabelNote(body.labelNote ?? body.note ?? body.reference);
+    const shippoExtra = shippoExtraFromLabelNote(labelNote);
 
     // Validate required fields
     if (!fromAddress || !toAddress || !parcel) {
@@ -118,6 +124,19 @@ export async function POST(request: NextRequest) {
         address_to: shippoToAddress,
         parcels: [shippoParcel],
         async: false,
+        ...(shippoExtra.reference_1 || shippoExtra.metadata
+          ? {
+              extra: {
+                ...(shippoExtra.reference_1
+                  ? { reference_1: shippoExtra.reference_1 }
+                  : {}),
+                ...(shippoExtra.reference_2
+                  ? { reference_2: shippoExtra.reference_2 }
+                  : {}),
+              },
+              ...(shippoExtra.metadata ? { metadata: shippoExtra.metadata } : {}),
+            }
+          : {}),
       }),
     });
 

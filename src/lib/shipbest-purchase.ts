@@ -17,6 +17,7 @@ export async function purchaseLabelFromShipBest({
   fromAddress,
   toAddress,
   parcel,
+  remark,
 }: {
   labelPurchaseId: string;
   userId: string;
@@ -26,6 +27,8 @@ export async function purchaseLabelFromShipBest({
   fromAddress: ShippingAddress;
   toAddress: ShippingAddress;
   parcel: Pick<ParcelDetails, "length" | "width" | "height"> & { weight: number };
+  /** Optional order remark / note (shown in ShipBest; defaults in create API). */
+  remark?: string | null;
 }) {
   const labelPurchaseRef = adminDb()
     .collection(`users/${userId}/labelPurchases`)
@@ -39,6 +42,9 @@ export async function purchaseLabelFromShipBest({
       fromAddress,
       toAddress,
       parcel,
+      ...(remark && String(remark).trim()
+        ? { remark: String(remark).trim() }
+        : {}),
     });
 
     const detail = await shipbestWaitForLabel(customNo);

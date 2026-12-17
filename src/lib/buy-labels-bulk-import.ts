@@ -1,4 +1,5 @@
 import { downloadCSV } from "@/lib/csv-utils";
+import { normalizeBuyLabelNote } from "@/lib/buy-label-note";
 import {
   locationToFromShippingAddress,
   normalizeShippingAddressForShippo,
@@ -44,7 +45,12 @@ export const BUY_LABELS_BULK_CSV_HEADERS = [
   "Distance Unit",
 ] as const;
 
-export type BuyLabelsBulkCsvRow = Record<(typeof BUY_LABELS_BULK_CSV_HEADERS)[number], string>;
+/** Optional; older templates without this column still import. */
+export const BUY_LABELS_BULK_NOTE_HEADER = "Note / Reference" as const;
+
+export type BuyLabelsBulkCsvRow = Record<(typeof BUY_LABELS_BULK_CSV_HEADERS)[number], string> & {
+  [BUY_LABELS_BULK_NOTE_HEADER]?: string;
+};
 
 export type BuyLabelLocationInput = LocationShippingInput & { id: string };
 
@@ -54,6 +60,8 @@ export type BuyLabelsBulkValidatedRow = {
   fromAddress: ShippingAddress;
   toAddress: ShippingAddress;
   parcel: ParcelDetails & { weight: number; weightUnit: "lb" };
+  /** Optional note / reference for Shippo refs + ShipBest remark. */
+  labelNote?: string;
 };
 
 export type BuyLabelsBulkRowError = {
@@ -139,6 +147,8 @@ export function parseBuyLabelsBulkCsv(text: string): {
   }
   if (errors.length > 0) return { rows: [], errors };
 
+  const noteHeaderIdx = headerIndex.get(normHeader(BUY_LABELS_BULK_NOTE_HEADER));
+
   const rows: BuyLabelsBulkCsvRow[] = [];
   for (let i = 1; i < lines.length; i++) {
     const cells = parseCsvLine(lines[i]);
@@ -146,6 +156,9 @@ export function parseBuyLabelsBulkCsv(text: string): {
     for (const header of BUY_LABELS_BULK_CSV_HEADERS) {
       const idx = headerIndex.get(normHeader(header))!;
       row[header] = (cells[idx] ?? "").trim();
+    }
+    if (noteHeaderIdx != null) {
+      row[BUY_LABELS_BULK_NOTE_HEADER] = (cells[noteHeaderIdx] ?? "").trim();
     }
     if (!row["To Name"] && !row["To Street Address"] && !row["To City"]) continue;
     rows.push(row);
@@ -355,6 +368,7 @@ export function validateBuyLabelsBulkRows(
     }
 
     const totalWeightPounds = totalWeightOunces / 16;
+    const labelNote = normalizeBuyLabelNote(row[BUY_LABELS_BULK_NOTE_HEADER]);
 
     valid.push({
       rowNumber,
@@ -369,6 +383,7 @@ export function validateBuyLabelsBulkRows(
         weightUnit: "lb",
         distanceUnit: distanceUnitRaw as ParcelDetails["distanceUnit"],
       },
+      ...(labelNote ? { labelNote } : {}),
     });
   });
 
@@ -412,10 +427,13 @@ export function downloadBuyLabelsBulkTemplate(
     Width: "4",
     Height: "4",
     "Distance Unit": "in",
+    [BUY_LABELS_BULK_NOTE_HEADER]: "",
   };
 
+  const templateHeaders = [...BUY_LABELS_BULK_CSV_HEADERS, BUY_LABELS_BULK_NOTE_HEADER];
+
   const lines = [
-    BUY_LABELS_BULK_CSV_HEADERS.join(","),
+    templateHeaders.join(","),
     ...Array.from({ length: sampleCount }, () => {
       const row: BuyLabelsBulkCsvRow = {
         "From Name": from.name,
@@ -428,7 +446,7 @@ export function downloadBuyLabelsBulkTemplate(
         "From ZIP Code": from.zip,
         ...blankRowFields,
       };
-      return BUY_LABELS_BULK_CSV_HEADERS.map((h) => escapeCsvCell(row[h])).join(",");
+      return templateHeaders.map((h) => escapeCsvCell(row[h] ?? "")).join(",");
     }),
   ];
 

@@ -12,6 +12,7 @@ import {
   resolveConnectChargeContextForUser,
 } from '@/lib/stripe-connect-server';
 import type { LabelPurchase } from '@/types';
+import { normalizeBuyLabelNote } from '@/lib/buy-label-note';
 
 export async function POST(request: NextRequest) {
   try {
@@ -33,6 +34,7 @@ export async function POST(request: NextRequest) {
       saveCard = false,
       paymentMethodId = null,
     } = body;
+    const labelNote = normalizeBuyLabelNote(body.labelNote ?? body.note ?? body.reference);
 
     const uid = String(userId || decoded.uid).trim();
     if (uid !== decoded.uid) {
@@ -156,6 +158,7 @@ export async function POST(request: NextRequest) {
         paymentCurrency: currency,
         status: 'payment_pending',
         labelProvider: selectedRate.labelProvider || 'shippo',
+        ...(labelNote ? { labelNote } : {}),
         ...(shippedItemId && { shippedItemId }),
         ...(stripePaymentMethodId ? { stripePaymentMethodId } : {}),
         ...(cardBrand ? { cardBrand } : {}),

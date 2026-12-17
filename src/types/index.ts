@@ -2618,6 +2618,8 @@ export interface LabelPurchase {
   fromAddress: ShippingAddress;
   toAddress: ShippingAddress;
   parcel: ParcelDetails;
+  /** Optional note / reference (Shippo label refs + ShipBest remark). */
+  labelNote?: string | null;
   selectedRate: {
     objectId: string;
     amount: string;

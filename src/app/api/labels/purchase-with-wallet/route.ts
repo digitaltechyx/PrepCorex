@@ -12,28 +12,40 @@ import {
   buildShipBestCustomNo,
   purchaseLabelFromShipBest,
 } from "@/lib/shipbest-purchase";
+import {
+  normalizeBuyLabelNote,
+  shipbestRemarkFromLabelNote,
+  shippoExtraFromLabelNote,
+} from "@/lib/buy-label-note";
 const SHIPPO_API_BASE = "https://api.goshippo.com";
 
 async function purchaseLabelFromShippo({
   rateId,
   labelPurchaseId,
   userId,
+  labelNote,
 }: {
   rateId: string;
   labelPurchaseId: string;
   userId: string;
+  labelNote?: string | null;
 }) {
   if (!process.env.SHIPPO_API_KEY) {
     throw new Error("Shippo API key not configured");
   }
 
+  const noteMeta = shippoExtraFromLabelNote(labelNote || "");
   const transactionResponse = await fetch(`${SHIPPO_API_BASE}/transactions/`, {
     method: "POST",
     headers: {
       Authorization: `ShippoToken ${process.env.SHIPPO_API_KEY}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ rate: rateId, async: false }),
+    body: JSON.stringify({
+      rate: rateId,
+      async: false,
+      ...(noteMeta.metadata ? { metadata: noteMeta.metadata } : {}),
+    }),
   });
 
   const labelPurchaseRef = adminDb()
@@ -77,6 +89,7 @@ export async function POST(request: NextRequest) {
       selectedRate,
       shippedItemId,
     } = body;
+    const labelNote = normalizeBuyLabelNote(body.labelNote ?? body.note ?? body.reference);
 
     const userId = decoded.uid;
     if (!fromAddress || !toAddress || !parcel || !selectedRate) {
@@ -111,6 +124,7 @@ export async function POST(request: NextRequest) {
       paymentCurrency: String(selectedRate.currency || "usd").toLowerCase(),
       status: "payment_succeeded",
       labelProvider: selectedRate.labelProvider || "shippo",
+      ...(labelNote ? { labelNote } : {}),
       ...(shippedItemId ? { shippedItemId } : {}),
       createdAt: adminFieldValue().serverTimestamp(),
       paymentCompletedAt: adminFieldValue().serverTimestamp(),
@@ -168,6 +182,7 @@ export async function POST(request: NextRequest) {
             height: Number(parcel.height),
             weight: Number(parcel.weight),
           },
+          remark: shipbestRemarkFromLabelNote(labelNote),
         });
       } else {
         if (!selectedRate?.objectId) {
@@ -177,6 +192,7 @@ export async function POST(request: NextRequest) {
           rateId: selectedRate.objectId,
           labelPurchaseId: docRef.id,
           userId,
+          labelNote,
         });
       }
 

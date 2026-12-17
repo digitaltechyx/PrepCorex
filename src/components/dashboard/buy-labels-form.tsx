@@ -24,7 +24,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PhoneInput } from "@/components/ui/phone-input";
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
+import { Textarea } from "@/components/ui/textarea";
+import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -39,6 +40,10 @@ import {
 import { ParcelBoxSuggestionCard } from "@/components/inventory/box-suggestion-card";
 import { BUY_LABELS_FROM_NAME, BUY_LABELS_DEFAULT_FROM_PHONE } from "@/lib/buy-labels-bulk-import";
 import { buildBuyLabelParcelPrefillFromSource } from "@/lib/buy-label-parcel-prefill";
+import {
+  BUY_LABEL_NOTE_MAX_CHARS,
+  normalizeBuyLabelNote,
+} from "@/lib/buy-label-note";
 import {
   filterVisibleBuyLabelRates,
   getBuyLabelRateDisplay,
@@ -187,6 +192,11 @@ const formSchema = z.object({
   fromAddress: fromAddressSchema,
   toAddress: toAddressSchema,
   parcel: parcelSchema,
+  labelNote: z
+    .string()
+    .max(BUY_LABEL_NOTE_MAX_CHARS, `Max ${BUY_LABEL_NOTE_MAX_CHARS} characters`)
+    .optional()
+    .or(z.literal("")),
 });
 
 type FormValues = z.infer<typeof formSchema>;
@@ -208,6 +218,8 @@ type LabelCartItem = {
   shipmentId: string | null;
   /** Optional multi-product contents for this package. */
   packageProducts?: BuyLabelPackageProduct[];
+  /** Optional note / reference printed on the label (Shippo) or order remark (ShipBest). */
+  labelNote?: string | null;
 };
 
 const BUY_LABELS_CART_STORAGE_PREFIX = "prepcorex.buyLabels.cart.v1.";
@@ -597,6 +609,7 @@ export function BuyLabelsForm({
           item.selectedRate,
           item.shipmentId || item.selectedRate.shipment || null
         ),
+        ...(item.labelNote ? { labelNote: item.labelNote } : {}),
       }),
     });
     const data = await res.json().catch(() => ({}));
@@ -709,9 +722,11 @@ export function BuyLabelsForm({
       },
       toAddress: EMPTY_TO_ADDRESS,
       parcel: DEFAULT_PARCEL,
+      labelNote: "",
     },
   });
   const watchedParcel = form.watch("parcel");
+  const watchedLabelNote = form.watch("labelNote") || "";
   const watchedGrossWeightLb =
     ((watchedParcel.weightPounds || 0) * 16 + (watchedParcel.weightOunces || 0)) / 16;
 
@@ -744,6 +759,7 @@ export function BuyLabelsForm({
       fromAddress,
       toAddress: EMPTY_TO_ADDRESS,
       parcel: DEFAULT_PARCEL,
+      labelNote: "",
     });
     setPackageProducts([]);
   };
@@ -1056,10 +1072,12 @@ export function BuyLabelsForm({
         weightUnit: "lb" as const,
       };
 
+      const labelNote = normalizeBuyLabelNote(data.labelNote);
       const requestBody = JSON.stringify({
           fromAddress: data.fromAddress,
           toAddress: data.toAddress,
           parcel: parcelData,
+          ...(labelNote ? { labelNote } : {}),
       });
 
       const token = await user.getIdToken();
@@ -1246,6 +1264,7 @@ export function BuyLabelsForm({
               item.selectedRate,
               item.shipmentId || item.selectedRate.shipment || null
             ),
+            ...(item.labelNote ? { labelNote: item.labelNote } : {}),
           })),
         }),
       });
@@ -1280,6 +1299,7 @@ export function BuyLabelsForm({
         ),
         saveCard: opts.saveCard,
         paymentMethodId: opts.paymentMethodId || null,
+        ...(item.labelNote ? { labelNote: item.labelNote } : {}),
       }),
     });
 
@@ -1311,6 +1331,7 @@ export function BuyLabelsForm({
       weight: totalWeightPounds,
       weightUnit: "lb" as const,
     };
+    const labelNote = normalizeBuyLabelNote(formData.labelNote);
     return {
       id: editingCartItemId || `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       fromAddress: formData.fromAddress,
@@ -1319,6 +1340,7 @@ export function BuyLabelsForm({
       selectedRate,
       shipmentId: selectedRate.shipment || shipmentId || null,
       packageProducts: packageProducts.length > 0 ? packageProducts : undefined,
+      ...(labelNote ? { labelNote } : {}),
     };
   };
 
@@ -1363,7 +1385,11 @@ export function BuyLabelsForm({
         height: Number(parcel.height) || DEFAULT_PARCEL.height,
         weightPounds: Math.max(0, weightPounds),
         weightOunces: Math.max(0, weightOunces),
+        distanceUnit:
+          (parcel.distanceUnit as FormValues["parcel"]["distanceUnit"]) ||
+          DEFAULT_PARCEL.distanceUnit,
       },
+      labelNote: item.labelNote || "",
     });
 
     // Best-effort match warehouse from the saved from-address.
@@ -1551,6 +1577,7 @@ export function BuyLabelsForm({
       parcel: item.parcel,
       selectedRate: item.selectedRate,
       shipmentId: item.shipmentId,
+      ...(item.labelNote ? { labelNote: item.labelNote } : {}),
     }));
     setCartItems((prev) => [...prev, ...newItems]);
   };
@@ -2764,6 +2791,31 @@ export function BuyLabelsForm({
                     )}
                     grossWeightLb={watchedGrossWeightLb}
                   />
+
+                  <FormField
+                    control={form.control}
+                    name="labelNote"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Note / Reference (optional)</FormLabel>
+                        <FormControl>
+                          <Textarea
+                            {...field}
+                            value={field.value ?? ""}
+                            placeholder="Order #, PO, or other reference printed on the label"
+                            maxLength={BUY_LABEL_NOTE_MAX_CHARS}
+                            rows={2}
+                            className="resize-none"
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          Printed on Shippo labels (carrier limits apply). Sent as the ShipBest
+                          order remark. {watchedLabelNote.length}/{BUY_LABEL_NOTE_MAX_CHARS}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
               </div>
 
               <Button type="submit" disabled={loadingRates} className="w-full">
@@ -2949,6 +3001,11 @@ export function BuyLabelsForm({
                             {item.packageProducts
                               .map((p) => `${p.productName}×${p.quantity}`)
                               .join(", ")}
+                          </p>
+                        ) : null}
+                        {item.labelNote ? (
+                          <p className="text-xs text-muted-foreground mt-1 truncate">
+                            Note: {item.labelNote}
                           </p>
                         ) : null}
                       </div>
