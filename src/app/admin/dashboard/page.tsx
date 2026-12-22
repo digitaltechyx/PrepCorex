@@ -45,6 +45,7 @@ import { useAdminDashboardSummary } from "@/hooks/use-admin-dashboard-summary";
 import { useAdminDashboardLayout } from "@/hooks/use-admin-dashboard-layout";
 import { useAdminSidebarBadgesContext } from "@/components/admin/admin-sidebar-badges-context";
 import { AdminDashboardCustomizeSheet } from "@/components/admin/admin-dashboard-customize-sheet";
+import { AdminOpsSummaryPanel } from "@/components/admin/admin-ops-summary-panel";
 import { DateRangePicker } from "@/components/ui/date-range-picker";
 import {
   ChartContainer,
@@ -1493,6 +1494,7 @@ export default function AdminDashboardPage() {
           })}
         </section>
       </div>
+      <AdminOpsSummaryPanel />
     </div>
   );
 }

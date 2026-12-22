@@ -416,6 +416,20 @@ registerAdminRequestNotifyTriggers(exports, functions, {
   admin,
 });
 
+// ---- Admin work summary: 6:00 / 12:00 / 16:00 America/New_York only ----
+// Pending-tab rows and marketplace orders created in that window. Do not change to hourly or every minute.
+const { runAdminOpsSummary } = require("./admin-ops-summary");
+exports.sendAdminOpsWorkSummary = functions
+  .runWith({ timeoutSeconds: 180, memory: "512MB" })
+  .pubsub.schedule("0 6,12,16 * * *")
+  .timeZone("America/New_York")
+  .onRun(async () => {
+    const smtp = createSmtpTransporter(nodemailer);
+    const result = await runAdminOpsSummary(admin, smtp);
+    console.log("[admin-ops-summary] schedule:", result);
+    return null;
+  });
+
 // Inbound tracking 6h cron lives in functions-inbound-cron/ (separate codebase for faster deploy).
 // CRM Lexi cron lives in CRM-PrepCorex/functions (not here).
 
