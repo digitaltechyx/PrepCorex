@@ -20,6 +20,8 @@ export type CorrectShippedLineResult = {
   /** How client on-hand changed: net restore, net deduct, product swap, or line removal. */
   stockEffect: ShippedLineStockEffect;
   shopifySyncHints: ShopifyInventorySyncHint[];
+  /** True when this line had no warehouse product and one was selected after fulfill. */
+  attached?: boolean;
 };
 
 function asRecord(v: unknown): Record<string, unknown> {
@@ -96,6 +98,7 @@ export async function correctShippedLineAfterDispatch(input: {
   let newQuantity = 0;
   let removed = false;
   let stockEffect: ShippedLineStockEffect = "restored";
+  let attached = false;
 
   await input.db.runTransaction(async (tx) => {
     const shippedSnap = await tx.get(shippedRef);
@@ -119,7 +122,8 @@ export async function correctShippedLineAfterDispatch(input: {
 
     const line = asRecord(items[lineIndex]);
     oldInventoryId = String(line.productId || shipped.productId || "").trim();
-    if (!oldInventoryId) throw new Error("Shipped line has no warehouse product id.");
+    const attachingMissingProduct = !oldInventoryId;
+    attached = attachingMissingProduct && !removeLine;
 
     oldQuantity = lineUnits(line, shipped);
     if (removeLine) {
@@ -127,32 +131,40 @@ export async function correctShippedLineAfterDispatch(input: {
       newQuantity = 0;
       removed = true;
     } else {
-      if (oldQuantity < 1) throw new Error("Shipped line quantity is invalid.");
+      if (oldQuantity < 1 && !attachingMissingProduct) {
+        throw new Error("Shipped line quantity is invalid.");
+      }
+      if (attachingMissingProduct && !wantProduct) {
+        throw new Error("Select a warehouse product for this line.");
+      }
       newInventoryId = wantProduct || oldInventoryId;
-      newQuantity = wantQtyRaw != null ? wantQtyRaw : oldQuantity;
-      if (newInventoryId === oldInventoryId && newQuantity === oldQuantity) {
+      newQuantity = wantQtyRaw != null ? wantQtyRaw : Math.max(1, oldQuantity);
+      if (!attachingMissingProduct && newInventoryId === oldInventoryId && newQuantity === oldQuantity) {
         throw new Error("No changes to apply.");
       }
     }
 
-    const oldInvRef = input.db
+    const oldInvRef = oldInventoryId
+      ? input.db.collection("users").doc(ownerUserId).collection("inventory").doc(oldInventoryId)
+      : null;
+    const newInvRef = input.db
       .collection("users")
       .doc(ownerUserId)
       .collection("inventory")
-      .doc(oldInventoryId);
-    const newInvRef =
-      newInventoryId === oldInventoryId
-        ? oldInvRef
-        : input.db.collection("users").doc(ownerUserId).collection("inventory").doc(newInventoryId);
+      .doc(newInventoryId || oldInventoryId || "_missing");
 
-    const oldInvSnap = await tx.get(oldInvRef);
-    if (!oldInvSnap.exists) throw new Error("Original warehouse product no longer exists.");
-    const oldData = asRecord(oldInvSnap.data());
-    let oldStock = Math.max(0, Math.floor(Number(oldData.quantity) || 0));
+    let oldData: Record<string, unknown> = {};
+    let oldStock = 0;
+    if (oldInvRef) {
+      const oldInvSnap = await tx.get(oldInvRef);
+      if (!oldInvSnap.exists) throw new Error("Original warehouse product no longer exists.");
+      oldData = asRecord(oldInvSnap.data());
+      oldStock = Math.max(0, Math.floor(Number(oldData.quantity) || 0));
+    }
 
     let newData = oldData;
     let newStock = oldStock;
-    if (newInventoryId !== oldInventoryId) {
+    if (attachingMissingProduct || newInventoryId !== oldInventoryId) {
       const newInvSnap = await tx.get(newInvRef);
       if (!newInvSnap.exists) throw new Error("Selected warehouse product not found.");
       newData = asRecord(newInvSnap.data());
@@ -169,14 +181,14 @@ export async function correctShippedLineAfterDispatch(input: {
     // Same product: move only the difference.
     // Product swap: restore the full old line, then deduct the new line.
     // Remove: restore the full line and drop it.
-    const sameProduct = newInventoryId === oldInventoryId;
+    const sameProduct = !attachingMissingProduct && newInventoryId === oldInventoryId;
     const netDelta = sameProduct ? oldQuantity - newQuantity : 0;
     if (sameProduct && !removeLine && netDelta < 0 && oldStock + netDelta < 0) {
       throw new Error(
         `Not enough stock on ${String(oldData.productName || oldInventoryId)}. On hand: ${oldStock}, extra units needed: ${Math.abs(netDelta)}.`
       );
     }
-    if (!sameProduct && newStock < newQuantity) {
+    if (!removeLine && (attachingMissingProduct || !sameProduct) && newStock < newQuantity) {
       throw new Error(
         `Not enough stock on ${String(newData.productName || newInventoryId)}. Available: ${newStock}, needed: ${newQuantity}.`
       );
@@ -255,7 +267,7 @@ export async function correctShippedLineAfterDispatch(input: {
       stockEffect = "removed";
       const qtyAfter = oldStock + oldQuantity;
       lineRemainingQty = qtyAfter;
-      if (oldQuantity > 0) {
+      if (oldInvRef && oldQuantity > 0) {
         tx.update(oldInvRef, {
           quantity: qtyAfter,
           status: qtyAfter > 0 ? "In Stock" : "Out of Stock",
@@ -273,7 +285,28 @@ export async function correctShippedLineAfterDispatch(input: {
           details: `Line removed after dispatch. Shipped units ${oldQuantity} → 0. ${oldQuantity} units restored to inventory.${reasonNote}`,
         });
       }
+    } else if (attachingMissingProduct) {
+      stockEffect = "deducted";
+      const nextNew = newStock - newQuantity;
+      lineRemainingQty = nextNew;
+      tx.update(newInvRef, {
+        quantity: nextNew,
+        status: nextNew > 0 ? "In Stock" : "Out of Stock",
+        updatedAt: now,
+      });
+      pushShopify(newData, nextNew);
+      writeStockLog({
+        inventoryId: newInventoryId,
+        productName: newProductName,
+        sku: newSku,
+        eventType: "admin_shipped_correct_debit",
+        qtyBefore: newStock,
+        qtyAfter: nextNew,
+        qtyChange: -newQuantity,
+        details: `Warehouse product selected after Shopify fulfill. ${newQuantity} units deducted from inventory.${reasonNote}`,
+      });
     } else if (sameProduct) {
+      if (!oldInvRef) throw new Error("Original warehouse product no longer exists.");
       const qtyAfter = oldStock + netDelta;
       lineRemainingQty = qtyAfter;
       tx.update(oldInvRef, {
@@ -312,6 +345,7 @@ export async function correctShippedLineAfterDispatch(input: {
       const restoredOld = oldStock + oldQuantity;
       const nextNew = newStock - newQuantity;
       lineRemainingQty = nextNew;
+      if (!oldInvRef) throw new Error("Original warehouse product no longer exists.");
       tx.update(oldInvRef, {
         quantity: restoredOld,
         status: restoredOld > 0 ? "In Stock" : "Out of Stock",
@@ -365,6 +399,7 @@ export async function correctShippedLineAfterDispatch(input: {
       boxesShipped: nextBoxes,
       shippedQty: newQuantity,
       remainingQty: lineRemainingQty,
+      warehouseProductPending: false,
       ...(nextTotal != null ? { totalPrice: nextTotal } : {}),
     };
     if (removeLine) items.splice(lineIndex, 1);
@@ -469,5 +504,6 @@ export async function correctShippedLineAfterDispatch(input: {
     removed,
     stockEffect,
     shopifySyncHints,
+    attached,
   };
 }

@@ -158,8 +158,8 @@ export function ShopifyQuickFulfillDialog({
               {
                 key: newWarehouseAllocKey(),
                 inventoryId: useHandoff ? handoffProductId : suggested,
-                // Default warehouse qty to Shopify qty; admin can raise it (e.g. pack of 15).
-                quantity: li.quantity,
+                // Default warehouse qty to Shopify qty when a product is mapped.
+                quantity: useHandoff || suggested ? li.quantity : 0,
               },
             ],
           };
@@ -271,23 +271,8 @@ export function ShopifyQuickFulfillDialog({
     if (!order) return;
 
     for (const line of lines) {
-      if (!line.warehouseItems.length) {
-        toast({
-          variant: "destructive",
-          title: "Add a warehouse product",
-          description: `Add at least one warehouse product for "${line.title}".`,
-        });
-        return;
-      }
       for (const row of line.warehouseItems) {
-        if (!row.inventoryId) {
-          toast({
-            variant: "destructive",
-            title: "Select warehouse products",
-            description: `Choose a warehouse product for "${line.title}".`,
-          });
-          return;
-        }
+        if (!row.inventoryId) continue;
         if (row.quantity <= 0) {
           toast({
             variant: "destructive",
@@ -312,6 +297,7 @@ export function ShopifyQuickFulfillDialog({
     const needed = new Map<string, number>();
     for (const line of lines) {
       for (const row of line.warehouseItems) {
+        if (!row.inventoryId) continue;
         needed.set(row.inventoryId, (needed.get(row.inventoryId) || 0) + row.quantity);
       }
     }
@@ -328,15 +314,18 @@ export function ShopifyQuickFulfillDialog({
     }
 
     const apiLines = lines.flatMap((line) =>
-      line.warehouseItems.map((row) => ({
-        shopifyLineItemId: line.shopifyLineItemId,
-        inventoryId: row.inventoryId,
-        quantity: row.quantity,
-        shopifyLineTitle: line.title || undefined,
-        shopifyLineSku: line.sku || undefined,
-        shopifyOrderQty: line.orderQty,
-      }))
+      line.warehouseItems
+        .filter((row) => row.inventoryId && row.quantity > 0)
+        .map((row) => ({
+          shopifyLineItemId: line.shopifyLineItemId,
+          inventoryId: row.inventoryId,
+          quantity: row.quantity,
+          shopifyLineTitle: line.title || undefined,
+          shopifyLineSku: line.sku || undefined,
+          shopifyOrderQty: line.orderQty,
+        }))
     );
+    const mappedAny = apiLines.length > 0;
     const shopifyOrderLines = lines
       .filter((line) => line.shopifyLineItemId && line.shopifyLineItemId !== "manual")
       .map((line) => ({
@@ -395,7 +384,9 @@ export function ShopifyQuickFulfillDialog({
         title: data.alreadyProcessed ? "Already fulfilled" : "Order fulfilled & dispatched",
         description: data.alreadyProcessed
           ? "This Shopify order was already quick-fulfilled."
-          : "Warehouse stock deducted, Shopify marked fulfilled, and a shipped order was created.",
+          : mappedAny
+            ? "Warehouse stock deducted, Shopify marked fulfilled, and a shipped order was created."
+            : "Shopify marked fulfilled with tracking. Select the warehouse product later from Shipped Orders.",
       });
       if (Array.isArray(data.syncErrors) && data.syncErrors.length) {
         toast({
@@ -456,7 +447,7 @@ export function ShopifyQuickFulfillDialog({
           <DialogDescription>
             {postFulfillShippedId
               ? "Invoice now or skip and create it later from Shipped Orders."
-              : "Shopify keeps the order line qty. Map one or more warehouse products with their own ship qty (can be higher for packs/samples), then fulfill."}
+              : "Shopify keeps the order line qty. Warehouse product is optional — fulfill with tracking now, then select or correct the product later from Shipped Orders."}
           </DialogDescription>
         </DialogHeader>
 
@@ -520,7 +511,7 @@ export function ShopifyQuickFulfillDialog({
                         <div className="space-y-2">
                           <div className="flex items-center justify-between gap-2">
                             <Label className="text-xs text-muted-foreground">
-                              Warehouse products (qty can differ from Shopify)
+                              Warehouse products optional (qty can differ from Shopify)
                             </Label>
                             <Button
                               type="button"
@@ -610,6 +601,33 @@ export function ShopifyQuickFulfillDialog({
                                         className="max-h-[240px] overflow-y-scroll overscroll-contain p-1 touch-pan-y"
                                         onWheel={(e) => e.stopPropagation()}
                                       >
+                                        <button
+                                          type="button"
+                                          className={cn(
+                                            "flex w-full items-start gap-2 rounded-sm px-2 py-2 text-left text-sm hover:bg-accent hover:text-accent-foreground",
+                                            !row.inventoryId && "bg-accent"
+                                          )}
+                                          onClick={() => {
+                                            updateWarehouseItem(index, warehouseIndex, {
+                                              inventoryId: "",
+                                            });
+                                            setProductPickerTarget(null);
+                                            setProductPickerSearch("");
+                                          }}
+                                        >
+                                          <Check
+                                            className={cn(
+                                              "mt-0.5 h-4 w-4 shrink-0",
+                                              !row.inventoryId ? "opacity-100" : "opacity-0"
+                                            )}
+                                          />
+                                          <div className="min-w-0 flex-1">
+                                            <div className="font-medium">No warehouse product</div>
+                                            <div className="text-xs text-muted-foreground">
+                                              Fulfill Shopify now and select the product later
+                                            </div>
+                                          </div>
+                                        </button>
                                         {filteredPickerInventory.length === 0 ? (
                                           <p className="py-6 text-center text-sm text-muted-foreground">
                                             No inventory found
@@ -629,6 +647,10 @@ export function ShopifyQuickFulfillDialog({
                                                 onClick={() => {
                                                   updateWarehouseItem(index, warehouseIndex, {
                                                     inventoryId: item.id,
+                                                    quantity:
+                                                      row.quantity > 0
+                                                        ? row.quantity
+                                                        : Math.max(1, line.orderQty || 1),
                                                   });
                                                   setProductPickerTarget(null);
                                                   setProductPickerSearch("");
@@ -688,7 +710,12 @@ export function ShopifyQuickFulfillDialog({
                                         " · Warehouse stock"
                                       )}
                                     </p>
-                                  ) : null}
+                                  ) : (
+                                    <p className="text-[11px] text-muted-foreground">
+                                      Optional. Leave blank to fulfill Shopify now and select the
+                                      product later.
+                                    </p>
+                                  )}
                                 </div>
 
                                 <div className="space-y-1.5">

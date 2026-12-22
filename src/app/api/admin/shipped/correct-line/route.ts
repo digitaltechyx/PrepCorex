@@ -3,6 +3,7 @@ import type { Firestore } from "firebase-admin/firestore";
 import { adminDb } from "@/lib/firebase-admin";
 import { assertCanManageClientUser } from "@/lib/partner-client-auth";
 import { correctShippedLineAfterDispatch } from "@/lib/admin-shipped-line-correct";
+import { deductWarehouseStockForQuickFulfill } from "@/lib/warehouse-quick-fulfill-deduct";
 import { getShopifyAccessTokenForUserShop } from "@/lib/shopify-access-token";
 import { shopifyAdminRestUrl } from "@/lib/shopify-api";
 
@@ -62,6 +63,28 @@ export async function POST(request: NextRequest) {
       actorName: auth.name || null,
       reason,
     });
+
+    if (result.attached && result.newInventoryId && result.newQuantity > 0) {
+      try {
+        const invSnap = await db
+          .collection("users")
+          .doc(userId)
+          .collection("inventory")
+          .doc(result.newInventoryId)
+          .get();
+        const inv = invSnap.data() || {};
+        await deductWarehouseStockForQuickFulfill({
+          db,
+          clientUserId: userId,
+          sku: inv.sku != null ? String(inv.sku) : null,
+          productName: inv.productName != null ? String(inv.productName) : null,
+          quantity: result.newQuantity,
+          operatorId: auth.name || auth.uid,
+        });
+      } catch (err) {
+        console.warn("[admin/shipped/correct-line] warehouse deduct after select failed", err);
+      }
+    }
 
     const syncErrors: string[] = [];
     for (const hint of result.shopifySyncHints) {

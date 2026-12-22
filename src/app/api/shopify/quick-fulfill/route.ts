@@ -19,9 +19,11 @@ export const dynamic = "force-dynamic";
  *   shopifyOrderLines?: [{ id, title, sku?, quantity }],
  *   tracking_number?, tracking_company?, notify_customer?
  * }
- * Admin / sub_admin only. Deducts warehouse stock (qty may exceed Shopify line qty
- * for packs/samples; multiple warehouse products may share one Shopify line),
- * creates shipped entry, fulfills on Shopify with tracking. Idempotent per shop+order.
+ * Admin / sub_admin only. Warehouse product mapping is optional: unmapped lines
+ * still fulfill on Shopify with tracking, and admin can select the product later.
+ * Mapped lines deduct warehouse stock (qty may exceed Shopify line qty for
+ * packs/samples; multiple warehouse products may share one Shopify line).
+ * Creates shipped entry. Idempotent per shop+order.
  */
 export async function POST(request: NextRequest) {
   const authHeader = request.headers.get("authorization");
@@ -107,10 +109,13 @@ export async function POST(request: NextRequest) {
       : null;
     if (nested && nested.length > 0) {
       for (const row of nested) {
+        const inventoryId = String(row.inventoryId || "").trim();
+        const quantity = Math.floor(Number(row.quantity) || 0);
+        if (!inventoryId || quantity <= 0) continue;
         lines.push({
           shopifyLineItemId,
-          inventoryId: String(row.inventoryId || "").trim(),
-          quantity: Math.floor(Number(row.quantity) || 0),
+          inventoryId,
+          quantity,
           shopifyLineTitle,
           shopifyLineSku,
           shopifyOrderQty,
@@ -118,10 +123,13 @@ export async function POST(request: NextRequest) {
       }
       continue;
     }
+    const inventoryId = String(line.inventoryId || "").trim();
+    const quantity = Math.floor(Number(line.quantity) || 0);
+    if (!inventoryId || quantity <= 0) continue;
     lines.push({
       shopifyLineItemId,
-      inventoryId: String(line.inventoryId || "").trim(),
-      quantity: Math.floor(Number(line.quantity) || 0),
+      inventoryId,
+      quantity,
       shopifyLineTitle,
       shopifyLineSku,
       shopifyOrderQty,

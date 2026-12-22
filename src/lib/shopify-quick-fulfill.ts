@@ -206,8 +206,12 @@ export async function executeShopifyQuickFulfill(input: {
   if (!shop || !orderId || !ownerUserId) {
     throw new Error("Missing shop, orderId, or ownerUserId");
   }
-  if (!Array.isArray(input.lines) || input.lines.length === 0) {
-    throw new Error("Select at least one warehouse product to fulfill");
+  const mappedLines = Array.isArray(input.lines)
+    ? input.lines.filter((line) => String(line.inventoryId || "").trim() && Math.floor(Number(line.quantity) || 0) > 0)
+    : [];
+  const hasShopifyLines = Array.isArray(input.shopifyOrderLines) && input.shopifyOrderLines.length > 0;
+  if (mappedLines.length === 0 && !hasShopifyLines) {
+    throw new Error("Nothing to fulfill");
   }
 
   const logId = quickFulfillLogId(shop, orderId);
@@ -240,10 +244,10 @@ export async function executeShopifyQuickFulfill(input: {
     }
   >();
   const derivedOrderLines = new Map<string, ShopifyQuickFulfillOrderLineSnapshot>();
-  for (const line of input.lines) {
+  for (const line of mappedLines) {
     const inventoryId = String(line.inventoryId || "").trim();
     const quantity = Math.floor(Number(line.quantity) || 0);
-    if (!inventoryId) throw new Error("Each line must select a warehouse product");
+    if (!inventoryId) throw new Error("Each mapped line must select a warehouse product");
     if (quantity <= 0) throw new Error("Quantity must be greater than 0");
     qtyByInventoryId.set(inventoryId, (qtyByInventoryId.get(inventoryId) || 0) + quantity);
     const title = String(line.shopifyLineTitle || "").trim();
@@ -353,7 +357,7 @@ export async function executeShopifyQuickFulfill(input: {
   const dtcUnitPrice = await resolveShopifyQuickFulfillDtcUnitPrice(
     input.db,
     ownerUserId,
-    provisionalUnits
+    Math.max(1, provisionalUnits)
   );
 
   await input.db.runTransaction(async (tx) => {
@@ -389,6 +393,11 @@ export async function executeShopifyQuickFulfill(input: {
 
     const items: Array<Record<string, unknown>> = [];
     let totalUnits = 0;
+    const mappedShopifyLineIds = new Set(
+      mappedLines
+        .map((line) => String(line.shopifyLineItemId || "").trim())
+        .filter((id) => id && id !== "manual")
+    );
 
     for (const row of fresh) {
       const currentQty = row.available;
@@ -481,18 +490,44 @@ export async function executeShopifyQuickFulfill(input: {
       }
     }
 
+    for (const orderLine of shopifyOrderLines) {
+      const lineId = String(orderLine.id || "").trim();
+      if (lineId && mappedShopifyLineIds.has(lineId)) continue;
+      const qty = Math.max(1, Math.floor(Number(orderLine.quantity) || 1));
+      items.push({
+        productId: "",
+        productName: orderLine.title || "Shopify line",
+        boxesShipped: qty,
+        shippedQty: qty,
+        packOf: 1,
+        unitPrice: dtcUnitPrice,
+        remainingQty: null,
+        sku: orderLine.sku || null,
+        shopifyLineTitle: orderLine.title || null,
+        shopifyLineSku: orderLine.sku || null,
+        shopifyOrderQty: orderLine.quantity > 0 ? orderLine.quantity : qty,
+        warehouseProductPending: true,
+      });
+    }
+
     const first = fresh[0];
+    const displayUnits = items.reduce(
+      (sum, row) => sum + Math.max(0, Math.floor(Number(row.shippedQty) || 0)),
+      0
+    );
     const shipmentDoc: Record<string, unknown> = {
       productName:
-        fresh.length === 1
-          ? String(first.data.productName || "Shopify shipment")
-          : "Multiple Products",
+        items.length === 1
+          ? String(items[0]?.productName || first?.data.productName || "Shopify shipment")
+          : items.length > 1
+            ? "Multiple Products"
+            : orderName,
       date: now,
       createdAt: now,
-      shippedQty: totalUnits,
-      boxesShipped: totalUnits,
+      shippedQty: displayUnits,
+      boxesShipped: displayUnits,
       unitsForPricing: totalUnits,
-      remainingQty: Math.max(0, first.available - first.needed),
+      remainingQty: first ? Math.max(0, first.available - first.needed) : null,
       packOf: 1,
       unitPrice: dtcUnitPrice,
       shipTo,
@@ -510,9 +545,9 @@ export async function executeShopifyQuickFulfill(input: {
       labelPrice: labelPrice > 0 ? labelPrice : null,
       labelPurchaseId,
       items,
-      totalBoxes: totalUnits,
-      totalUnits,
-      totalSkus: fresh.length,
+      totalBoxes: displayUnits,
+      totalUnits: displayUnits,
+      totalSkus: items.length,
       fulfilledBy: input.fulfilledBy,
       quickFulfill: true,
       // Create Invoice available until admin generates one (same as outbound).

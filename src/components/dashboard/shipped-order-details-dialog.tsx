@@ -128,7 +128,9 @@ export function ShippedOrderDetailsDialog({
           : effect === "restored"
             ? "Quantity lowered. The difference was restored to inventory and recorded in stock history."
             : effect === "deducted"
-              ? "Quantity raised. The difference was deducted from inventory and recorded in stock history."
+              ? data.attached
+                ? "Warehouse product selected. Those units were deducted from inventory and recorded in stock history."
+                : "Quantity raised. The difference was deducted from inventory and recorded in stock history."
               : effect === "swapped"
                 ? "Product changed. The old product was restored and the new product was deducted. Both show in stock history."
                 : "Inventory and this shipped entry were updated. Tracking was left unchanged.";
@@ -336,11 +338,17 @@ export function ShippedOrderDetailsDialog({
                       line.retailIdentifier ||
                       line.shopifyLineTitle ||
                       line.shopifyLineSku ||
-                      canCorrect) && (
+                      canCorrect ||
+                      !line.productId) && (
                       <div className="rounded-md border bg-muted/40 px-2.5 py-2 space-y-1 text-muted-foreground">
                         <div className="font-medium text-foreground text-[11px] uppercase tracking-wide">
                           Warehouse product
                         </div>
+                        {!line.productId ? (
+                          <div className="text-amber-700 dark:text-amber-300">
+                            No warehouse product selected yet
+                          </div>
+                        ) : null}
                         {line.sku ? (
                           <div>
                             SKU:{" "}
@@ -372,7 +380,7 @@ export function ShippedOrderDetailsDialog({
                           </div>
                         ) : null}
 
-                        {canCorrect && line.productId ? (
+                        {canCorrect ? (
                           <div className="pt-2 border-t border-border/60 space-y-2">
                             {isRemoving ? (
                               <div className="space-y-2 rounded-md border border-destructive/30 bg-destructive/5 p-2">
@@ -421,7 +429,7 @@ export function ShippedOrderDetailsDialog({
                                     setPickerSearch("");
                                   }}
                                 >
-                                  Update qty / product
+                                  {line.productId ? "Update qty / product" : "Select product"}
                                 </Button>
                                 <Button
                                   type="button"
@@ -574,9 +582,9 @@ export function ShippedOrderDetailsDialog({
                                   </PopoverContent>
                                 </Popover>
                                 <p className="text-[11px] text-muted-foreground">
-                                  Lower qty restores the difference. Higher qty deducts the
-                                  difference. Stock history shows that restore or deduct. Carrier
-                                  tracking is not changed.
+                                  {line.productId
+                                    ? "Lower qty restores the difference. Higher qty deducts the difference. Stock history shows that restore or deduct. Carrier tracking is not changed."
+                                    : "Select the warehouse product that shipped. Those units will be deducted from inventory. Carrier tracking is not changed."}
                                 </p>
                                 <div className="flex flex-wrap gap-2">
                                   <Button
@@ -590,7 +598,7 @@ export function ShippedOrderDetailsDialog({
                                     {submitting ? (
                                       <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                                     ) : null}
-                                    Apply update
+                                    {line.productId ? "Apply update" : "Select product"}
                                   </Button>
                                   <Button
                                     type="button"
