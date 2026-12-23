@@ -117,6 +117,8 @@ type NotificationRow = {
   pendingReceive?: PendingReceiveItem;
   /** Outbound only — dispatched orders are terminal for admin Process button. */
   warehouseDispatchStatus?: string;
+  /** Outbound partial fulfill — leftover held lines still open. */
+  outboundPartialOpen?: boolean;
 };
 
 const STATUS_TAB_VALUES = [
@@ -136,9 +138,17 @@ function enrichShipmentNotificationRow(
   row: NotificationRow,
   data: ShipmentRequest
 ): NotificationRow {
+  const shipments = Array.isArray(data.shipments) ? data.shipments : [];
+  const heldOpen = shipments.some(
+    (shipment) =>
+      Boolean((shipment as { warehouseLineHeld?: unknown }).warehouseLineHeld) &&
+      !Boolean((shipment as { warehouseLineShipped?: unknown }).warehouseLineShipped) &&
+      !Boolean((shipment as { warehouseLineRemoved?: unknown }).warehouseLineRemoved)
+  );
   return {
     ...row,
     warehouseDispatchStatus: String((data as ShipmentRequest).warehouseDispatchStatus ?? ""),
+    outboundPartialOpen: Boolean((data as ShipmentRequest).outboundPartialOpen) || heldOpen,
   };
 }
 
@@ -187,6 +197,9 @@ function notificationTabStatus(row: NotificationRow): string {
   // Dispose batches still use pending → partial → completed.
   if (row.type === "dispose_request" && status === "partial") return "pending";
   if (row.type === "dispose_request" && status === "completed") return "closed";
+  if (row.type === "shipment_request" && row.outboundPartialOpen && status === "confirmed") {
+    return "partial";
+  }
   return status;
 }
 
@@ -361,6 +374,9 @@ function typeIcon(type: NotificationType) {
 }
 
 function notificationStatusLabel(row: NotificationRow): string {
+  if (row.type === "shipment_request" && row.outboundPartialOpen) {
+    return "Partial";
+  }
   if (row.type === "inventory_request" && row.isInboundPartialReceive) {
     return "Partial receive";
   }
@@ -386,6 +402,7 @@ function notificationStatusBadgeClass(row: NotificationRow): string {
 
 function shipmentNeedsFulfillment(row: NotificationRow): boolean {
   if (row.type !== "shipment_request") return false;
+  if (row.outboundPartialOpen) return true;
   if (normStatus(row.status) !== "confirmed") return false;
   return normStatus(row.warehouseDispatchStatus) !== "dispatched";
 }

@@ -17,6 +17,11 @@ import {
   type ShopifyInventorySyncHint,
 } from "@/lib/client-inventory-outbound-sync";
 import {
+  outboundHasHeldLines,
+  outboundLineIsActiveForFulfillment,
+  outboundShipmentsFromData,
+} from "@/lib/outbound-partial-fulfill";
+import {
   linesToFirestorePayload,
   rollCartonBinStateFromLines,
 } from "@/lib/warehouse-carton-line-utils";
@@ -196,6 +201,7 @@ async function orderLinesFromRequest(
   const products = await loadClientProductMap(clientUserId);
   const lines: OutboundPickLine[] = [];
   for (const shipment of shipments) {
+    if (!outboundLineIsActiveForFulfillment(shipment)) continue;
     const productId = String(shipment.productId ?? "").trim();
     if (!productId) continue;
     const product = products.get(productId);
@@ -526,6 +532,7 @@ function fastPickableCheck(data: Record<string, unknown>): boolean | "lookup" {
   let sawLine = false;
   let needsLookup = false;
   for (const shipment of shipments) {
+    if (!outboundLineIsActiveForFulfillment(shipment)) continue;
     const productId = String(shipment.productId ?? "").trim();
     if (!productId) continue;
     const qty = Math.max(0, Math.floor(Number(shipment.quantity) || 0));
@@ -548,6 +555,7 @@ function hasPickableLinesWithProductMap(
     ? (data.shipments as Array<Record<string, unknown>>)
     : [];
   for (const shipment of shipments) {
+    if (!outboundLineIsActiveForFulfillment(shipment)) continue;
     const productId = String(shipment.productId ?? "").trim();
     if (!productId) continue;
     const product = products.get(productId);
@@ -572,6 +580,7 @@ async function requestHasPickableLines(
 
   let needsProductLookup = false;
   for (const shipment of shipments) {
+    if (!outboundLineIsActiveForFulfillment(shipment)) continue;
     const productId = String(shipment.productId ?? "").trim();
     if (!productId) continue;
     const qty = Math.max(0, Math.floor(Number(shipment.quantity) || 0));
@@ -589,6 +598,7 @@ async function requestHasPickableLines(
   }
   const products = productCache.get(clientUserId)!;
   for (const shipment of shipments) {
+    if (!outboundLineIsActiveForFulfillment(shipment)) continue;
     const productId = String(shipment.productId ?? "").trim();
     if (!productId) continue;
     const product = products.get(productId);
@@ -1255,30 +1265,56 @@ export async function completeDispatchHandoff(input: {
     shippingDate: requestShipDate,
   });
 
+  const afterSnap = await getDoc(ref);
+  const afterData = (afterSnap.data() ?? data) as Record<string, unknown>;
+  const remainingHeld = outboundHasHeldLines(afterData);
   const batch = writeBatch(db);
 
-  batch.update(ref, {
-    warehouseDispatchStatus: "dispatched",
-    warehouseDispatchedAt: serverTimestamp(),
-    warehouseDispatchedBy: input.operatorId ?? null,
-    warehouseQcUnitType: input.qcUnitType,
-    warehouseQcCondition: "good",
-    warehouseQcPassedAt: serverTimestamp(),
-    warehouseQcPassedBy: input.operatorId ?? null,
-    warehousePackStockSnapshot: deleteField(),
-    // Create Invoice remains available until admin generates one.
-    invoiceStatus: "pending",
-    invoiceId: null,
-    invoiceNumber: null,
-    ...(stored &&
-    (input.setTrackingAtDispatch || input.allowDispatchWithoutTracking)
-      ? {
-          warehouseCourierTracking: stored,
-          warehousePackCourierVerifiedAt: serverTimestamp(),
-        }
-      : {}),
-    updatedAt: serverTimestamp(),
-  });
+  if (remainingHeld) {
+    batch.update(ref, {
+      outboundPartialOpen: true,
+      outboundFulfillmentWave: Math.max(1, Math.floor(Number(afterData.outboundFulfillmentWave) || 1)) + 1,
+      warehousePickStatus: "ready",
+      warehousePackStatus: "pending",
+      warehouseDispatchStatus: "ready",
+      warehouseCourierTracking: deleteField(),
+      warehousePackCourierVerifiedAt: deleteField(),
+      warehouseReadyToDispatchAt: deleteField(),
+      warehousePackVerifiedKeys: deleteField(),
+      warehousePackStockSnapshot: deleteField(),
+      warehouseAdminInventoryOnlyFulfillment: deleteField(),
+      warehouseQcUnitType: input.qcUnitType,
+      warehouseQcCondition: "good",
+      warehouseQcPassedAt: serverTimestamp(),
+      warehouseQcPassedBy: input.operatorId ?? null,
+      invoiceStatus: "pending",
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    batch.update(ref, {
+      warehouseDispatchStatus: "dispatched",
+      warehouseDispatchedAt: serverTimestamp(),
+      warehouseDispatchedBy: input.operatorId ?? null,
+      outboundPartialOpen: false,
+      warehouseQcUnitType: input.qcUnitType,
+      warehouseQcCondition: "good",
+      warehouseQcPassedAt: serverTimestamp(),
+      warehouseQcPassedBy: input.operatorId ?? null,
+      warehousePackStockSnapshot: deleteField(),
+      // Create Invoice remains available until admin generates one.
+      invoiceStatus: "pending",
+      invoiceId: null,
+      invoiceNumber: null,
+      ...(stored &&
+      (input.setTrackingAtDispatch || input.allowDispatchWithoutTracking)
+        ? {
+            warehouseCourierTracking: stored,
+            warehousePackCourierVerifiedAt: serverTimestamp(),
+          }
+        : {}),
+      updatedAt: serverTimestamp(),
+    });
+  }
 
   const eventsRef = collection(db, WAREHOUSES, input.warehouseId, "movementEvents");
   batch.set(doc(eventsRef), {

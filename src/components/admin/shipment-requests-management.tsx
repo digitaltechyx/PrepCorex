@@ -62,6 +62,13 @@ import {
   shipmentRequestIsPrepOutbound,
 } from "@/lib/prep-outbound";
 import {
+  fulfillHeldOutboundLines,
+  outboundHasHeldLines,
+  outboundLineIsHeld,
+  outboundLineIsOpenRemaining,
+  outboundWaveIsIdle,
+} from "@/lib/outbound-partial-fulfill";
+import {
   addOutboundLineAtWarehouse,
   editOutboundLineAtWarehouse,
 } from "@/lib/warehouse-outbound-ops";
@@ -644,6 +651,8 @@ export function ShipmentRequestsManagement({
           warehousePickStatus: "ready",
           warehousePackStatus: "pending",
           shipments: resolvedShipments,
+          outboundPartialOpen: resolvedShipments.some((s) => Boolean((s as { warehouseLineHeld?: unknown }).warehouseLineHeld)),
+          outboundFulfillmentWave: 1,
           // Persist admin-selected ship date so dispatch / stock history use it (not the client's original request date).
           ...(shippingDate && !Number.isNaN(shippingDate.getTime())
             ? { date: Timestamp.fromDate(shippingDate) }
@@ -702,9 +711,11 @@ export function ShipmentRequestsManagement({
 
       toast({
         title: "Success",
-        description: alreadyReservedAtCreate
-          ? "Confirmed — complete pick & pack below or ship from inventory, then scan tracking to dispatch."
-          : "Confirmed — complete fulfillment below, then scan tracking to dispatch.",
+        description: resolvedShipments.some((s) => Boolean((s as { warehouseLineHeld?: unknown }).warehouseLineHeld))
+          ? "Confirmed — ship the current products now. Held products stay on this request for later."
+          : alreadyReservedAtCreate
+            ? "Confirmed — complete pick & pack below or ship from inventory, then scan tracking to dispatch."
+            : "Confirmed — complete fulfillment below, then scan tracking to dispatch.",
       });
       setSelectedRequest({
         ...request,
@@ -1867,10 +1878,37 @@ function ReviewShipmentDialog({
     canCorrectLines &&
     Boolean(requestId) &&
     request.status !== "confirmed";
+  const [heldLineIndexes, setHeldLineIndexes] = useState<number[]>(() =>
+    (request.shipments || [])
+      .map((shipment: any, index: number) => (outboundLineIsHeld(shipment as Record<string, unknown>) ? index : -1))
+      .filter((index: number) => index >= 0)
+  );
+  const [releasingHeld, setReleasingHeld] = useState(false);
+  const remainingOpenLines = (request.shipments || []).filter((shipment: any) =>
+    outboundLineIsOpenRemaining(shipment as Record<string, unknown>)
+  );
+  const canChooseWaveLines =
+    (!readOnly ||
+      (confirmedUndispatched &&
+        remainingOpenLines.length > 0 &&
+        outboundWaveIsIdle(request as unknown as Record<string, unknown>) &&
+        ((request.shipments || []).some((s: any) => s.warehouseLineShipped) ||
+          outboundHasHeldLines(request as unknown as Record<string, unknown>)))) &&
+    Boolean(requestId);
   const [lineEditIndex, setLineEditIndex] = useState<number | null>(null);
   const [lineEditQty, setLineEditQty] = useState("");
   const [lineEditPackOf, setLineEditPackOf] = useState("");
   const [lineEditUnitPrice, setLineEditUnitPrice] = useState("");
+
+  useEffect(() => {
+    setHeldLineIndexes(
+      (request.shipments || [])
+        .map((shipment: any, index: number) =>
+          outboundLineIsHeld(shipment as Record<string, unknown>) ? index : -1
+        )
+        .filter((index: number) => index >= 0)
+    );
+  }, [request.shipments]);
   const [lineCorrectReason, setLineCorrectReason] = useState("");
   const [lineCorrectSaving, setLineCorrectSaving] = useState(false);
   const [addProductId, setAddProductId] = useState("");
@@ -2700,7 +2738,21 @@ function ReviewShipmentDialog({
       }
     }
 
+    const shipNowCount = request.shipments.filter((shipment: any, index: number) => {
+      if (shipment.warehouseLineRemoved) return false;
+      return !heldLineIndexes.includes(index);
+    }).length;
+    if (shipNowCount < 1) {
+      toast({
+        variant: "destructive",
+        title: "Hold all products",
+        description: "Ship at least one product now, or cancel and leave the request pending.",
+      });
+      return;
+    }
+
     const missingSourceSelection = request.shipments.some((shipment: any, index: number) => {
+      if (heldLineIndexes.includes(index) || shipment.warehouseLineRemoved) return false;
       const product = inventory.find((item) => item.id === shipment.productId);
       if (!requiresSourceLocationSelection(product)) return false;
       return !shipFromLocationByIndex[index];
@@ -2714,9 +2766,10 @@ function ReviewShipmentDialog({
       return;
     }
 
-    const invalidSourceQty = alreadyReservedAtCreate
+      const invalidSourceQty = alreadyReservedAtCreate
       ? undefined
       : request.shipments.find((shipment: any, index: number) => {
+      if (heldLineIndexes.includes(index) || shipment.warehouseLineRemoved) return false;
       const product = inventory.find((item) => item.id === shipment.productId);
       if (!requiresSourceLocationSelection(product)) return false;
       const selectedLocationId = shipFromLocationByIndex[index];
@@ -2776,6 +2829,7 @@ function ReviewShipmentDialog({
           ...shipment,
           selectedAdditionalServices: keys,
           additionalServiceQuantities: qtyMap,
+          warehouseLineHeld: heldLineIndexes.includes(index),
         };
       }
     );
@@ -3133,6 +3187,68 @@ function ReviewShipmentDialog({
           {/* Shipment Items */}
           <div>
             <label className="text-sm font-medium mb-2 block">Products to Ship</label>
+            {canChooseWaveLines ? (
+              <p className="mb-3 text-xs text-muted-foreground">
+                Mark each remaining product Ship now or Hold for later. You can split a held group again on the next wave.
+              </p>
+            ) : null}
+            {outboundHasHeldLines(request as unknown as Record<string, unknown>) || heldLineIndexes.length > 0 ? (
+              <div className="mb-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+                {heldLineIndexes.length} product(s) held for later.
+                {confirmedUndispatched
+                  ? " Choose which remaining products ship on the next wave."
+                  : " Confirm will send only the products marked Ship now."}
+              </div>
+            ) : null}
+            {canChooseWaveLines && confirmedUndispatched && remainingOpenLines.length > 0 ? (
+              <div className="mb-3">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={releasingHeld}
+                  onClick={() => {
+                    if (!clientUserId || !requestId) return;
+                    const shipNowCount = (request.shipments || []).filter((shipment: any, index: number) => {
+                      if (!outboundLineIsOpenRemaining(shipment as Record<string, unknown>)) return false;
+                      return !heldLineIndexes.includes(index);
+                    }).length;
+                    if (shipNowCount < 1) {
+                      toast({
+                        title: "Ship at least one product",
+                        description: "Mark at least one remaining product as Ship now.",
+                        variant: "destructive",
+                      });
+                      return;
+                    }
+                    setReleasingHeld(true);
+                    void fulfillHeldOutboundLines({
+                      clientUserId,
+                      shipmentRequestId: requestId,
+                      heldLineIndexes,
+                    })
+                      .then(() => {
+                        toast({
+                          title: "Next shipment ready",
+                          description: "Pick, pack, and dispatch the products marked Ship now. Held products stay on this request.",
+                        });
+                        onRequestCorrected?.();
+                      })
+                      .catch((e) => {
+                        toast({
+                          title: "Could not start the next shipment",
+                          description: e instanceof Error ? e.message : "Unknown error",
+                          variant: "destructive",
+                        });
+                      })
+                      .finally(() => setReleasingHeld(false));
+                  }}
+                >
+                  {releasingHeld ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : null}
+                  Ship selected products
+                </Button>
+              </div>
+            ) : null}
             {request.shipmentType === "product" || !request.shipmentType ? (
               <div className="mb-3">
                 <BoxSuggestionCard
@@ -3357,6 +3473,12 @@ function ReviewShipmentDialog({
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
                         <p className="break-words text-base font-medium">{product?.productName || "Unknown Product"}</p>
+                        {heldLineIndexes.includes(index) ? (
+                          <Badge variant="secondary" className="mt-1">Held for later</Badge>
+                        ) : null}
+                        {shipment.warehouseLineShipped ? (
+                          <Badge variant="outline" className="mt-1 ml-1">Shipped</Badge>
+                        ) : null}
                         
                         {/* Product Details */}
                         <div className="mt-2 space-y-1">
@@ -3956,6 +4078,24 @@ function ReviewShipmentDialog({
                             <span>${shipmentTotal.toFixed(2)}</span>
                           </div>
                         )}
+                      </div>
+                    ) : null}
+                    {canChooseWaveLines &&
+                    !shipment.warehouseLineRemoved &&
+                    !shipment.warehouseLineShipped ? (
+                      <div className="mt-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={heldLineIndexes.includes(index) ? "default" : "outline"}
+                          onClick={() =>
+                            setHeldLineIndexes((prev) =>
+                              prev.includes(index) ? prev.filter((i) => i !== index) : [...prev, index]
+                            )
+                          }
+                        >
+                          {heldLineIndexes.includes(index) ? "Ship now" : "Hold for later"}
+                        </Button>
                       </div>
                     ) : null}
                     {showInlineProductCorrect && !isPrepLine ? (

@@ -34,6 +34,14 @@ import {
   reserveDeductibleRowsGroupedByProduct,
 } from "@/lib/outbound-reserve-core";
 import { formatOutboundPackLine } from "@/lib/warehouse-outbound-lines";
+import {
+  markActiveOutboundLinesShipped,
+  outboundActiveFulfillmentLines,
+  outboundDispatchLogId,
+  outboundHasHeldLines,
+  outboundLineIsActiveForFulfillment,
+  outboundShipmentsFromData,
+} from "@/lib/outbound-partial-fulfill";
 import type { InventoryItem } from "@/types";
 
 export type { StockRotationPolicy, ExpiryLotAllocation };
@@ -1362,7 +1370,13 @@ export async function applyClientInventoryOnDispatch(input: {
   shippingDate?: Date | null;
 }): Promise<ShopifyInventorySyncHint[]> {
   const requestRef = doc(db, `users/${input.clientUserId}/shipmentRequests`, input.shipmentRequestId);
-  const logRef = doc(db, `users/${input.clientUserId}/outboundDispatchLogs`, input.shipmentRequestId);
+  const requestPreview = await getDoc(requestRef);
+  if (!requestPreview.exists()) throw new Error("Order not found.");
+  const logRef = doc(
+    db,
+    `users/${input.clientUserId}/outboundDispatchLogs`,
+    outboundDispatchLogId(input.shipmentRequestId, requestPreview.data() as Record<string, unknown>)
+  );
   const shopifyHints: ShopifyInventorySyncHint[] = [];
   const oosInventoryIds: string[] = [];
 
@@ -1386,13 +1400,13 @@ export async function applyClientInventoryOnDispatch(input: {
       !alreadyReserved &&
       (defersClientInventoryDeduction(data) || data.clientInventoryDeductionTiming == null);
 
-    const shipments = Array.isArray(data.shipments)
-      ? (data.shipments as Array<Record<string, unknown>>)
-      : [];
+    const shipments = outboundShipmentsFromData(data);
     if (shipments.length === 0) throw new Error("Order has no line items.");
+    const activeLines = outboundActiveFulfillmentLines(data);
+    if (activeLines.length === 0) throw new Error("No products are ready to ship on this wave.");
 
     const inventoryReads = await Promise.all(
-      shipments.map(async (shipment, index) => {
+      activeLines.map(async ({ shipment, index }) => {
         const productId = String(shipment.productId ?? "").trim();
         if (!productId) throw new Error("Missing product on shipment line.");
         const inventoryRef = doc(db, `users/${input.clientUserId}/inventory`, productId);
@@ -1712,14 +1726,18 @@ export async function applyClientInventoryOnDispatch(input: {
 
     transaction.set(shippedRef, removeUndefined(shipmentDoc) as Record<string, unknown>);
 
+    const nextShipments = markActiveOutboundLinesShipped(
+      shipments.map((shipment, index) => {
+        const shippedRow = inventoryReads.find((row) => row.index === index);
+        return shippedRow ? { ...shipment, ...shippedRow.shipment } : shipment;
+      })
+    );
+    const remainingHeld = outboundHasHeldLines({ ...data, shipments: nextShipments });
+
     transaction.update(requestRef, {
-      ...(shouldDeductInventory
-        ? {
-            clientInventoryDeductedAt: dispatchedAt,
-            shipments: inventoryReads.map((row) => row.shipment),
-          }
-        : {}),
-      warehouseDispatchedClientSyncAt: dispatchedAt,
+      shipments: nextShipments,
+      ...(shouldDeductInventory ? { clientInventoryDeductedAt: dispatchedAt } : {}),
+      ...(remainingHeld ? {} : { warehouseDispatchedClientSyncAt: dispatchedAt }),
       invoiceStatus: "pending",
       invoiceId: null,
       invoiceNumber: null,

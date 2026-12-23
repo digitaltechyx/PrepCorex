@@ -1646,6 +1646,10 @@ export interface ShipmentRequest {
   warehousePackCourierVerifiedAt?: { seconds: number; nanoseconds: number } | string;
   /** Dispatch handoff after carrier pickup scan. */
   warehouseDispatchStatus?: "ready" | "dispatched";
+  /** True while leftover held lines remain after a partial dispatch. */
+  outboundPartialOpen?: boolean;
+  /** 1-based fulfillment wave; increments after each partial dispatch. */
+  outboundFulfillmentWave?: number;
   warehouseDispatchedAt?: { seconds: number; nanoseconds: number } | string;
   warehouseDispatchedBy?: string | null;
   /** Set when dispatch creates the client `shipped` record and inventory sync. */

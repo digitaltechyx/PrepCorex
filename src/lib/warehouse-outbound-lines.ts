@@ -1,5 +1,6 @@
 import { collection, getDocs } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import { outboundLineIsActiveForFulfillment } from "@/lib/outbound-partial-fulfill";
 import type { OutboundPickLine } from "@/lib/warehouse-pick";
 
 export type ClientProductMap = Map<string, { sku: string; productName: string }>;
@@ -215,7 +216,7 @@ export function buildOrderLinesFromRequestData(
     : [];
   const lines: OutboundPickLine[] = [];
   for (const shipment of shipments) {
-    if (Boolean(shipment.warehouseLineRemoved)) continue;
+    if (!outboundLineIsActiveForFulfillment(shipment)) continue;
     const productId = String(shipment.productId ?? "").trim();
     const inboundId = String(shipment.sourceInventoryRequestId ?? "").trim();
     const isPrep = Boolean(inboundId) || productId.startsWith("prep:");
