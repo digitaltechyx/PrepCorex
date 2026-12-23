@@ -55,7 +55,12 @@ import { db } from "@/lib/firebase";
 import { doc, updateDoc, collection, Timestamp, runTransaction, addDoc, getDoc, getDocs } from "firebase/firestore";
 import { getCommittedOutboundUnits, restoreClientInventoryForOutboundRequest, backfillClientInventoryReserveForOpenOutbounds, isOpenOutboundEligibleForReserveBackfill } from "@/lib/client-inventory-outbound-sync";
 import { isIntegrationInventorySource } from "@/lib/integration-inventory-sources";
-import { resolvePrepOutboundShipmentsForConfirm, shipmentRequestIsPrepOutbound } from "@/lib/prep-outbound";
+import {
+  findInventoryItemForPrepLine,
+  isPrepOutboundProductId,
+  resolvePrepOutboundShipmentsForConfirm,
+  shipmentRequestIsPrepOutbound,
+} from "@/lib/prep-outbound";
 import {
   addOutboundLineAtWarehouse,
   editOutboundLineAtWarehouse,
@@ -2432,15 +2437,6 @@ function ReviewShipmentDialog({
     }
     const shipment = request.shipments[index] as any;
     if (!shipment || shipment.warehouseLineRemoved) return;
-    const productId = String(shipment.productId ?? "");
-    if (productId.startsWith("prep:") || String(shipment.sourceInventoryRequestId ?? "").trim()) {
-      toast({
-        title: "Prep line",
-        description: "Prep-only lines cannot be edited here.",
-        variant: "destructive",
-      });
-      return;
-    }
 
     const boxQty = remove ? 0 : Math.max(0, Math.floor(Number(lineEditQty) || 0));
     const packOf = remove
@@ -2459,6 +2455,21 @@ function ReviewShipmentDialog({
 
     setLineCorrectSaving(true);
     try {
+      let productId = String(shipment.productId ?? "");
+      if (!productId || isPrepOutboundProductId(productId)) {
+        const matched =
+          findInventoryItemForPrepLine(inventory, shipment as Record<string, unknown>) ||
+          findInventoryItemForPrepLine(firestorePrepcorexInventory, shipment as Record<string, unknown>);
+        if (!matched?.id) {
+          throw new Error("This line is not linked to warehouse inventory yet, so qty/price cannot be edited.");
+        }
+        productId = matched.id;
+        const nextShipments = [...request.shipments];
+        nextShipments[index] = { ...shipment, productId };
+        await updateDoc(doc(db, `users/${clientUserId}/shipmentRequests`, requestId), {
+          shipments: nextShipments,
+        });
+      }
       await editOutboundLineAtWarehouse({
         clientUserId,
         shipmentRequestId: requestId,
@@ -3160,10 +3171,17 @@ function ReviewShipmentDialog({
               ) : null}
               {request.shipments.map((shipment: any, index: number) => {
                 if (shipment.warehouseLineRemoved) return null;
-                const product = inventory.find(item => item.id === shipment.productId);
+                const product =
+                  inventory.find(item => item.id === shipment.productId) ||
+                  findInventoryItemForPrepLine(inventory, shipment as Record<string, unknown>) ||
+                  (findInventoryItemForPrepLine(
+                    firestorePrepcorexInventory,
+                    shipment as Record<string, unknown>
+                  ) as InventoryItem | undefined);
                 const isPrepLine =
-                  Boolean(String(shipment.sourceInventoryRequestId ?? "").trim()) ||
-                  String(shipment.productId ?? "").startsWith("prep:");
+                  !product &&
+                  (Boolean(String(shipment.sourceInventoryRequestId ?? "").trim()) ||
+                    String(shipment.productId ?? "").startsWith("prep:"));
                 const effectivePackOf = isCustomProduct
                   ? (customProductPricing[index]?.packOf || shipment.packOf || 1)
                   : shipment.packOf;

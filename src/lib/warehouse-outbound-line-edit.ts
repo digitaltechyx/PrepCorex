@@ -55,9 +55,7 @@ function dispatchStatusFromRequest(data: Record<string, unknown>): string {
 
 function shipmentLineIsPrepOnly(shipment: Record<string, unknown>): boolean {
   const productId = String(shipment.productId ?? "").trim();
-  const inboundId = String(shipment.sourceInventoryRequestId ?? "").trim();
-  if (inboundId) return true;
-  return productId.startsWith("prep:");
+  return !productId || productId.startsWith("prep:");
 }
 
 async function clearPackStateAfterLineEdit(

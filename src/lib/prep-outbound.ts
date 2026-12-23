@@ -143,20 +143,111 @@ export async function getCommittedPrepUnitsAgainstInbound(
   return committed;
 }
 
+function uniqueInventoryId(ids: string[]): string | null {
+  const unique = [...new Set(ids.filter(Boolean))];
+  return unique.length === 1 ? unique[0]! : null;
+}
+
+export function findInventoryItemForPrepLine<T extends { id: string; sku?: string | null; productName?: string | null }>(
+  inventory: T[],
+  shipment: Record<string, unknown>
+): T | undefined {
+  const productId = String(shipment.productId ?? "").trim();
+  if (productId && !isPrepOutboundProductId(productId)) {
+    const byId = inventory.find((item) => item.id === productId);
+    if (byId) return byId;
+  }
+
+  const sku = String(shipment.sku ?? "").trim().toLowerCase();
+  if (sku) {
+    const skuHits = inventory.filter((item) => String(item.sku ?? "").trim().toLowerCase() === sku);
+    if (skuHits.length === 1) return skuHits[0];
+  }
+
+  const name = String(shipment.productName ?? "").trim().toLowerCase();
+  if (name) {
+    const nameHits = inventory.filter(
+      (item) => String(item.productName ?? "").trim().toLowerCase() === name
+    );
+    if (nameHits.length === 1) return nameHits[0];
+  }
+  return undefined;
+}
+
+type ClientInventoryRow = { id: string; data: Record<string, unknown> };
+
+async function loadClientInventoryRows(clientUserId: string): Promise<ClientInventoryRow[]> {
+  const invSnap = await getDocs(collection(db, `users/${clientUserId}/inventory`));
+  return invSnap.docs.map((d) => ({ id: d.id, data: d.data() as Record<string, unknown> }));
+}
+
+function matchInventoryIdFromRows(
+  rows: ClientInventoryRow[],
+  inboundRequestId: string,
+  skus: string[],
+  names: string[]
+): string | null {
+  const bySource = rows
+    .filter((row) => {
+      const source = String(row.data.sourceRequestId ?? row.data.requestId ?? "").trim();
+      return source === inboundRequestId;
+    })
+    .map((row) => row.id);
+  const sourceId = uniqueInventoryId(bySource);
+  if (sourceId) return sourceId;
+
+  for (const sku of skus) {
+    if (!sku) continue;
+    const skuId = uniqueInventoryId(
+      rows
+        .filter((row) => String(row.data.sku ?? "").trim().toLowerCase() === sku)
+        .map((row) => row.id)
+    );
+    if (skuId) return skuId;
+  }
+
+  for (const name of names) {
+    if (!name) continue;
+    const nameId = uniqueInventoryId(
+      rows
+        .filter((row) => String(row.data.productName ?? "").trim().toLowerCase() === name)
+        .map((row) => row.id)
+    );
+    if (nameId) return nameId;
+  }
+
+  return null;
+}
+
 async function findInventoryIdForInbound(
   clientUserId: string,
   inbound: InventoryRequest & { id?: string },
-  inboundRequestId: string
+  inboundRequestId: string,
+  shipment: Record<string, unknown>,
+  inventoryRows: { current: ClientInventoryRow[] | null }
 ): Promise<string | null> {
   const restockId = String(inbound.productId ?? "").trim();
-  if (restockId) return restockId;
-
-  const invSnap = await getDocs(collection(db, `users/${clientUserId}/inventory`));
-  for (const d of invSnap.docs) {
-    const source = String(d.data().sourceRequestId ?? "").trim();
-    if (source === inboundRequestId) return d.id;
+  if (restockId) {
+    const restockSnap = await getDoc(doc(db, `users/${clientUserId}/inventory`, restockId));
+    if (restockSnap.exists()) return restockId;
   }
-  return null;
+
+  if (!inventoryRows.current) {
+    inventoryRows.current = await loadClientInventoryRows(clientUserId);
+  }
+
+  return matchInventoryIdFromRows(
+    inventoryRows.current,
+    inboundRequestId,
+    [
+      String(inbound.sku ?? "").trim().toLowerCase(),
+      String(shipment.sku ?? "").trim().toLowerCase(),
+    ],
+    [
+      String(inbound.productName ?? "").trim().toLowerCase(),
+      String(shipment.productName ?? "").trim().toLowerCase(),
+    ]
+  );
 }
 
 /**
@@ -173,6 +264,7 @@ export async function resolvePrepOutboundShipmentsForConfirm(input: {
   if (shipments.length === 0) return [];
 
   const resolved: Array<Record<string, unknown>> = [];
+  const inventoryRows: { current: ClientInventoryRow[] | null } = { current: null };
 
   for (let index = 0; index < shipments.length; index += 1) {
     const shipment = { ...shipments[index]! };
@@ -202,8 +294,19 @@ export async function resolvePrepOutboundShipmentsForConfirm(input: {
     }
 
     let productId = String(shipment.productId ?? "").trim();
+    if (productId && !isPrepOutboundProductId(productId)) {
+      const existingSnap = await getDoc(doc(db, `users/${input.clientUserId}/inventory`, productId));
+      if (!existingSnap.exists()) productId = "";
+    }
     if (!productId || isPrepOutboundProductId(productId)) {
-      productId = (await findInventoryIdForInbound(input.clientUserId, inbound, inboundId)) || "";
+      productId =
+        (await findInventoryIdForInbound(
+          input.clientUserId,
+          inbound,
+          inboundId,
+          shipment,
+          inventoryRows
+        )) || "";
     }
     if (!productId) {
       throw new Error(
