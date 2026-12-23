@@ -6,7 +6,7 @@ import {
   assertCanManageClientDelegates,
   serializeDelegate,
 } from "@/lib/client-delegate-server";
-import { sanitizeDelegateFeatures } from "@/lib/client-delegate";
+import { normalizeTeamAccessLimit, sanitizeDelegateFeatures } from "@/lib/client-delegate";
 import { hasFeature } from "@/lib/permissions";
 import { MASTER_ORGANIZATION_ID } from "@/lib/organization-constants";
 
@@ -43,6 +43,9 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       ownerUid: access.ownerUid,
       delegates,
+      teamAccessLimit: normalizeTeamAccessLimit(access.owner.teamAccessLimit),
+      usedCount: delegates.length,
+      canSetLimit: access.isAdmin,
     });
   } catch (error) {
     console.error("[GET /api/client-delegates]", error);
@@ -89,6 +92,24 @@ export async function POST(request: NextRequest) {
   }
   if (features.length === 0) {
     return NextResponse.json({ error: "Select at least one feature." }, { status: 400 });
+  }
+
+  const limit = normalizeTeamAccessLimit(access.owner.teamAccessLimit);
+  if (limit != null) {
+    const existing = await adminDb()
+      .collection("users")
+      .where("clientAccountOwnerUid", "==", access.ownerUid)
+      .get();
+    const used = existing.docs.filter((docSnap: { data: () => Record<string, unknown> }) => {
+      const status = String(docSnap.data()?.status || "approved");
+      return status !== "deleted";
+    }).length;
+    if (used >= limit) {
+      return NextResponse.json(
+        { error: `This client can have only ${limit} team login${limit === 1 ? "" : "s"}.` },
+        { status: 403 }
+      );
+    }
   }
 
   let createdUid = "";
@@ -151,4 +172,37 @@ export async function POST(request: NextRequest) {
     console.error("[POST /api/client-delegates]", error);
     return NextResponse.json({ error: message }, { status });
   }
+}
+
+export async function PATCH(request: NextRequest) {
+  const decoded = await verifyBearerToken(request);
+  if (!decoded?.uid) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const body = await request.json().catch(() => ({}));
+  const ownerUid = ownerUidFromRequest(request, decoded.uid, body.ownerUid);
+  const access = await assertCanManageClientDelegates(decoded.uid, ownerUid);
+  if (!access.ok) {
+    return NextResponse.json({ error: access.error }, { status: access.status });
+  }
+  if (!access.isAdmin) {
+    return NextResponse.json({ error: "Only admin can set the team access limit." }, { status: 403 });
+  }
+
+  const raw = body.teamAccessLimit;
+  const teamAccessLimit =
+    raw == null || raw === "" ? null : normalizeTeamAccessLimit(raw);
+  if (raw != null && raw !== "" && teamAccessLimit == null) {
+    return NextResponse.json({ error: "Enter a limit from 1 to 50, or leave it empty." }, { status: 400 });
+  }
+
+  await adminDb().collection("users").doc(access.ownerUid).set(
+    {
+      teamAccessLimit,
+      updatedAt: FieldValue.serverTimestamp(),
+    },
+    { merge: true }
+  );
+  return NextResponse.json({ success: true, teamAccessLimit });
 }

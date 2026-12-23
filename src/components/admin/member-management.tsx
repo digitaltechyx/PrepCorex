@@ -833,6 +833,7 @@ export function MemberManagement({
                           title="Team access"
                           description="Create a separate login for someone who can work in this client account."
                           allowCreate={hasFeature(user, "team_access")}
+                          allowSetLimit
                         />
                       ) : null}
                     </div>

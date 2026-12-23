@@ -127,13 +127,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           });
           return;
         }
-        try {
-          const ownerSnap = await getDoc(doc(db, "users", ownerUid));
-          if (!ownerSnap.exists()) {
-            setUserProfile(null);
-            return;
-          }
-          const owner = buildProfile(ownerSnap.data() as Record<string, unknown>);
+        const applyOwnerOverlay = (ownerRaw: Record<string, unknown>) => {
+          const owner = buildProfile(ownerRaw);
           const ownerStatus = String(owner.status || "approved");
           setUserProfile({
             ...owner,
@@ -153,9 +148,30 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
                 ? (actorStatus as UserProfile["status"])
                 : ((ownerStatus || "approved") as UserProfile["status"]),
           });
+        };
+
+        try {
+          const ownerSnap = await getDoc(doc(db, "users", ownerUid));
+          if (!ownerSnap.exists()) {
+            setUserProfile(null);
+            return;
+          }
+          applyOwnerOverlay(ownerSnap.data() as Record<string, unknown>);
         } catch (ownerErr) {
-          console.error("Could not load client account for delegated login:", ownerErr);
-          setUserProfile(null);
+          try {
+            const token = await user.getIdToken();
+            const res = await fetch("/api/account/delegate-owner", {
+              headers: { Authorization: `Bearer ${token}` },
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data?.profile || typeof data.profile !== "object") {
+              throw new Error(typeof data?.error === "string" ? data.error : "Owner profile unavailable");
+            }
+            applyOwnerOverlay(data.profile as Record<string, unknown>);
+          } catch (fallbackErr) {
+            console.error("Could not load client account for delegated login:", ownerErr, fallbackErr);
+            setUserProfile(null);
+          }
         }
       };
 

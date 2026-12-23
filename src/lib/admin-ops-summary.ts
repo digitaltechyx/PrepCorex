@@ -18,9 +18,13 @@ import {
   LABEL_API_FEE_PAYMENT_COLLECTION,
   LABEL_WALLET_TOPUP_COLLECTION,
 } from "@/lib/label-billing";
+import { collectSummaryInvoices, markSummaryInvoicesCounted } from "@/lib/admin-ops-summary-invoices";
+import { fetchHostingerEmailsInWindow } from "@/lib/hostinger-inbox";
 import type {
   AdminOpsSummaryClientRow,
   AdminOpsSummaryDoc,
+  AdminOpsSummaryEmailRow,
+  AdminOpsSummaryInvoiceRow,
   AdminOpsSummarySlotHour,
   AdminOpsSummaryState,
   AdminOpsSummaryTypeRow,
@@ -55,6 +59,7 @@ const TYPE_ORDER: Array<{ key: string; label: string }> = [
   { key: "label_refund", label: "Label refund requests" },
   { key: "label_wallet", label: "Label wallet top-ups" },
   { key: "label_api_fee", label: "Label API fee payments" },
+  { key: "document", label: "Document requests" },
   { key: "shopify", label: "Shopify orders" },
   { key: "ebay", label: "eBay orders" },
   { key: "amazon", label: "Amazon orders" },
@@ -281,6 +286,7 @@ function summaryEmailTo(): string {
 }
 
 const PENDING_STATUSES = ["pending", "Pending"];
+const OUTBOUND_PENDING_STATUSES = ["pending", "Pending", "awaiting_label_upload", "Awaiting Label Upload"];
 const INVENTORY_PENDING_STATUSES = [
   "pending",
   "Pending",
@@ -457,6 +463,7 @@ async function collectHits(
 ): Promise<RequestHit[]> {
   const [
     inventoryRequests,
+    inboundBatches,
     shipmentRequests,
     productReturns,
     disposeBatches,
@@ -466,9 +473,11 @@ async function collectHits(
     labelRefunds,
     labelWallets,
     labelApiFees,
+    documentRequests,
   ] = await Promise.all([
     loadPendingGroup(db, "inventoryRequests", INVENTORY_PENDING_STATUSES),
-    loadPendingGroup(db, "shipmentRequests", PENDING_STATUSES),
+    loadPendingGroup(db, "inboundBatches", BATCH_PENDING_STATUSES),
+    loadPendingGroup(db, "shipmentRequests", OUTBOUND_PENDING_STATUSES),
     loadPendingGroup(db, "productReturns", PENDING_STATUSES),
     loadPendingGroup(db, "disposeBatches", BATCH_PENDING_STATUSES),
     loadPendingGroup(db, "disposeRequests", PENDING_STATUSES),
@@ -477,6 +486,7 @@ async function collectHits(
     loadPendingGroup(db, LABEL_REFUND_REQUESTS_COLLECTION, PENDING_STATUSES),
     loadPendingGroup(db, LABEL_WALLET_TOPUP_COLLECTION, PENDING_STATUSES),
     loadPendingGroup(db, LABEL_API_FEE_PAYMENT_COLLECTION, PENDING_STATUSES),
+    loadPendingGroup(db, "documentRequests", PENDING_STATUSES),
   ]);
 
   const hits: RequestHit[] = [];
@@ -485,7 +495,19 @@ async function collectHits(
     hits.push({ typeKey, userId, atMs });
   };
 
+  const countedInboundBatchIds = new Set<string>();
+  for (const row of inboundBatches) {
+    const before = hits.length;
+    push(
+      "inbound",
+      uidFromPath(row.path),
+      requestTime(row.data, ["requestedAt", "createdAt", "addDate"])
+    );
+    if (hits.length > before) countedInboundBatchIds.add(row.id);
+  }
   for (const row of inventoryRequests) {
+    const batchId = String(row.data.batchId || "").trim();
+    if (batchId && countedInboundBatchIds.has(batchId)) continue;
     push(
       "inbound",
       uidFromPath(row.path),
@@ -548,6 +570,13 @@ async function collectHits(
   for (const row of labelApiFees) {
     push(
       "label_api_fee",
+      uidFromPath(row.path) || String(row.data.userId || "").trim(),
+      requestTime(row.data, ["requestedAt", "createdAt"])
+    );
+  }
+  for (const row of documentRequests) {
+    push(
+      "document",
       uidFromPath(row.path) || String(row.data.userId || "").trim(),
       requestTime(row.data, ["requestedAt", "createdAt"])
     );
@@ -638,6 +667,16 @@ function groupHits(
   return { totalRequests, types };
 }
 
+function invoiceReasonLabel(reason: AdminOpsSummaryInvoiceRow["reason"]): string {
+  if (reason === "due") return "Due in this window";
+  if (reason === "unpaid_2_months") return "Unpaid for 2 months";
+  return "Unpaid";
+}
+
+function formatMoney(amount: number): string {
+  return `$${(Number(amount) || 0).toFixed(2)}`;
+}
+
 function escapeHtml(value: string): string {
   return value
     .replace(/&/g, "&amp;")
@@ -651,6 +690,8 @@ export function buildAdminOpsSummaryEmail(summary: AdminOpsSummaryDoc): {
   text: string;
   html: string;
 } {
+  const invoices = summary.invoices || [];
+  const emails = summary.emails || [];
   const subject = `PrepCorex work summary · ${summary.dayLabel} · ${summary.slotLabel}`;
   const textLines = [
     `PrepCorex work summary`,
@@ -669,7 +710,22 @@ export function buildAdminOpsSummaryEmail(summary: AdminOpsSummaryDoc): {
     }
     textLines.push("");
   }
-  textLines.push("Open the admin dashboard to review the full summary log.", "", "— PrepCorex");
+  textLines.push(invoices.length === 0 ? "Invoices: none in this window." : `Invoices: ${invoices.length}`);
+  for (const invoice of invoices) {
+    textLines.push(
+      `  ${invoice.clientName} · ${invoice.invoiceNumber} · ${invoiceReasonLabel(invoice.reason)} · ${formatMoney(invoice.amount)}${invoice.dueDate ? ` · due ${invoice.dueDate}` : ""}`
+    );
+  }
+  textLines.push("");
+  if (summary.emailFetchError) {
+    textLines.push(`Emails: ${summary.emailFetchError}`);
+  } else {
+    textLines.push(emails.length === 0 ? "Emails: none in this window." : `Emails: ${emails.length}`);
+    for (const email of emails) {
+      textLines.push(`  ${email.name} · ${email.subject}`);
+    }
+  }
+  textLines.push("", "Open the admin dashboard to review the full summary log.", "", "— PrepCorex");
 
   const typeHtml =
     summary.types.length === 0
@@ -711,6 +767,45 @@ export function buildAdminOpsSummaryEmail(summary: AdminOpsSummaryDoc): {
           <p style="margin:0 0 18px;font-size:14px;color:#475569;">${escapeHtml(summary.slotLabel)} · ${escapeHtml(summary.windowLabel)}</p>
           <p style="margin:0 0 18px;font-size:15px;"><strong>${summary.totalRequests}</strong> new request${summary.totalRequests === 1 ? "" : "s"} in this window.</p>
           ${typeHtml}
+          <div style="margin:0 0 16px;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
+            <div style="padding:12px 16px;background:#f8fafc;display:flex;justify-content:space-between;">
+              <strong style="font-size:14px;color:#0f172a;">Invoices</strong>
+              <strong style="font-size:14px;color:#0f172a;">${invoices.length}</strong>
+            </div>
+            ${
+              invoices.length === 0
+                ? `<p style="margin:0;padding:12px 16px;font-size:14px;color:#475569;">No invoices to report in this window.</p>`
+                : `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:0 16px 8px;">${invoices
+                    .map(
+                      (invoice) => `
+                <tr>
+                  <td style="padding:8px 0;border-top:1px solid #e2e8f0;font-size:14px;color:#0f172a;">${escapeHtml(invoice.clientName)} · ${escapeHtml(invoice.invoiceNumber)}<br /><span style="font-size:12px;color:#64748b;">${escapeHtml(invoiceReasonLabel(invoice.reason))}${invoice.dueDate ? ` · due ${escapeHtml(invoice.dueDate)}` : ""}</span></td>
+                  <td style="padding:8px 0;border-top:1px solid #e2e8f0;font-size:14px;font-weight:600;color:#0f172a;text-align:right;">${escapeHtml(formatMoney(invoice.amount))}</td>
+                </tr>`
+                    )
+                    .join("")}</table>`
+            }
+          </div>
+          <div style="margin:0 0 16px;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
+            <div style="padding:12px 16px;background:#f8fafc;display:flex;justify-content:space-between;">
+              <strong style="font-size:14px;color:#0f172a;">Emails</strong>
+              <strong style="font-size:14px;color:#0f172a;">${emails.length}</strong>
+            </div>
+            ${
+              summary.emailFetchError
+                ? `<p style="margin:0;padding:12px 16px;font-size:14px;color:#475569;">${escapeHtml(summary.emailFetchError)}</p>`
+                : emails.length === 0
+                  ? `<p style="margin:0;padding:12px 16px;font-size:14px;color:#475569;">No emails in this window.</p>`
+                  : `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:0 16px 8px;">${emails
+                      .map(
+                        (email) => `
+                <tr>
+                  <td style="padding:8px 0;border-top:1px solid #e2e8f0;font-size:14px;color:#0f172a;">${escapeHtml(email.name)}<br /><span style="font-size:12px;color:#64748b;">${escapeHtml(email.subject)}</span></td>
+                </tr>`
+                      )
+                      .join("")}</table>`
+            }
+          </div>
           <p style="margin:20px 0 0;font-size:12px;color:#64748b;">This briefing covers only the work that arrived in this window.</p>
         </td></tr>
       </table>
@@ -735,6 +830,9 @@ function docToSummary(id: string, data: Record<string, unknown>): AdminOpsSummar
     generatedAtMs: toMs(data.generatedAt) || Number(data.generatedAtMs) || 0,
     totalRequests: Number(data.totalRequests) || 0,
     types: Array.isArray(data.types) ? (data.types as AdminOpsSummaryTypeRow[]) : [],
+    invoices: Array.isArray(data.invoices) ? (data.invoices as AdminOpsSummaryInvoiceRow[]) : [],
+    emails: Array.isArray(data.emails) ? (data.emails as AdminOpsSummaryEmailRow[]) : [],
+    emailFetchError: data.emailFetchError != null ? String(data.emailFetchError) : null,
     emailTo: String(data.emailTo || ""),
     emailSentAtMs: data.emailSentAtMs != null ? Number(data.emailSentAtMs) : toMs(data.emailSentAt) || null,
     emailError: data.emailError != null ? String(data.emailError) : null,
@@ -759,10 +857,14 @@ export async function generateAdminOpsSummarySlot(
   }
 
   const window = windowForSlot(slot.year, slot.month, slot.day, slot.hour);
-  const hits = await collectHits(db, window.startMs, window.endMs);
+  const [hits, invoiceRows, inbox] = await Promise.all([
+    collectHits(db, window.startMs, window.endMs),
+    collectSummaryInvoices(db, window.startMs, window.endMs, new Map()),
+    fetchHostingerEmailsInWindow(window.startMs, window.endMs),
+  ]);
   const names = await clientNames(
     db,
-    hits.map((h) => h.userId)
+    hits.map((h) => h.userId).concat(invoiceRows.map((row) => row.userId))
   );
   const grouped = groupHits(hits, names);
   const emailTo = summaryEmailTo();
@@ -778,6 +880,17 @@ export async function generateAdminOpsSummarySlot(
     generatedAtMs: Date.now(),
     totalRequests: grouped.totalRequests,
     types: grouped.types,
+    invoices: invoiceRows.map((row) => ({
+      id: row.id,
+      userId: row.userId,
+      clientName: names.get(row.userId) || row.clientName,
+      invoiceNumber: row.invoiceNumber,
+      dueDate: row.dueDate,
+      amount: row.amount,
+      reason: row.reason,
+    })),
+    emails: inbox.emails,
+    emailFetchError: inbox.error,
     emailTo,
     emailSentAtMs: null,
     emailError: null,
@@ -794,6 +907,12 @@ export async function generateAdminOpsSummarySlot(
       return docToSummary(raced.id, (raced.data() || {}) as Record<string, unknown>);
     }
     throw new Error("Could not save work summary");
+  }
+
+  try {
+    await markSummaryInvoicesCounted(db, slot.slotId, invoiceRows);
+  } catch (err) {
+    console.error("[admin-ops-summary] invoice count mark failed", slot.slotId, err);
   }
 
   try {

@@ -15,6 +15,24 @@ export type AdminOpsSummaryTypeRow = {
   clients: AdminOpsSummaryClientRow[];
 };
 
+export type AdminOpsSummaryInvoiceReason = "due" | "unpaid" | "unpaid_2_months";
+
+export type AdminOpsSummaryInvoiceRow = {
+  id: string;
+  userId: string;
+  clientName: string;
+  invoiceNumber: string;
+  dueDate: string | null;
+  amount: number;
+  reason: AdminOpsSummaryInvoiceReason;
+};
+
+export type AdminOpsSummaryEmailRow = {
+  name: string;
+  subject: string;
+  atMs: number;
+};
+
 export type AdminOpsSummaryDoc = {
   slotId: string;
   slotHour: AdminOpsSummarySlotHour;
@@ -27,6 +45,9 @@ export type AdminOpsSummaryDoc = {
   generatedAtMs: number;
   totalRequests: number;
   types: AdminOpsSummaryTypeRow[];
+  invoices: AdminOpsSummaryInvoiceRow[];
+  emails: AdminOpsSummaryEmailRow[];
+  emailFetchError: string | null;
   emailTo: string;
   emailSentAtMs: number | null;
   emailError: string | null;

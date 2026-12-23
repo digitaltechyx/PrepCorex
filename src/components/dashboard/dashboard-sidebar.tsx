@@ -44,6 +44,7 @@ import {
   ChevronDown,
   ClipboardList,
   MoreHorizontal,
+  Video,
   Shield,
   ShieldAlert,
   XCircle,
@@ -109,6 +110,7 @@ const SHOW_MORE_MENU_ROOT = "/__show_more_menu__";
 const SHOW_MORE_CHILD_PATHS = [
   "/dashboard/reports",
   "/dashboard/documents",
+  "/dashboard/training-videos",
   "/dashboard/integrations",
   "/dashboard/team-access",
 ];
@@ -605,6 +607,14 @@ export function DashboardSidebar() {
       requiredFeature: "client_documents" as const,
     },
     {
+      title: "Training Videos",
+      url: "/dashboard/training-videos",
+      icon: Video,
+      color: "text-rose-600",
+      badge: null,
+      requiredRole: "user" as const,
+    },
+    {
       title: "Integrations",
       url: "/dashboard/integrations",
       icon: Plug,
@@ -649,6 +659,9 @@ export function DashboardSidebar() {
         }
         if (item.url === "/dashboard/team-access") {
           return !isClientDelegateProfile(userProfile) && hasFeature(userProfile, "team_access");
+        }
+        if (item.url === "/dashboard/training-videos") {
+          return Boolean(userProfile?.hasTrainingVideos);
         }
         if (item.requiredFeature) {
           return isClientNavFeatureVisible(userProfile, item.requiredFeature);

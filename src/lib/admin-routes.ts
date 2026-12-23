@@ -22,6 +22,7 @@ const ADMIN_PATH_FEATURE_MAP: {
   { path: "/admin/dashboard/invoices", feature: "manage_invoices", exact: true },
   { path: "/admin/dashboard/pricing", feature: "manage_pricing", exact: true },
   { path: "/admin/dashboard/documents", feature: "manage_documents", exact: true },
+  { path: "/admin/dashboard/training-videos", feature: "admin_dashboard", exact: true },
   { path: "/admin/dashboard/users", feature: "manage_users", exact: true },
   { path: "/admin/dashboard/reports", feature: "admin_dashboard", exact: true },
   { path: "/admin/dashboard/quotes", feature: "manage_quotes", exact: true },

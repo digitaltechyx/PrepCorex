@@ -13,7 +13,11 @@ import {
 import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import type { AdminOpsSummaryDoc, AdminOpsSummaryTypeRow } from "@/lib/admin-ops-summary-types";
+import type {
+  AdminOpsSummaryDoc,
+  AdminOpsSummaryInvoiceRow,
+  AdminOpsSummaryTypeRow,
+} from "@/lib/admin-ops-summary-types";
 
 type SummaryResponse = {
   summaries: AdminOpsSummaryDoc[];
@@ -40,7 +44,14 @@ const TYPE_TONE: Record<string, string> = {
   veeqo: "bg-teal-50 text-teal-900 border-teal-100",
   woocommerce: "bg-purple-50 text-purple-900 border-purple-100",
   etsy: "bg-rose-50 text-rose-900 border-rose-100",
+  document: "bg-stone-50 text-stone-800 border-stone-200",
 };
+
+function invoiceReasonLabel(reason: AdminOpsSummaryInvoiceRow["reason"]) {
+  if (reason === "due") return "Due in this window";
+  if (reason === "unpaid_2_months") return "Unpaid for 2 months";
+  return "Unpaid";
+}
 
 function groupByDay(summaries: AdminOpsSummaryDoc[]) {
   const days: Array<{ dayKey: string; dayLabel: string; items: AdminOpsSummaryDoc[] }> = [];
@@ -214,7 +225,7 @@ export function AdminOpsSummaryPanel() {
                 </p>
                 <h2 className="text-lg font-semibold text-slate-900">Work summary</h2>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  New requests and marketplace orders at 6:00 AM, 12:00 PM, and 4:00 PM
+                  Requests, invoices, and emails at 6:00 AM, 12:00 PM, and 4:00 PM
                 </p>
               </div>
               <Button type="button" variant="ghost" size="icon" onClick={closePanel} aria-label="Close">
@@ -297,6 +308,60 @@ export function AdminOpsSummaryPanel() {
                             ))}
                           </div>
                         )}
+                        <div className="mt-3 rounded-xl border border-indigo-100 bg-indigo-50 p-3 text-indigo-950">
+                          <div className="flex items-center justify-between gap-3">
+                            <p className="text-sm font-semibold">Invoices</p>
+                            <span className="rounded-full bg-white/80 px-2 py-0.5 text-xs font-semibold">
+                              {(summary.invoices || []).length}
+                            </span>
+                          </div>
+                          {(summary.invoices || []).length === 0 ? (
+                            <p className="mt-2 text-sm text-indigo-800/80">No invoices to report in this window.</p>
+                          ) : (
+                            <ul className="mt-2 space-y-2">
+                              {(summary.invoices || []).map((invoice) => (
+                                <li key={invoice.id} className="text-sm">
+                                  <div className="flex items-start justify-between gap-3">
+                                    <span className="min-w-0">
+                                      <span className="block truncate font-medium">
+                                        {invoice.clientName} · {invoice.invoiceNumber}
+                                      </span>
+                                      <span className="block text-xs text-indigo-800/80">
+                                        {invoiceReasonLabel(invoice.reason)}
+                                        {invoice.dueDate ? ` · due ${invoice.dueDate}` : ""}
+                                      </span>
+                                    </span>
+                                    <span className="shrink-0 font-medium">
+                                      ${(Number(invoice.amount) || 0).toFixed(2)}
+                                    </span>
+                                  </div>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                        <div className="mt-3 rounded-xl border border-slate-200 bg-white p-3 text-slate-800">
+                          <div className="flex items-center justify-between gap-3">
+                            <p className="text-sm font-semibold">Emails</p>
+                            <span className="rounded-full bg-slate-50 px-2 py-0.5 text-xs font-semibold">
+                              {(summary.emails || []).length}
+                            </span>
+                          </div>
+                          {summary.emailFetchError ? (
+                            <p className="mt-2 text-sm text-rose-700">{summary.emailFetchError}</p>
+                          ) : (summary.emails || []).length === 0 ? (
+                            <p className="mt-2 text-sm text-slate-500">No emails in this window.</p>
+                          ) : (
+                            <ul className="mt-2 space-y-2">
+                              {(summary.emails || []).map((email, index) => (
+                                <li key={`${email.atMs}:${index}`} className="text-sm">
+                                  <p className="truncate font-medium">{email.name}</p>
+                                  <p className="truncate text-xs text-slate-500">{email.subject}</p>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
                       </article>
                     ))}
                   </section>

@@ -223,8 +223,18 @@ export default function DashboardLayout({
   // If user exists but profile not loaded yet, wait
   if (user && userProfile === null) {
     return (
-      <div className="flex h-screen w-full items-center justify-center">
-        <Loader2 className="h-12 w-12 animate-spin text-primary" />
+      <div className="flex h-screen w-full items-center justify-center p-4">
+        <Card className="w-full max-w-md border-2 shadow-xl">
+          <CardHeader>
+            <CardTitle>Could not open this account</CardTitle>
+            <CardDescription>
+              You are signed in, but this account profile could not be loaded. Sign out and try again.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex justify-end">
+            <Button onClick={() => signOut()}>Sign out</Button>
+          </CardContent>
+        </Card>
       </div>
     );
   }

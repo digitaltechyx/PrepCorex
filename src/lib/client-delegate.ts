@@ -97,6 +97,13 @@ export function sanitizeDelegateFeatures(
   return unique;
 }
 
+export function normalizeTeamAccessLimit(value: unknown): number | null {
+  if (value == null || value === "") return null;
+  const limit = Math.floor(Number(value));
+  if (!Number.isFinite(limit) || limit <= 0) return null;
+  return Math.min(limit, 50);
+}
+
 export function isActiveDelegateDoc(data: Record<string, unknown> | null | undefined): boolean {
   if (!data) return false;
   const owner = String(data.clientAccountOwnerUid || "").trim();

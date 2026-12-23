@@ -717,23 +717,44 @@ export function ShippedTable({
 
     if (item.isRequest && rawRequest) {
       payload = shippedItemFromShipmentRequest(rawRequest);
-    } else if (rawRequest && String(item.status || "") === "Shipped") {
-      // Prefer full request lines when multiple legacy shipped docs were merged.
-      payload = shippedItemFromShipmentRequest(rawRequest);
-      detailsItem = resolveShippedDoc(item);
     } else {
       detailsItem = resolveShippedDoc(item);
-      const base = (detailsItem || item) as ShippedItem;
-      const mergedItems = Array.isArray(item.items) ? item.items : base.items;
-      payload = {
-        ...base,
-        items: mergedItems,
-        productName: item.productName || base.productName,
-        boxesShipped: item.boxesShipped ?? base.boxesShipped,
-        shippedQty: item.shippedQty ?? base.shippedQty,
-        totalBoxes: item.totalBoxes ?? (base as { totalBoxes?: number }).totalBoxes,
-        totalUnits: item.totalUnits ?? (base as { totalUnits?: number }).totalUnits,
-      } as ShippedItem;
+      const mergedItems = Array.isArray(item.items) ? item.items : detailsItem?.items;
+      if (detailsItem || (Array.isArray(mergedItems) && mergedItems.length > 0)) {
+        const base = (detailsItem || item) as ShippedItem;
+        payload = {
+          ...base,
+          items: Array.isArray(mergedItems) && mergedItems.length > 0 ? mergedItems : base.items,
+          productName: item.productName || base.productName,
+          boxesShipped: item.boxesShipped ?? base.boxesShipped,
+          shippedQty: item.shippedQty ?? base.shippedQty,
+          totalBoxes: item.totalBoxes ?? (base as { totalBoxes?: number }).totalBoxes,
+          totalUnits: item.totalUnits ?? (base as { totalUnits?: number }).totalUnits,
+        } as ShippedItem;
+      } else if (rawRequest && String(item.status || "") === "Shipped") {
+        // Dispatch fallback with no shipped doc: show only lines that actually shipped
+        // when this request was split across waves.
+        const requestLines = Array.isArray(rawRequest.shipments) ? rawRequest.shipments : [];
+        const anyLineShipped = requestLines.some((line) =>
+          Boolean((line as { warehouseLineShipped?: unknown }).warehouseLineShipped)
+        );
+        payload = shippedItemFromShipmentRequest(
+          anyLineShipped
+            ? {
+                ...rawRequest,
+                shipments: requestLines.filter((line) => {
+                  const row = line as {
+                    warehouseLineRemoved?: unknown;
+                    warehouseLineShipped?: unknown;
+                  };
+                  return !row.warehouseLineRemoved && Boolean(row.warehouseLineShipped);
+                }),
+              }
+            : rawRequest
+        );
+      } else {
+        payload = item as ShippedItem;
+      }
     }
 
     // Merge CRM-billed services from the live shipped doc + table row + request.

@@ -148,6 +148,16 @@ export async function ensureWarehouseVideoFolder(input: {
   return { folderId: parentId, storagePath: parts.join("/") };
 }
 
+export const TRAINING_VIDEOS_ROOT = "PrepCorex Training Videos";
+
+export async function ensureTrainingVideosFolder(
+  drive: drive_v3.Drive
+): Promise<{ folderId: string; storagePath: string }> {
+  const parentId = process.env.GOOGLE_DRIVE_VIDEO_FOLDER_ID || "root";
+  const folderId = await ensureFolder(drive, parentId, TRAINING_VIDEOS_ROOT);
+  return { folderId, storagePath: TRAINING_VIDEOS_ROOT };
+}
+
 export const PROOF_OF_DELIVERY_ROOT = "PrepCorex Proof of Fulfilment";
 export const INBOUND_EVIDENCE_ROOT = "PrepCorex Inbound Evidence";
 

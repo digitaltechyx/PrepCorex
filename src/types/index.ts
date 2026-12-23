@@ -570,6 +570,8 @@ export interface UserProfile {
   assignedUserIds?: string[];
   /** Warehouse ops: Firestore `warehouses/{id}` doc ids this user may work in (admin-assigned). */
   assignedWarehouseIds?: string[];
+  /** True when at least one ready training video is assigned to this client. */
+  hasTrainingVideos?: boolean;
   /** Client (user role): set when user accepts MSA; unlocks default features. */
   accountActivatedAt?: { seconds: number; nanoseconds: number } | Date | null;
   /** Snapshot of client details at MSA acceptance (for agreement document). */
@@ -608,6 +610,8 @@ export interface UserProfile {
   } | null;
   /** Client team login: Firestore uid of the owning client account. */
   clientAccountOwnerUid?: string | null;
+  /** Admin cap on team logins for this client. Empty means no extra cap. */
+  teamAccessLimit?: number | null;
   /** True when this login works inside another client's account. */
   isClientDelegate?: boolean;
   /** Real signed-in uid when `uid` is proxied to the client account. */

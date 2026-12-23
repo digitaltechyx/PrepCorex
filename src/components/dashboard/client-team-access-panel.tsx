@@ -27,11 +27,13 @@ export function ClientTeamAccessPanel({
   title = "Team access",
   description = "Create a separate login for someone who should work in this client account.",
   allowCreate = true,
+  allowSetLimit = false,
 }: {
   ownerUid?: string;
   title?: string;
   description?: string;
   allowCreate?: boolean;
+  allowSetLimit?: boolean;
 }) {
   const { user } = useAuth();
   const { toast } = useToast();
@@ -47,6 +49,9 @@ export function ClientTeamAccessPanel({
   const [editingUid, setEditingUid] = useState<string | null>(null);
   const [editFeatures, setEditFeatures] = useState<UserFeature[]>([]);
   const [editPassword, setEditPassword] = useState("");
+  const [teamAccessLimit, setTeamAccessLimit] = useState<number | null>(null);
+  const [limitInput, setLimitInput] = useState("");
+  const [usedCount, setUsedCount] = useState(0);
 
   const resolvedOwnerUid = ownerUid || user?.uid || "";
 
@@ -70,8 +75,16 @@ export function ClientTeamAccessPanel({
       const grantJson = await grantRes.json().catch(() => ({}));
       if (!listRes.ok) throw new Error(listJson.error || "Failed to load team access.");
       if (!grantRes.ok) throw new Error(grantJson.error || "Failed to load grantable features.");
-      setDelegates(Array.isArray(listJson.delegates) ? listJson.delegates : []);
+      const nextDelegates = Array.isArray(listJson.delegates) ? listJson.delegates : [];
+      setDelegates(nextDelegates);
       setFeatureOptions(Array.isArray(grantJson.features) ? grantJson.features : []);
+      const nextLimit =
+        typeof listJson.teamAccessLimit === "number" && listJson.teamAccessLimit > 0
+          ? listJson.teamAccessLimit
+          : null;
+      setTeamAccessLimit(nextLimit);
+      setLimitInput(nextLimit != null ? String(nextLimit) : "");
+      setUsedCount(typeof listJson.usedCount === "number" ? listJson.usedCount : nextDelegates.length);
     } catch (error) {
       toast({
         variant: "destructive",
@@ -162,6 +175,68 @@ export function ClientTeamAccessPanel({
     }
   };
 
+  const atLimit = teamAccessLimit != null && usedCount >= teamAccessLimit;
+
+  const handleSaveLimit = async () => {
+    setSaving(true);
+    try {
+      const headers = await authHeader();
+      const trimmed = limitInput.trim();
+      const res = await fetch("/api/client-delegates", {
+        method: "PATCH",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ownerUid: resolvedOwnerUid,
+          teamAccessLimit: trimmed === "" ? null : Number(trimmed),
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || "Failed to save team limit.");
+      toast({
+        title: "Team limit saved",
+        description:
+          json.teamAccessLimit == null
+            ? "This client has no team login limit."
+            : `This client can create up to ${json.teamAccessLimit} team login${json.teamAccessLimit === 1 ? "" : "s"}.`,
+      });
+      await load();
+    } catch (error) {
+      toast({
+        variant: "destructive",
+        title: "Could not save team limit",
+        description: error instanceof Error ? error.message : "Please try again.",
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDisable = async (uid: string, disabled: boolean, label: string) => {
+    const action = disabled ? "Disable" : "Enable";
+    if (!window.confirm(`${action} ${label}?`)) return;
+    setSaving(true);
+    try {
+      const headers = await authHeader();
+      const res = await fetch(`/api/client-delegates/${encodeURIComponent(uid)}`, {
+        method: "PATCH",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ ownerUid: resolvedOwnerUid, disabled }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || `Failed to ${action.toLowerCase()} login.`);
+      toast({ title: disabled ? "Team login disabled" : "Team login enabled" });
+      await load();
+    } catch (error) {
+      toast({
+        variant: "destructive",
+        title: `${action} failed`,
+        description: error instanceof Error ? error.message : "Please try again.",
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleRevoke = async (uid: string, label: string) => {
     if (!window.confirm(`Revoke access for ${label}? They will no longer be able to sign in.`)) return;
     setSaving(true);
@@ -206,6 +281,34 @@ export function ClientTeamAccessPanel({
           <CardDescription>{description}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
+          {allowSetLimit ? (
+            <div className="flex flex-col gap-2 rounded-lg border p-3 sm:flex-row sm:items-end">
+              <div className="space-y-1.5 sm:w-48">
+                <Label htmlFor="team-access-limit">Team login limit</Label>
+                <Input
+                  id="team-access-limit"
+                  type="number"
+                  min={1}
+                  max={50}
+                  value={limitInput}
+                  onChange={(e) => setLimitInput(e.target.value)}
+                  placeholder="No limit"
+                />
+              </div>
+              <Button type="button" variant="outline" disabled={saving} onClick={() => void handleSaveLimit()}>
+                Save limit
+              </Button>
+              <p className="text-sm text-muted-foreground">
+                {teamAccessLimit == null
+                  ? "No limit is set. Leave empty to keep it unlimited."
+                  : `${usedCount} of ${teamAccessLimit} team logins used.`}
+              </p>
+            </div>
+          ) : teamAccessLimit != null ? (
+            <p className="text-sm text-muted-foreground">
+              {usedCount} of {teamAccessLimit} team logins used.
+            </p>
+          ) : null}
           {allowCreate ? (
             <>
               <div className="grid gap-3 sm:grid-cols-2">
@@ -257,10 +360,15 @@ export function ClientTeamAccessPanel({
                   ))}
                 </div>
               </div>
-              <Button type="button" onClick={() => void handleCreate()} disabled={saving}>
+              <Button type="button" onClick={() => void handleCreate()} disabled={saving || atLimit}>
                 {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
                 Create login
               </Button>
+              {atLimit ? (
+                <p className="text-sm text-muted-foreground">
+                  Team login limit reached. Revoke a login before creating another.
+                </p>
+              ) : null}
             </>
           ) : (
             <p className="text-sm text-muted-foreground">
@@ -273,7 +381,7 @@ export function ClientTeamAccessPanel({
       <Card>
         <CardHeader>
           <CardTitle className="text-lg">Current team logins</CardTitle>
-          <CardDescription>Edit features or revoke access at any time.</CardDescription>
+          <CardDescription>Edit features, disable a login, or revoke access at any time.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
           {delegates.length === 0 ? (
@@ -285,6 +393,11 @@ export function ClientTeamAccessPanel({
                   <div>
                     <div className="font-medium">{row.name || row.email}</div>
                     <div className="text-sm text-muted-foreground">{row.email}</div>
+                    {row.status === "disabled" ? (
+                      <Badge variant="secondary" className="mt-1">
+                        Disabled
+                      </Badge>
+                    ) : null}
                     <div className="mt-1 flex flex-wrap gap-1">
                       {row.features.map((feature) => (
                         <Badge key={feature} variant="outline">
@@ -305,6 +418,17 @@ export function ClientTeamAccessPanel({
                       }}
                     >
                       Edit
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={saving}
+                      onClick={() =>
+                        void handleDisable(row.uid, row.status !== "disabled", row.name || row.email)
+                      }
+                    >
+                      {row.status === "disabled" ? "Enable" : "Disable"}
                     </Button>
                     <Button
                       type="button"

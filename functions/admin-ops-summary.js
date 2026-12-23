@@ -18,6 +18,7 @@ const TYPE_ORDER = [
   { key: "label_refund", label: "Label refund requests" },
   { key: "label_wallet", label: "Label wallet top-ups" },
   { key: "label_api_fee", label: "Label API fee payments" },
+  { key: "document", label: "Document requests" },
   { key: "shopify", label: "Shopify orders" },
   { key: "ebay", label: "eBay orders" },
   { key: "amazon", label: "Amazon orders" },
@@ -86,7 +87,11 @@ const MARKETPLACES = [
   },
 ];
 
+const { fetchHostingerEmailsInWindow } = require("./hostinger-inbox");
+const { collectSummaryInvoices, markSummaryInvoicesCounted } = require("./admin-ops-summary-invoices");
+
 const PENDING_STATUSES = ["pending", "Pending"];
+const OUTBOUND_PENDING_STATUSES = ["pending", "Pending", "awaiting_label_upload", "Awaiting Label Upload"];
 const INVENTORY_PENDING_STATUSES = [
   "pending",
   "Pending",
@@ -398,6 +403,7 @@ async function pendingTopLevel(db, name, statuses) {
 async function collectPendingHits(db, startMs, endMs) {
   const [
     inventoryRequests,
+    inboundBatches,
     shipmentRequests,
     productReturns,
     disposeBatches,
@@ -407,9 +413,11 @@ async function collectPendingHits(db, startMs, endMs) {
     labelRefunds,
     labelWallets,
     labelApiFees,
+    documentRequests,
   ] = await Promise.all([
     pendingGroup(db, "inventoryRequests", INVENTORY_PENDING_STATUSES),
-    pendingGroup(db, "shipmentRequests", PENDING_STATUSES),
+    pendingGroup(db, "inboundBatches", ["pending", "Pending", "partial", "Partial"]),
+    pendingGroup(db, "shipmentRequests", OUTBOUND_PENDING_STATUSES),
     pendingGroup(db, "productReturns", PENDING_STATUSES),
     pendingGroup(db, "disposeBatches", BATCH_PENDING_STATUSES),
     pendingGroup(db, "disposeRequests", PENDING_STATUSES),
@@ -418,6 +426,7 @@ async function collectPendingHits(db, startMs, endMs) {
     pendingGroup(db, "labelRefundRequests", PENDING_STATUSES),
     pendingGroup(db, "labelWalletTopupRequests", PENDING_STATUSES),
     pendingGroup(db, "labelApiFeePaymentRequests", PENDING_STATUSES),
+    pendingGroup(db, "documentRequests", PENDING_STATUSES),
   ]);
 
   const hits = [];
@@ -426,12 +435,24 @@ async function collectPendingHits(db, startMs, endMs) {
     hits.push({ typeKey, userId, atMs });
   };
 
+  const countedInboundBatchIds = new Set();
+  for (const row of inboundBatches) {
+    const status = normStatus(row.data.status);
+    if (status !== "pending" && status !== "partial") continue;
+    const batchId = String(row.path.split("/").pop() || "").trim();
+    const before = hits.length;
+    push("inbound", uidFromPath(row.path), requestTime(row.data, ["requestedAt", "createdAt", "addDate"]));
+    if (batchId && hits.length > before) countedInboundBatchIds.add(batchId);
+  }
   for (const row of inventoryRequests) {
     if (!["pending", "pending_approval"].includes(normStatus(row.data.status))) continue;
+    const batchId = String(row.data.batchId || "").trim();
+    if (batchId && countedInboundBatchIds.has(batchId)) continue;
     push("inbound", uidFromPath(row.path), requestTime(row.data, ["requestedAt", "addDate", "createdAt"]));
   }
   for (const row of shipmentRequests) {
-    if (normStatus(row.data.status) !== "pending") continue;
+    const status = normStatus(row.data.status);
+    if (status !== "pending" && status !== "awaiting_label_upload") continue;
     push("outbound", uidFromPath(row.path), requestTime(row.data, ["requestedAt", "date", "createdAt"]));
   }
   for (const row of productReturns) {
@@ -480,6 +501,14 @@ async function collectPendingHits(db, startMs, endMs) {
     if (normStatus(row.data.status) !== "pending") continue;
     push(
       "label_api_fee",
+      uidFromPath(row.path) || String(row.data.userId || "").trim(),
+      requestTime(row.data, ["requestedAt", "createdAt"])
+    );
+  }
+  for (const row of documentRequests) {
+    if (normStatus(row.data.status) !== "pending") continue;
+    push(
+      "document",
       uidFromPath(row.path) || String(row.data.userId || "").trim(),
       requestTime(row.data, ["requestedAt", "createdAt"])
     );
@@ -553,7 +582,19 @@ function groupHits(hits, names) {
   return { totalRequests, types };
 }
 
+function invoiceReasonLabel(reason) {
+  if (reason === "due") return "Due in this window";
+  if (reason === "unpaid_2_months") return "Unpaid for 2 months";
+  return "Unpaid";
+}
+
+function formatMoney(amount) {
+  return `$${(Number(amount) || 0).toFixed(2)}`;
+}
+
 function buildEmail(summary) {
+  const invoices = Array.isArray(summary.invoices) ? summary.invoices : [];
+  const emails = Array.isArray(summary.emails) ? summary.emails : [];
   const subject = `PrepCorex work summary · ${summary.dayLabel} · ${summary.slotLabel}`;
   const textLines = [
     "PrepCorex work summary",
@@ -572,7 +613,22 @@ function buildEmail(summary) {
     }
     textLines.push("");
   }
-  textLines.push("Open the admin dashboard to review the full summary log.", "", "— PrepCorex");
+  textLines.push(invoices.length === 0 ? "Invoices: none in this window." : `Invoices: ${invoices.length}`);
+  for (const invoice of invoices) {
+    textLines.push(
+      `  ${invoice.clientName} · ${invoice.invoiceNumber} · ${invoiceReasonLabel(invoice.reason)} · ${formatMoney(invoice.amount)}${invoice.dueDate ? ` · due ${invoice.dueDate}` : ""}`
+    );
+  }
+  textLines.push("");
+  if (summary.emailFetchError) {
+    textLines.push(`Emails: ${summary.emailFetchError}`);
+  } else {
+    textLines.push(emails.length === 0 ? "Emails: none in this window." : `Emails: ${emails.length}`);
+    for (const email of emails) {
+      textLines.push(`  ${email.name} · ${email.subject}`);
+    }
+  }
+  textLines.push("", "Open the admin dashboard to review the full summary log.", "", "— PrepCorex");
 
   const typeHtml =
     summary.types.length === 0
@@ -614,6 +670,45 @@ function buildEmail(summary) {
           <p style="margin:0 0 18px;font-size:14px;color:#475569;">${escapeHtml(summary.slotLabel)} · ${escapeHtml(summary.windowLabel)}</p>
           <p style="margin:0 0 18px;font-size:15px;"><strong>${summary.totalRequests}</strong> new request${summary.totalRequests === 1 ? "" : "s"} and marketplace order${summary.totalRequests === 1 ? "" : "s"} in this window.</p>
           ${typeHtml}
+          <div style="margin:0 0 16px;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
+            <div style="padding:12px 16px;background:#f8fafc;">
+              <strong style="font-size:14px;color:#0f172a;">Invoices</strong>
+              <strong style="float:right;font-size:14px;color:#0f172a;">${invoices.length}</strong>
+            </div>
+            ${
+              invoices.length === 0
+                ? `<p style="margin:0;padding:12px 16px;font-size:14px;color:#475569;">No invoices to report in this window.</p>`
+                : `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:0 16px 8px;">${invoices
+                    .map(
+                      (invoice) => `
+                <tr>
+                  <td style="padding:8px 0;border-top:1px solid #e2e8f0;font-size:14px;color:#0f172a;">${escapeHtml(invoice.clientName)} · ${escapeHtml(invoice.invoiceNumber)}<br /><span style="font-size:12px;color:#64748b;">${escapeHtml(invoiceReasonLabel(invoice.reason))}${invoice.dueDate ? ` · due ${escapeHtml(invoice.dueDate)}` : ""}</span></td>
+                  <td style="padding:8px 0;border-top:1px solid #e2e8f0;font-size:14px;font-weight:600;color:#0f172a;text-align:right;">${escapeHtml(formatMoney(invoice.amount))}</td>
+                </tr>`
+                    )
+                    .join("")}</table>`
+            }
+          </div>
+          <div style="margin:0 0 16px;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
+            <div style="padding:12px 16px;background:#f8fafc;">
+              <strong style="font-size:14px;color:#0f172a;">Emails</strong>
+              <strong style="float:right;font-size:14px;color:#0f172a;">${emails.length}</strong>
+            </div>
+            ${
+              summary.emailFetchError
+                ? `<p style="margin:0;padding:12px 16px;font-size:14px;color:#475569;">${escapeHtml(summary.emailFetchError)}</p>`
+                : emails.length === 0
+                  ? `<p style="margin:0;padding:12px 16px;font-size:14px;color:#475569;">No emails in this window.</p>`
+                  : `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:0 16px 8px;">${emails
+                      .map(
+                        (email) => `
+                <tr>
+                  <td style="padding:8px 0;border-top:1px solid #e2e8f0;font-size:14px;color:#0f172a;">${escapeHtml(email.name)}<br /><span style="font-size:12px;color:#64748b;">${escapeHtml(email.subject)}</span></td>
+                </tr>`
+                      )
+                      .join("")}</table>`
+            }
+          </div>
         </td></tr>
       </table>
     </td></tr>
@@ -635,17 +730,30 @@ async function runAdminOpsSummary(admin, smtp) {
   }
 
   const window = windowForSlot(slot);
-  const pendingHits = await collectPendingHits(db, window.startMs, window.endMs);
-  const marketplaceHits = await collectMarketplaceHits(db, window.startMs, window.endMs);
+  const [pendingHits, marketplaceHits, invoiceRows, inbox] = await Promise.all([
+    collectPendingHits(db, window.startMs, window.endMs),
+    collectMarketplaceHits(db, window.startMs, window.endMs),
+    collectSummaryInvoices(db, window.startMs, window.endMs, new Map()),
+    fetchHostingerEmailsInWindow(window.startMs, window.endMs),
+  ]);
   const hits = pendingHits.concat(marketplaceHits);
   const directory = await clientDirectory(
     db,
-    hits.map((h) => h.userId)
+    hits.map((h) => h.userId).concat(invoiceRows.map((row) => row.userId))
   );
   const grouped = groupHits(
     hits.filter((hit) => directory.allowed.has(hit.userId)),
     directory.names
   );
+  const invoices = invoiceRows.map((row) => ({
+    id: row.id,
+    userId: row.userId,
+    clientName: directory.names.get(row.userId) || row.clientName,
+    invoiceNumber: row.invoiceNumber,
+    dueDate: row.dueDate,
+    amount: row.amount,
+    reason: row.reason,
+  }));
   const emailTo = summaryEmailTo();
   const summary = {
     slotId: slot.slotId,
@@ -659,6 +767,9 @@ async function runAdminOpsSummary(admin, smtp) {
     generatedAtMs: Date.now(),
     totalRequests: grouped.totalRequests,
     types: grouped.types,
+    invoices,
+    emails: inbox.emails,
+    emailFetchError: inbox.error,
     emailTo,
     emailSentAtMs: null,
     emailError: null,
@@ -668,6 +779,11 @@ async function runAdminOpsSummary(admin, smtp) {
     ...summary,
     generatedAt: admin.firestore.FieldValue.serverTimestamp(),
   });
+  try {
+    await markSummaryInvoicesCounted(db, admin, slot.slotId, invoiceRows);
+  } catch (err) {
+    console.error("[admin-ops-summary] invoice count mark failed", slot.slotId, err?.message || err);
+  }
 
   if (!smtp) {
     await ref.set({ emailError: "SMTP not configured" }, { merge: true });

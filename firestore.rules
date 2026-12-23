@@ -163,17 +163,17 @@ service cloud.firestore {
     }
 
     function isActiveDelegateDoc() {
-      return currentUserDoc().exists &&
-        currentUserDoc().data.clientAccountOwnerUid is string &&
-        currentUserDoc().data.clientAccountOwnerUid.size() > 0 &&
-        currentUserDoc().data.status != 'deleted' &&
-        currentUserDoc().data.status != 'disabled';
+      return signedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        currentUserDoc().data.get('clientAccountOwnerUid', '') is string &&
+        currentUserDoc().data.get('clientAccountOwnerUid', '').size() > 0 &&
+        currentUserDoc().data.get('status', 'approved') != 'deleted' &&
+        currentUserDoc().data.get('status', 'approved') != 'disabled';
     }
 
     function isClientDelegateFor(userId) {
-      return signedIn() &&
-        isActiveDelegateDoc() &&
-        currentUserDoc().data.clientAccountOwnerUid == userId;
+      return isActiveDelegateDoc() &&
+        currentUserDoc().data.get('clientAccountOwnerUid', '') == userId;
     }
 
     function isClientDataActor(userId) {
@@ -199,9 +199,13 @@ service cloud.firestore {
     // ---- USERS (profiles) ----
     match /users/{userId} {
       // PrepCorex path unchanged
-      allow get: if isSelfOrAdmin(userId) || isClientDelegateFor(userId);
+      allow get: if isSelf(userId);
+      allow get: if isClientDelegateFor(userId);
+      allow get: if isAdminOrSubAdmin();
       allow update: if isAdminOrSubAdmin();
-      allow update: if isSelf(userId) && (
+      allow update: if isSelf(userId) &&
+        request.resource.data.get('hasTrainingVideos', false) == resource.data.get('hasTrainingVideos', false) &&
+        request.resource.data.get('teamAccessLimit', null) == resource.data.get('teamAccessLimit', null) && (
         !('clientAccountOwnerUid' in resource.data) ||
         resource.data.clientAccountOwnerUid == null ||
         resource.data.clientAccountOwnerUid == '' ||
@@ -223,7 +227,9 @@ service cloud.firestore {
     }
 
     match /users/{userId}/inventoryRequests/{requestId} {
+      allow read: if isClientDelegateFor(userId);
       allow read: if canActOnUserData(userId);
+      allow create: if isClientDelegateFor(userId);
       allow create: if canActOnUserData(userId);
       allow update: if isAdminOrSubAdmin() || isWarehouseOperator() || (
         isClientDataActor(userId) &&
@@ -239,6 +245,7 @@ service cloud.firestore {
     }
 
     match /users/{userId}/inboundBatches/{batchId} {
+      allow read: if isClientDelegateFor(userId);
       allow read: if isClientDataActor(userId) || isAdminOrSubAdmin() || isWarehouseOperator();
       allow read: if canPartnerManageUser(userId);
       // Parent batch docs must be creatable (lines alone are not enough).
@@ -251,6 +258,7 @@ service cloud.firestore {
     }
 
     match /users/{userId}/inboundBatches/{batchId}/lines/{lineId} {
+      allow read: if isClientDelegateFor(userId);
       allow read: if isClientDataActor(userId) || isAdminOrSubAdmin() || isWarehouseOperator();
       allow create: if isClientDataActor(userId);
       allow create: if canPartnerManageUser(userId);
@@ -261,7 +269,9 @@ service cloud.firestore {
     }
 
     match /users/{userId}/inboundImportJobs/{jobId} {
+      allow read: if isClientDelegateFor(userId);
       allow read: if isClientDataActor(userId);
+      allow create: if isClientDelegateFor(userId);
       allow create: if isClientDataActor(userId);
       allow update: if isClientDataActor(userId) && (
         (
@@ -278,25 +288,33 @@ service cloud.firestore {
     }
 
     match /users/{userId}/inboundImportJobs/{jobId}/chunks/{chunkId} {
+      allow read: if isClientDelegateFor(userId);
       allow read: if isClientDataActor(userId);
+      allow create: if isClientDelegateFor(userId);
       allow create: if isClientDataActor(userId);
       allow update, delete: if false;
     }
 
     match /users/{userId}/inboundReceiveLogs/{logId} {
+      allow read: if isClientDelegateFor(userId);
       allow read: if isClientDataActor(userId) || isAdminOrSubAdmin();
       allow create: if isAdminOrSubAdmin() || isWarehouseOperator();
     }
 
     match /users/{userId}/productReturns/{returnId} {
+      allow read: if isClientDelegateFor(userId);
       allow read: if canActOnUserData(userId);
+      allow create: if isClientDelegateFor(userId);
       allow create: if canActOnUserData(userId);
+      allow update: if isClientDelegateFor(userId);
       allow update: if canActOnUserData(userId);
       allow delete: if isAdminOrSubAdmin() || canPartnerManageUser(userId);
     }
 
     match /users/{userId}/shipmentRequests/{requestId} {
+      allow read: if isClientDelegateFor(userId);
       allow read: if canActOnUserData(userId);
+      allow create: if isClientDelegateFor(userId);
       allow create: if canActOnUserData(userId);
       allow update: if isAdminOrSubAdmin() || isWarehouseOperator() || (
         isClientDataActor(userId) && (
@@ -342,14 +360,19 @@ service cloud.firestore {
     }
 
     match /users/{userId}/inventory/{itemId} {
+      allow read: if isClientDelegateFor(userId);
       allow read: if canActOnUserData(userId);
+      allow create, update: if isClientDelegateFor(userId);
       allow create, update: if canActOnUserData(userId);
+      allow delete: if isClientDelegateFor(userId);
       allow delete: if canActOnUserData(userId);
     }
 
     // ---- ALL USER SUBCOLLECTIONS ----
     match /users/{userId}/{document=**} {
-      allow read, write: if isSelfOrAdmin(userId) || isClientDelegateFor(userId);
+      allow read, write: if isSelf(userId);
+      allow read, write: if isClientDelegateFor(userId);
+      allow read, write: if isAdminOrSubAdmin();
       // Additive partner same-org (separate allow — PrepCorex path untouched)
       allow read, write: if canPartnerManageUser(userId);
     }
@@ -425,6 +448,11 @@ service cloud.firestore {
     }
     match /external_invoice_delete_logs/{logId} {
       allow read, write: if isAdminOrSubAdmin();
+    }
+
+    match /trainingVideos/{videoId} {
+      allow read: if isAdminOrSubAdmin();
+      allow write: if false;
     }
 
     match /warehouseCameraSessions/{sessionId} {

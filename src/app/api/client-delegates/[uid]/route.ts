@@ -65,6 +65,14 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
     }
     updates.features = features;
   }
+  if (typeof body.disabled === "boolean") {
+    if (String(loaded.data.status || "") === "deleted") {
+      return NextResponse.json({ error: "This team login was revoked." }, { status: 400 });
+    }
+    updates.status = body.disabled ? "disabled" : "approved";
+    updates.disabledAt = body.disabled ? FieldValue.serverTimestamp() : FieldValue.delete();
+    updates.accountStatusReason = body.disabled ? "manual" : FieldValue.delete();
+  }
 
   const newPassword = String(body.password || "");
   try {
@@ -76,6 +84,9 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
     }
     if (typeof updates.name === "string") {
       await adminAuth().updateUser(delegateUid, { displayName: updates.name });
+    }
+    if (typeof body.disabled === "boolean") {
+      await adminAuth().updateUser(delegateUid, { disabled: body.disabled });
     }
     await adminDb().collection("users").doc(delegateUid).set(updates, { merge: true });
     const fresh = await adminDb().collection("users").doc(delegateUid).get();
