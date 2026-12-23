@@ -122,6 +122,7 @@ export function ReportsDashboard({ users }: ReportsDashboardProps) {
     return users
       .filter((u) => {
         if (!u.uid || u.status === "deleted") return false;
+        if (String(u.clientAccountOwnerUid || "").trim()) return false;
         const roles = getUserRoles(u);
         if (roles.includes("admin") || roles.includes("sub_admin")) return false;
         if (roles.includes("commission_agent") && !roles.includes("user")) return false;

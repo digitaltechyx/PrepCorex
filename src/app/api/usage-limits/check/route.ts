@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminAuth, adminDb } from "@/lib/firebase-admin";
 import { MASTER_ORGANIZATION_ID } from "@/lib/organization-constants";
+import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
 import {
   assertClientMonthlyUsageAllowed,
   UsageLimitError,
@@ -19,7 +20,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
     const token = header.slice("Bearer ".length).trim();
-    const decoded = await adminAuth().verifyIdToken(token);
+    const decoded = await verifyClientDataIdToken(token);
     const uid = decoded?.uid;
     if (!uid) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 

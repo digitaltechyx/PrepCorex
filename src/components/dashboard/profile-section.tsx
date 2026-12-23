@@ -18,7 +18,8 @@ import { PhoneInput } from "@/components/ui/phone-input";
 import imageCompression from "browser-image-compression";
 
 export function ProfileSection() {
-  const { userProfile, user } = useAuth();
+  const { userProfile, user, actorUid } = useAuth();
+  const profileUid = actorUid || userProfile?.uid || "";
   const { toast } = useToast();
   const [isEditingPhone, setIsEditingPhone] = useState(false);
   const [isChangingPassword, setIsChangingPassword] = useState(false);
@@ -45,7 +46,7 @@ export function ProfileSection() {
 
     try {
       setIsLoading(true);
-      await updateDoc(doc(db, "users", userProfile.uid), {
+      await updateDoc(doc(db, "users", profileUid), {
         phone: phone.trim(),
       });
 
@@ -120,7 +121,7 @@ export function ProfileSection() {
       await updatePassword(user, newPassword);
 
       // Sync the updated password to user's Firestore document for admin visibility
-      await updateDoc(doc(db, "users", user.uid), {
+      await updateDoc(doc(db, "users", profileUid), {
         password: newPassword,
       });
 
@@ -226,7 +227,7 @@ export function ProfileSection() {
       }
 
       // Upload to Firebase Storage
-      const storagePath = `profile-pictures/${userProfile.uid}/${Date.now()}_${compressedFile.name}`;
+      const storagePath = `profile-pictures/${profileUid}/${Date.now()}_${compressedFile.name}`;
       const storageRef = ref(storage, storagePath);
       await uploadBytes(storageRef, compressedFile);
 
@@ -256,7 +257,7 @@ export function ProfileSection() {
       }
 
       // Update user profile in Firestore with download URL
-      await updateDoc(doc(db, "users", userProfile.uid), {
+      await updateDoc(doc(db, "users", profileUid), {
         profilePictureUrl: downloadURL,
       });
 
@@ -317,7 +318,7 @@ export function ProfileSection() {
       }
 
       // Update user profile in Firestore
-      await updateDoc(doc(db, "users", userProfile.uid), {
+      await updateDoc(doc(db, "users", profileUid), {
         profilePictureUrl: null,
       });
 

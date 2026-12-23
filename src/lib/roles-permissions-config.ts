@@ -60,6 +60,7 @@ export const CLIENT_FEATURES_CONFIG: { value: UserFeature; label: string; descri
   { value: "disposed_inventory", label: "Disposed Inventory", description: "View disposed items and recycle bin" },
   { value: "quarantine_inventory", label: "Quarantine", description: "Request quarantine, release, or dispose of stock and view quarantined qty" },
   { value: "client_documents", label: "Documents", description: "Access to document requests" },
+  { value: "team_access", label: "Team access", description: "Create limited team logins. Off by default — enable only for selected clients." },
   { value: "affiliate_dashboard", label: "Affiliate Dashboard", description: "Access affiliate/commission dashboard" },
   { value: "integrations", label: "Integrations", description: "Client Integrations hub (connect stores)" },
   { value: "view_shopify_orders", label: "Shopify Orders", description: "Client Shopify orders page" },

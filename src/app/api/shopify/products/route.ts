@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminAuth, adminDb } from "@/lib/firebase-admin";
 import { parseShopifyErrorBody, shopifyAdminRestUrl } from "@/lib/shopify-api";
+import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
 import {
   getValidShopifyAccessToken,
   ShopifyReconnectRequired,
@@ -39,7 +40,7 @@ export async function GET(request: NextRequest) {
 
   let uid: string;
   try {
-    const decoded = await adminAuth().verifyIdToken(token);
+    const decoded = await verifyClientDataIdToken(token);
     uid = decoded.uid;
     if (!uid) throw new Error("No uid");
   } catch {

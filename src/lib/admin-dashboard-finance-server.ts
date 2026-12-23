@@ -77,6 +77,7 @@ export async function resolveClientUserIdsForDashboard(callerUid: string): Promi
       if (!u.uid) continue;
       nameByUid.set(u.uid, String(u.name || u.email || "User"));
       if (u.status === "deleted") continue;
+      if (String(u.clientAccountOwnerUid || "").trim()) continue;
       const role = String(u.role || "").toLowerCase();
       if (role === "admin" || role === "sub_admin") continue;
       // Include org clients + the partner account (own inbound/shipped activity).
@@ -105,6 +106,7 @@ export async function resolveClientUserIdsForDashboard(callerUid: string): Promi
     .filter((u) => {
       if (!u.uid || u.uid === callerUid) return false;
       if (u.status === "deleted") return false;
+      if (String(u.clientAccountOwnerUid || "").trim()) return false;
       const role = String(u.role || "").toLowerCase();
       if (role === "admin" || role === "sub_admin") return false;
       if (managedIds !== null && !managedIds.includes(u.uid)) return false;

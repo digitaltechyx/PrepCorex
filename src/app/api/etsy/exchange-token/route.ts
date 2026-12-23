@@ -6,6 +6,7 @@ import {
 } from "@/lib/etsy-access-token";
 import { etsyApiRequest, type EtsyShop, type EtsyUserMe } from "@/lib/etsy-api";
 import { getEtsyAppCredentials, getEtsyRedirectUri } from "@/lib/etsy-oauth";
+import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -25,7 +26,7 @@ export async function POST(request: NextRequest) {
 
   let uid: string;
   try {
-    const decoded = await adminAuth().verifyIdToken(token);
+    const decoded = await verifyClientDataIdToken(token);
     uid = decoded.uid;
     if (!uid) throw new Error("No uid");
   } catch {

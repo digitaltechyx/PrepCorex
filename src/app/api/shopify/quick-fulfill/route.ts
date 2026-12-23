@@ -3,6 +3,7 @@ import type { Firestore } from "firebase-admin/firestore";
 import { adminAuth, adminDb } from "@/lib/firebase-admin";
 import { shopifyAdminRestUrl } from "@/lib/shopify-api";
 import { getShopifyAccessTokenForUserShop } from "@/lib/shopify-access-token";
+import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
 import {
   executeShopifyQuickFulfill,
   type QuickFulfillLineInput,
@@ -38,7 +39,7 @@ export async function POST(request: NextRequest) {
   let callerUid: string;
   let callerName = "Admin";
   try {
-    const decoded = await adminAuth().verifyIdToken(token);
+    const decoded = await verifyClientDataIdToken(token);
     callerUid = decoded.uid;
     if (!callerUid) throw new Error("No uid");
     const userDoc = await adminDb().collection("users").doc(callerUid).get();

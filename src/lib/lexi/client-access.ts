@@ -3,6 +3,7 @@ import { hasFeature, hasRole } from "@/lib/permissions";
 import type { UserProfile } from "@/types";
 import { NextRequest } from "next/server";
 import { verifyBearerToken } from "@/lib/api-admin-auth";
+import { loadClientActor } from "@/lib/client-delegate-server";
 
 function mapUserDoc(docId: string, data: FirebaseFirestore.DocumentData): UserProfile {
   const uid = String(data.uid ?? docId).trim() || docId;
@@ -22,12 +23,27 @@ export async function requireLexiClient(request: NextRequest): Promise<
     return { ok: false, status: 401, error: "Unauthorized" };
   }
 
-  const snap = await adminDb().collection("users").doc(decoded.uid).get();
+  const actor = await loadClientActor(decoded.uid);
+  const dataUid = actor.dataUid;
+  const snap = await adminDb().collection("users").doc(dataUid).get();
   if (!snap.exists) {
     return { ok: false, status: 403, error: "Profile not found." };
   }
 
-  const profile = mapUserDoc(snap.id, snap.data()!);
+  const ownerProfile = mapUserDoc(snap.id, snap.data()!);
+  const actorProfile = actor.actor ? mapUserDoc(actor.actorUid, actor.actor) : ownerProfile;
+  const profile = actor.isDelegate
+    ? {
+        ...ownerProfile,
+        uid: dataUid,
+        actorUid: actor.actorUid,
+        isClientDelegate: true,
+        clientAccountOwnerUid: dataUid,
+        features: Array.isArray(actorProfile.features) ? actorProfile.features : [],
+        name: actorProfile.name,
+        email: actorProfile.email,
+      }
+    : ownerProfile;
   if (!hasRole(profile, "user")) {
     return { ok: false, status: 403, error: "LEXI client chat is for client accounts only." };
   }
@@ -41,8 +57,8 @@ export async function requireLexiClient(request: NextRequest): Promise<
 
   return {
     ok: true,
-    uid: snap.id,
-    name: String(profile.name || profile.email || snap.id),
+    uid: dataUid,
+    name: String(profile.name || profile.email || dataUid),
     profile,
   };
 }

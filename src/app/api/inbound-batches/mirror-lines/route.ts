@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { adminAuth, adminDb } from "@/lib/firebase-admin";
+import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -38,7 +39,7 @@ export async function POST(request: NextRequest) {
     if (!authHeader?.startsWith("Bearer ")) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
-    const decoded = await adminAuth().verifyIdToken(authHeader.slice(7).trim());
+    const decoded = await verifyClientDataIdToken(authHeader.slice(7).trim());
     const callerSnap = await adminDb().collection("users").doc(decoded.uid).get();
     if (!isOpsCaller(callerSnap.data() as Record<string, unknown> | undefined)) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });

@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getStripe } from '@/lib/stripe';
 import { adminDb, adminFieldValue } from '@/lib/firebase-admin';
-import { verifyBearerToken } from '@/lib/api-admin-auth';
 import { assertCanSpendLabelBilling } from '@/lib/label-billing-admin';
 import {
   cardSummaryFromPaymentMethodId,
@@ -13,10 +12,11 @@ import {
 } from '@/lib/stripe-connect-server';
 import type { LabelPurchase } from '@/types';
 import { normalizeBuyLabelNote } from '@/lib/buy-label-note';
+import { verifyClientDataBearerToken } from "@/lib/client-delegate-server";
 
 export async function POST(request: NextRequest) {
   try {
-    const decoded = await verifyBearerToken(request);
+    const decoded = await verifyClientDataBearerToken(request);
     if (!decoded?.uid) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }

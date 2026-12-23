@@ -3,6 +3,7 @@ import { createHmac, timingSafeEqual } from "crypto";
 import { adminAuth, adminDb } from "@/lib/firebase-admin";
 import { ensureShopifyAppSubscriptionAfterConnect } from "@/lib/shopify-billing";
 import { shopifyAdminRestUrl } from "@/lib/shopify-api";
+import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
 import {
   exchangeShopifyAuthorizationCode,
   shopifyTokenFieldsFromResponse,
@@ -52,7 +53,7 @@ export async function POST(request: NextRequest) {
 
   let uid: string;
   try {
-    const decoded = await adminAuth().verifyIdToken(token);
+    const decoded = await verifyClientDataIdToken(token);
     uid = decoded.uid;
     if (!uid) throw new Error("No uid");
   } catch {

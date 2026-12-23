@@ -3,7 +3,6 @@ import { FieldValue } from "firebase-admin/firestore";
 import { adminDb } from "@/lib/firebase-admin";
 import {
   requireAdminOrSameOrgOperator,
-  verifyBearerToken,
 } from "@/lib/api-admin-auth";
 import {
   ensureLabelBillingPeriodRolled,
@@ -24,11 +23,12 @@ import {
   toFirestoreLabelBilling,
 } from "@/lib/label-billing";
 import type { LabelBillingPeriod } from "@/types";
+import { verifyClientDataBearerToken } from "@/lib/client-delegate-server";
 
 /** GET ?userId= — self or admin */
 export async function GET(request: NextRequest) {
   try {
-    const decoded = await verifyBearerToken(request);
+    const decoded = await verifyClientDataBearerToken(request);
     if (!decoded?.uid) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }

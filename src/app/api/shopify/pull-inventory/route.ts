@@ -6,6 +6,7 @@ import {
   pullShopifyVariantQuantities,
 } from "@/lib/shopify-inventory-pull";
 import { isShopifyStaffCaller } from "@/lib/shopify-inventory-sync";
+import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
 
 export const dynamic = "force-dynamic";
 
@@ -37,7 +38,7 @@ export async function POST(request: NextRequest) {
   let callerUid: string;
   let isStaff = false;
   try {
-    const decoded = await adminAuth().verifyIdToken(token);
+    const decoded = await verifyClientDataIdToken(token);
     callerUid = decoded.uid;
     if (!callerUid) throw new Error("No uid");
     const callerDoc = await adminDb().collection("users").doc(callerUid).get();

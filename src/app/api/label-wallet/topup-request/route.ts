@@ -1,14 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { FieldValue } from "firebase-admin/firestore";
 import { adminDb } from "@/lib/firebase-admin";
-import { verifyBearerToken } from "@/lib/api-admin-auth";
+
 import { labelWalletTopupPath } from "@/lib/label-billing";
 import { clampLabelWalletProofUrls } from "@/lib/label-wallet-proof";
 import { ensureLabelBillingPeriodRolled } from "@/lib/label-billing-admin";
+import { verifyClientDataBearerToken } from "@/lib/client-delegate-server";
 
 export async function POST(request: NextRequest) {
   try {
-    const decoded = await verifyBearerToken(request);
+    const decoded = await verifyClientDataBearerToken(request);
     if (!decoded?.uid) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }

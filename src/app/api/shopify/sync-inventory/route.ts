@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminAuth, adminDb } from "@/lib/firebase-admin";
 import { getShopifyAccessTokenForUserShop } from "@/lib/shopify-access-token";
+import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
 import {
   isShopifyStaffCaller,
   setShopifyInventoryAvailable,
@@ -27,7 +28,7 @@ export async function POST(request: NextRequest) {
   let callerUid: string;
   let isStaff = false;
   try {
-    const decoded = await adminAuth().verifyIdToken(token);
+    const decoded = await verifyClientDataIdToken(token);
     callerUid = decoded.uid;
     if (!callerUid) throw new Error("No uid");
     const userDoc = await adminDb().collection("users").doc(callerUid).get();

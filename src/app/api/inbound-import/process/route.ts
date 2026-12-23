@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAdminAuth, getAdminDb, getAdminFieldValue } from "@/lib/firebase-admin";
+import { getAdminDb, getAdminFieldValue } from "@/lib/firebase-admin";
+import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
 
 export const runtime = "nodejs";
 
@@ -16,7 +17,7 @@ async function requireSelf(req: NextRequest, userId: string) {
     return { ok: false as const, status: 401, error: "Missing auth token." };
   }
   try {
-    const decoded = await getAdminAuth().verifyIdToken(token);
+    const decoded = await verifyClientDataIdToken(token);
     if (decoded.uid !== userId) {
       return { ok: false as const, status: 403, error: "You can only process your own import jobs." };
     }

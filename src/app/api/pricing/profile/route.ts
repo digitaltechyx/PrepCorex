@@ -4,6 +4,7 @@ import {
   isAdminLikeUserDoc,
   isPartnerOrgOperatorDoc,
 } from "@/lib/api-admin-auth";
+import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
 import {
   DEFAULT_PRICING_PROFILE_ID,
   getPricingProfileCollectionPath,
@@ -97,7 +98,7 @@ export async function GET(request: NextRequest) {
   let callerCanManageOthers = false;
   let callerOrgId = "";
   try {
-    const decoded = await adminAuth().verifyIdToken(token);
+    const decoded = await verifyClientDataIdToken(token);
     callerUid = decoded.uid;
     const callerDoc = await adminDb().collection("users").doc(callerUid).get();
     const callerData = callerDoc.data() || null;

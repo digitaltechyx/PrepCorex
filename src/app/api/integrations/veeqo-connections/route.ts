@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminAuth, adminDb } from "@/lib/firebase-admin";
+import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
 
 export const dynamic = "force-dynamic";
 
@@ -26,7 +27,7 @@ export async function GET(request: NextRequest) {
   let callerUid: string;
   let isAdmin = false;
   try {
-    const decoded = await adminAuth().verifyIdToken(token);
+    const decoded = await verifyClientDataIdToken(token);
     callerUid = decoded.uid;
     const userDoc = await adminDb().collection("users").doc(callerUid).get();
     isAdmin = isAdminOrSubAdmin(userDoc.data() as Record<string, unknown> | undefined);
@@ -84,7 +85,7 @@ export async function DELETE(request: NextRequest) {
 
   let uid: string;
   try {
-    const decoded = await adminAuth().verifyIdToken(token);
+    const decoded = await verifyClientDataIdToken(token);
     uid = decoded.uid;
   } catch {
     return NextResponse.json({ error: "Invalid or expired token" }, { status: 401 });

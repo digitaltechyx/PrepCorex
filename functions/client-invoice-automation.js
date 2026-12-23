@@ -385,6 +385,7 @@ async function runClientInvoiceReminders(db, transporter, smtpConfig) {
 
   for (const userDoc of usersSnap.docs) {
     const userId = userDoc.id;
+    if (String((userDoc.data() || {}).clientAccountOwnerUid || "").trim()) continue;
     const pendingSnap = await db.collection(`users/${userId}/invoices`).where("status", "==", "pending").get();
 
     for (const docSnap of pendingSnap.docs) {

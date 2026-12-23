@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminDb, adminFieldValue } from "@/lib/firebase-admin";
-import { verifyBearerToken } from "@/lib/api-admin-auth";
+
 import {
   applyLabelBillingSpend,
   creditLabelWalletRefund,
@@ -12,6 +12,7 @@ import {
   buildShipBestCustomNo,
   purchaseLabelFromShipBest,
 } from "@/lib/shipbest-purchase";
+import { verifyClientDataBearerToken } from "@/lib/client-delegate-server";
 import {
   normalizeBuyLabelNote,
   shipbestRemarkFromLabelNote,
@@ -76,7 +77,7 @@ async function purchaseLabelFromShippo({
 
 export async function POST(request: NextRequest) {
   try {
-    const decoded = await verifyBearerToken(request);
+    const decoded = await verifyClientDataBearerToken(request);
     if (!decoded?.uid) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }

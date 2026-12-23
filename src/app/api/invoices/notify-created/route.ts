@@ -5,6 +5,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminAuth } from "@/lib/firebase-admin";
 import { notifyClientInvoiceCreated } from "@/lib/client-invoice-email-server";
+import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -36,7 +37,7 @@ async function isAuthorized(request: NextRequest): Promise<boolean> {
     const token = header.slice("Bearer ".length).trim();
     if (token && token !== CRON_SECRET) {
       try {
-        const decoded = await adminAuth().verifyIdToken(token);
+        const decoded = await verifyClientDataIdToken(token);
         if (isAdminLikeToken(decoded as Record<string, unknown>)) return true;
       } catch {
         return false;

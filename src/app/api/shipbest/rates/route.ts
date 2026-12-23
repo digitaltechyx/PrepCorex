@@ -4,9 +4,10 @@ import {
   filterVisibleBuyLabelRates,
   isBlockedShipBestUspsRate,
 } from "@/lib/buy-label-rate-display";
-import { verifyBearerToken } from "@/lib/api-admin-auth";
+
 import { adminDb } from "@/lib/firebase-admin";
 import { resolveBuyLabelsRateOptions } from "@/lib/label-billing-admin";
+import { verifyClientDataBearerToken } from "@/lib/client-delegate-server";
 import {
   shipbestGetProducts,
   shipbestTrialOrderPrice,
@@ -25,7 +26,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const decoded = await verifyBearerToken(request);
+    const decoded = await verifyClientDataBearerToken(request);
     const rateOpts = await resolveBuyLabelsRateOptions(adminDb(), decoded?.uid);
     if (!rateOpts.allowShipbest) {
       return NextResponse.json(

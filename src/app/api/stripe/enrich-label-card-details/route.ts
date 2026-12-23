@@ -4,10 +4,10 @@ import { adminDb } from "@/lib/firebase-admin";
 import {
   isAdminLikeToken,
   isAdminLikeUserDoc,
-  verifyBearerToken,
 } from "@/lib/api-admin-auth";
 import { cardSummaryFromPaymentIntent } from "@/lib/stripe-customer";
 import { isWalletLabelPayment } from "@/lib/label-refund";
+import { verifyClientDataBearerToken } from "@/lib/client-delegate-server";
 
 type CardPatch = {
   cardBrand: string;
@@ -21,7 +21,7 @@ type CardPatch = {
  */
 export async function POST(request: NextRequest) {
   try {
-    const decoded = await verifyBearerToken(request);
+    const decoded = await verifyClientDataBearerToken(request);
     if (!decoded?.uid) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }

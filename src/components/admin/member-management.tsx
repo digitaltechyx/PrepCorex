@@ -20,8 +20,9 @@ import type { UserProfile } from "@/types";
 import { EditUserForm } from "./edit-user-form";
 import { RoleFeatureManagement } from "./role-feature-management";
 import { UserAuditTrailPanel } from "./user-audit-trail-panel";
+import { ClientTeamAccessPanel } from "@/components/dashboard/client-team-access-panel";
 import { WipeUserDataDialog } from "./wipe-user-data-dialog";
-import { getUserRoles, hasRole, isAccountActivated, isPlatformStaff } from "@/lib/permissions";
+import { getUserRoles, hasFeature, hasRole, isAccountActivated, isPlatformStaff } from "@/lib/permissions";
 import { formatUserDisplayName } from "@/lib/format-user-display";
 import {
   asDateValue,
@@ -102,6 +103,7 @@ export function MemberManagement({
   const filteredUsers = useMemo(() => {
     const term = searchQuery.trim().toLowerCase();
     return users.filter((user) => {
+      if (String(user.clientAccountOwnerUid || "").trim()) return false;
       if (approvedOnDate) {
         const key = getUserApprovedDateKey(user);
         if (key !== approvedOnDate) return false;
@@ -823,6 +825,16 @@ export function MemberManagement({
                           </div>
                         </div>
                       )}
+                      {hasRole(user, "user") &&
+                      user.uid &&
+                      !String(user.clientAccountOwnerUid || "").trim() ? (
+                        <ClientTeamAccessPanel
+                          ownerUid={user.uid}
+                          title="Team access"
+                          description="Create a separate login for someone who can work in this client account."
+                          allowCreate={hasFeature(user, "team_access")}
+                        />
+                      ) : null}
                     </div>
                         </TabsContent>
                         <TabsContent value="roles" className="mt-4">

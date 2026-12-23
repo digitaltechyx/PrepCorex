@@ -8,6 +8,7 @@ import {
 } from "@/lib/tiktok-access-token";
 import { collectTikTokProductImageUrls } from "@/lib/tiktok-product-image";
 import { fetchTikTokSkuQuantities } from "@/lib/tiktok-inventory";
+import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -44,7 +45,7 @@ export async function PUT(request: NextRequest) {
 
   let uid: string;
   try {
-    const decoded = await adminAuth().verifyIdToken(token);
+    const decoded = await verifyClientDataIdToken(token);
     uid = decoded.uid;
     if (!uid) throw new Error("No uid");
   } catch {

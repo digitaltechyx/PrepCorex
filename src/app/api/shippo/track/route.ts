@@ -5,6 +5,7 @@ import {
   type CarrierTrackFetchResult,
 } from "@/lib/carrier-tracking-fetch";
 import { adminAuth } from "@/lib/firebase-admin";
+import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
 
 const allowedOrigins = [
   "https://prepservicesfba.com",
@@ -104,7 +105,7 @@ export async function POST(request: NextRequest) {
     const authHeader = request.headers.get("authorization");
     if (authHeader?.startsWith("Bearer ")) {
       try {
-        const decoded = await adminAuth().verifyIdToken(authHeader.slice(7).trim());
+        const decoded = await verifyClientDataIdToken(authHeader.slice(7).trim());
         clientUserId = decoded.uid;
       } catch {
         clientUserId = null;

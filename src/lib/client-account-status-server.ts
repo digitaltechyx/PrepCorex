@@ -222,4 +222,16 @@ export async function recordClientLastLogin(uid: string): Promise<void> {
   if (status !== "approved") return;
 
   await ref.set({ lastLoginAt: FieldValue.serverTimestamp() }, { merge: true });
+
+  const ownerUid = String(user.clientAccountOwnerUid || "").trim();
+  if (ownerUid && ownerUid !== uid) {
+    const ownerRef = adminDb().collection("users").doc(ownerUid);
+    const ownerSnap = await ownerRef.get();
+    if (!ownerSnap.exists) return;
+    const owner = ownerSnap.data() || {};
+    const ownerStatus = String(owner.status || "approved");
+    if (ownerStatus === "approved") {
+      await ownerRef.set({ lastLoginAt: FieldValue.serverTimestamp() }, { merge: true });
+    }
+  }
 }

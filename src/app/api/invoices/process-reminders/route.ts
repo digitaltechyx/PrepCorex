@@ -38,6 +38,7 @@ async function handleRequest(request: NextRequest) {
     const results: Record<string, unknown>[] = [];
 
     for (const userDoc of usersSnapshot.docs) {
+      if (String(userDoc.data()?.clientAccountOwnerUid || "").trim()) continue;
       const userResults = await processClientInvoiceRemindersForUser(userDoc.id);
       results.push(...userResults);
     }

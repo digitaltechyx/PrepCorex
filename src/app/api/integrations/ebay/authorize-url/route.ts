@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { adminAuth } from "@/lib/firebase-admin";
 import { getRequestHost, resolveEbayRuName } from "@/lib/ebay-oauth";
+import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +24,7 @@ export async function GET(request: Request) {
   }
 
   try {
-    await adminAuth().verifyIdToken(token);
+    await verifyClientDataIdToken(token);
   } catch {
     return NextResponse.json({ error: "Invalid or expired token" }, { status: 401 });
   }

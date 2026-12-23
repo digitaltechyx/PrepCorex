@@ -415,6 +415,8 @@ export type UserFeature =
   | "client_documents"
   /** Opt-in: LEXI™ client assistant. Not granted by default — admin enables per client. */
   | "lexi_assistant"
+  /** Opt-in: client can create limited team logins. Not granted by default — admin enables per client. */
+  | "team_access"
   | "integrations"
   | "integration_shopify"
   | "integration_ebay"
@@ -604,6 +606,14 @@ export interface UserProfile {
     authorityConfirmed: boolean;
     legalName?: string | null;
   } | null;
+  /** Client team login: Firestore uid of the owning client account. */
+  clientAccountOwnerUid?: string | null;
+  /** True when this login works inside another client's account. */
+  isClientDelegate?: boolean;
+  /** Real signed-in uid when `uid` is proxied to the client account. */
+  actorUid?: string | null;
+  /** Who created this delegated login. */
+  createdByUid?: string | null;
   /** Assigned pricing profile id (`standard`, `wholesale`, … or `custom_{uid}`). */
   pricingProfileId?: string | null;
   /** Product-base vs pallet-base storage billing (PrepCorex). */
@@ -2568,6 +2578,8 @@ export interface AuthContextType {
   userProfile: UserProfile | null;
   loading: boolean;
   signOut: () => Promise<void>;
+  /** Real Firebase Auth uid. Differs from `user.uid` for delegated client logins and View-as. */
+  actorUid?: string | null;
 }
 
 // Stripe & Shippo Integration Types

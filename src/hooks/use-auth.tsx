@@ -27,6 +27,7 @@ import {
 } from "@/lib/default-warehouse";
 import { normalizeUserLocationIds } from "@/lib/user-locations";
 import { isClientPortalAccount } from "@/lib/client-account-status";
+import { isClientDelegateProfile } from "@/lib/client-delegate";
 import { ViewAsClientContext } from "@/contexts/view-as-client-context";
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -108,11 +109,61 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         } as UserProfile;
       };
 
+      const applyActorProfile = async (raw: Record<string, unknown>) => {
+        const actorProfile = buildProfile(raw);
+        const ownerUid = String(raw.clientAccountOwnerUid || "").trim();
+        const actorStatus = String(raw.status || "approved");
+        if (!ownerUid || ownerUid === user.uid) {
+          setUserProfile(actorProfile);
+          return;
+        }
+        if (actorStatus === "deleted" || actorStatus === "disabled") {
+          setUserProfile({
+            ...actorProfile,
+            actorUid: user.uid,
+            isClientDelegate: true,
+            clientAccountOwnerUid: ownerUid,
+            status: actorStatus as UserProfile["status"],
+          });
+          return;
+        }
+        try {
+          const ownerSnap = await getDoc(doc(db, "users", ownerUid));
+          if (!ownerSnap.exists()) {
+            setUserProfile(null);
+            return;
+          }
+          const owner = buildProfile(ownerSnap.data() as Record<string, unknown>);
+          const ownerStatus = String(owner.status || "approved");
+          setUserProfile({
+            ...owner,
+            uid: ownerUid,
+            actorUid: user.uid,
+            isClientDelegate: true,
+            clientAccountOwnerUid: ownerUid,
+            email: actorProfile.email,
+            name: actorProfile.name,
+            phone: actorProfile.phone,
+            profilePictureUrl: actorProfile.profilePictureUrl,
+            features: Array.isArray(actorProfile.features) ? actorProfile.features : [],
+            role: "user",
+            roles: ["user"],
+            status:
+              actorStatus !== "approved"
+                ? (actorStatus as UserProfile["status"])
+                : ((ownerStatus || "approved") as UserProfile["status"]),
+          });
+        } catch (ownerErr) {
+          console.error("Could not load client account for delegated login:", ownerErr);
+          setUserProfile(null);
+        }
+      };
+
       (async () => {
         try {
           const serverSnap = await getDocFromServer(userRef);
           if (serverSnap.exists()) {
-            setUserProfile(buildProfile(serverSnap.data()));
+            await applyActorProfile(serverSnap.data() as Record<string, unknown>);
           } else {
             setUserProfile(null);
           }
@@ -120,7 +171,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           try {
             const fallbackSnap = await getDoc(userRef);
             if (fallbackSnap.exists()) {
-              setUserProfile(buildProfile(fallbackSnap.data()));
+              await applyActorProfile(fallbackSnap.data() as Record<string, unknown>);
             } else {
               setUserProfile(null);
             }
@@ -137,11 +188,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         userRef,
         (docSnapshot) => {
           if (docSnapshot.exists()) {
-            setUserProfile(buildProfile(docSnapshot.data()));
+            void applyActorProfile(docSnapshot.data() as Record<string, unknown>).finally(() => {
+              setLoading(false);
+            });
           } else {
             setUserProfile(null);
+            setLoading(false);
           }
-          setLoading(false);
         },
         (error) => {
           if (error?.message?.includes('aborted') || error?.message?.includes('user aborted') || error?.code === 'cancelled') return;
@@ -161,6 +214,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   useEffect(() => {
     if (!user?.uid || !userProfile) return;
     if (!hasRole(userProfile, "user")) return;
+    if (isClientDelegateProfile(userProfile)) return;
     const locs = normalizeUserLocationIds(userProfile.locations);
     let cancelled = false;
     (async () => {
@@ -239,7 +293,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   };
 
   return (
-    <AuthContext.Provider value={{ user, userProfile, loading, signOut }}>
+    <AuthContext.Provider value={{ user, userProfile, loading, signOut, actorUid: user?.uid ?? null }}>
       {children}
     </AuthContext.Provider>
   );
@@ -255,13 +309,21 @@ export const useAuth = () => {
   // Never wrap admin routes as the client (that was kicking admins to /login).
   const viewAs = useContext(ViewAsClientContext);
 
+  const delegateOwnerUid =
+    !viewAs?.isViewingAsClient && isClientDelegateProfile(context.userProfile)
+      ? String(context.userProfile?.clientAccountOwnerUid || "").trim()
+      : "";
+
   const proxiedUser = useMemo(() => {
-    if (!context.user || !viewAs?.isViewingAsClient || !viewAs.targetUid) {
+    const proxyUid = viewAs?.isViewingAsClient && viewAs.targetUid
+      ? viewAs.targetUid
+      : delegateOwnerUid || null;
+    if (!context.user || !proxyUid) {
       return context.user;
     }
     return new Proxy(context.user, {
       get(target, prop, receiver) {
-        if (prop === "uid") return viewAs.targetUid;
+        if (prop === "uid") return proxyUid;
         const value = Reflect.get(target, prop, receiver);
         if (typeof value === "function") {
           return (value as (...args: unknown[]) => unknown).bind(target);
@@ -269,12 +331,13 @@ export const useAuth = () => {
         return value;
       },
     });
-  }, [context.user, viewAs?.isViewingAsClient, viewAs?.targetUid]);
+  }, [context.user, viewAs?.isViewingAsClient, viewAs?.targetUid, delegateOwnerUid]);
 
   if (viewAs?.targetLoading) {
     return {
       ...context,
       loading: true,
+      actorUid: context.user?.uid ?? null,
     };
   }
 
@@ -284,9 +347,23 @@ export const useAuth = () => {
       userProfile: viewAs.targetProfile,
       loading: context.loading,
       signOut: context.signOut,
+      actorUid: context.user?.uid ?? null,
     };
   }
 
-  return context;
+  if (delegateOwnerUid && context.user) {
+    return {
+      user: proxiedUser,
+      userProfile: context.userProfile,
+      loading: context.loading,
+      signOut: context.signOut,
+      actorUid: context.user.uid,
+    };
+  }
+
+  return {
+    ...context,
+    actorUid: context.user?.uid ?? null,
+  };
 };
 

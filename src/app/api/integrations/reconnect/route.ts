@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { verifyBearerToken } from "@/lib/api-admin-auth";
+
 import { adminDb } from "@/lib/firebase-admin";
 import { getEtsyRedirectUri } from "@/lib/etsy-oauth";
 import { getTikTokRedirectUri } from "@/lib/tiktok-oauth";
@@ -9,6 +9,7 @@ import {
   integrationsAbsoluteUrl,
 } from "@/lib/integrations-public-url";
 import { ensureShipStationWebhooks } from "@/lib/shipstation-webhooks";
+import { verifyClientDataBearerToken } from "@/lib/client-delegate-server";
 
 export const dynamic = "force-dynamic";
 
@@ -22,7 +23,7 @@ export const dynamic = "force-dynamic";
  */
 export async function POST(request: NextRequest) {
   try {
-    const decoded = await verifyBearerToken(request);
+    const decoded = await verifyClientDataBearerToken(request);
     if (!decoded?.uid) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
@@ -146,7 +147,7 @@ export async function POST(request: NextRequest) {
 
 export async function GET(request: NextRequest) {
   try {
-    const decoded = await verifyBearerToken(request);
+    const decoded = await verifyClientDataBearerToken(request);
     if (!decoded?.uid) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }

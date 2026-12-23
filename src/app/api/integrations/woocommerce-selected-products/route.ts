@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminAuth, adminDb, adminFieldValue } from "@/lib/firebase-admin";
+import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
 import {
   wooListProducts,
   wooListProductVariations,
@@ -26,7 +27,7 @@ export async function PUT(request: NextRequest) {
 
   let uid: string;
   try {
-    const decoded = await adminAuth().verifyIdToken(token);
+    const decoded = await verifyClientDataIdToken(token);
     uid = decoded.uid;
     if (!uid) throw new Error("No uid");
   } catch {

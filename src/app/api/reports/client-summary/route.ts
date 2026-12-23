@@ -1,23 +1,23 @@
 import { NextRequest, NextResponse } from "next/server";
-import { adminDb } from "@/lib/firebase-admin";
-import { verifyBearerToken } from "@/lib/api-admin-auth";
 import { parseReportDateRange } from "@/lib/admin-reports-request-utils";
 import { buildClientReport } from "@/lib/client-reports-server";
 import { hasFeature } from "@/lib/permissions";
-import type { UserProfile } from "@/types";
+import {
+  loadEffectiveClientProfile,
+  verifyClientDataBearerToken,
+} from "@/lib/client-delegate-server";
+import { verifyBearerToken } from "@/lib/api-admin-auth";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: NextRequest) {
-  const decoded = await verifyBearerToken(request);
-  if (!decoded?.uid) {
+  const actor = await verifyBearerToken(request);
+  const decoded = await verifyClientDataBearerToken(request);
+  if (!actor?.uid || !decoded?.uid) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const snap = await adminDb().collection("users").doc(decoded.uid).get();
-  const profile = snap.exists
-    ? ({ uid: decoded.uid, ...(snap.data() as object) } as UserProfile)
-    : null;
+  const profile = await loadEffectiveClientProfile(actor.uid);
   if (!profile || !hasFeature(profile, "view_reports")) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }

@@ -154,6 +154,10 @@ async function runClientAccountInactivity(db) {
 
   for (const userDoc of usersSnap.docs) {
     const data = userDoc.data() || {};
+    if (String(data.clientAccountOwnerUid || "").trim()) {
+      metrics.skipped += 1;
+      continue;
+    }
     if (!isClientPortalUser(data)) continue;
 
     const status = String(data.status || "approved");

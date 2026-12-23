@@ -3,7 +3,6 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   isAdminLikeToken,
   isAdminLikeUserDoc,
-  verifyBearerToken,
 } from "@/lib/api-admin-auth";
 import {
   buildClientFefoStockRows,
@@ -11,13 +10,14 @@ import {
   type RawClientInventoryDoc,
 } from "@/lib/client-fefo-stock";
 import { adminDb } from "@/lib/firebase-admin";
+import { verifyClientDataBearerToken } from "@/lib/client-delegate-server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(request: NextRequest) {
   try {
-    const decoded = await verifyBearerToken(request);
+    const decoded = await verifyClientDataBearerToken(request);
     if (!decoded?.uid) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }

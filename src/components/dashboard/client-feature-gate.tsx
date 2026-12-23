@@ -7,6 +7,7 @@ import { useToast } from "@/hooks/use-toast";
 import { hasRole, hasFeature } from "@/lib/permissions";
 import { getRequiredFeatureForPath } from "@/lib/dashboard-routes";
 import { canAccessIntegrationPath } from "@/lib/integration-permissions";
+import { isClientDelegateProfile } from "@/lib/client-delegate";
 import {
   FEATURE_RESTRICTED_DESCRIPTION,
   FEATURE_RESTRICTED_TITLE,
@@ -98,6 +99,28 @@ export function ClientFeatureGate({ children }: { children: React.ReactNode }) {
   const { userProfile } = useAuth();
 
   const path = (pathname ?? "").replace(/\/$/, "") || "/";
+  if (path === "/dashboard/team-access" && isClientDelegateProfile(userProfile)) {
+    return (
+      <RestrictedFeatureOverlay
+        title="Team access is limited"
+        description="Only the client account owner can create or change team logins."
+      />
+    );
+  }
+  if (
+    path === "/dashboard/team-access" &&
+    userProfile &&
+    hasRole(userProfile, "user") &&
+    !hasRole(userProfile, "admin") &&
+    !hasFeature(userProfile, "team_access")
+  ) {
+    return (
+      <RestrictedFeatureOverlay
+        title="Team access is not enabled"
+        description="Ask PrepCorex admin to enable Team access for this account."
+      />
+    );
+  }
   const requiredFeature = getRequiredFeatureForPath(path);
 
   if (!requiredFeature) {

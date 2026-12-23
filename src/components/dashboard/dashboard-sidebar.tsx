@@ -57,6 +57,7 @@ import { useManagedUsers } from "@/hooks/use-managed-users";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { hasRole, hasFeature } from "@/lib/permissions";
+import { isClientDelegateProfile } from "@/lib/client-delegate";
 import {
   getOrderPlatformFromPath,
   canViewIntegrationOrders,
@@ -109,6 +110,7 @@ const SHOW_MORE_CHILD_PATHS = [
   "/dashboard/reports",
   "/dashboard/documents",
   "/dashboard/integrations",
+  "/dashboard/team-access",
 ];
 
 export function DashboardSidebar() {
@@ -620,6 +622,15 @@ export function DashboardSidebar() {
       requiredRole: "commission_agent" as const,
       requiredFeature: "affiliate_dashboard" as const,
     },
+    {
+      title: "Team access",
+      url: "/dashboard/team-access",
+      icon: Users,
+      color: "text-slate-700",
+      badge: null,
+      requiredRole: "user" as const,
+      requiredFeature: "team_access" as const,
+    },
   ];
 
   // Show pack-allowed client items even when the admin has not granted them
@@ -635,6 +646,9 @@ export function DashboardSidebar() {
       if (item.requiredRole === "user") {
         if (item.url === "/dashboard/integrations") {
           return isIntegrationsNavVisible(userProfile);
+        }
+        if (item.url === "/dashboard/team-access") {
+          return !isClientDelegateProfile(userProfile) && hasFeature(userProfile, "team_access");
         }
         if (item.requiredFeature) {
           return isClientNavFeatureVisible(userProfile, item.requiredFeature);
@@ -708,6 +722,7 @@ export function DashboardSidebar() {
       icon: Shield,
       color: "text-blue-600",
       badge: totalAdminAttentionCount > 0 ? totalAdminAttentionCount : null,
+      restricted: false,
     });
   }
   if (hasUserRole && showAffiliateAccess) {
@@ -717,6 +732,7 @@ export function DashboardSidebar() {
       icon: UserCheck,
       color: "text-purple-600",
       badge: affiliateAttentionCount > 0 ? affiliateAttentionCount : null,
+      restricted: false,
     });
   }
 
@@ -728,6 +744,7 @@ export function DashboardSidebar() {
           icon: LayoutDashboard,
           color: "text-blue-600",
           badge: totalAdminAttentionCount > 0 ? totalAdminAttentionCount : null,
+          restricted: false,
         },
         {
           title: "Integrations",
@@ -735,6 +752,7 @@ export function DashboardSidebar() {
           icon: Plug,
           color: "text-emerald-600",
           badge: null as number | null | undefined,
+          restricted: false,
         },
       ]
     : mainClientNavItems;
@@ -813,6 +831,7 @@ export function DashboardSidebar() {
         icon: ClipboardList,
         color: "text-teal-600",
         badge: ordersMenuBadge,
+        restricted: false,
       });
     }
 
@@ -823,6 +842,7 @@ export function DashboardSidebar() {
         icon: Tags,
         color: "text-blue-600",
         badge: labelsMenuBadge,
+        restricted: false,
       });
     }
 
@@ -839,6 +859,7 @@ export function DashboardSidebar() {
         icon: MoreHorizontal,
         color: "text-slate-600",
         badge: showMoreMenuBadge,
+        restricted: false,
       });
     }
 

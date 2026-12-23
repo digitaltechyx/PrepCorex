@@ -116,6 +116,11 @@ async function handleRequest(request: NextRequest) {
       const userData = userDoc.data() || {};
 
       // Skip if user is deleted or not approved
+      if (String(userData.clientAccountOwnerUid || "").trim()) {
+        results.push({ userId, status: "skipped_delegate" });
+        continue;
+      }
+
       if (userData.status === "deleted" || (userData.status && userData.status !== "approved")) {
         results.push({ userId, status: "skipped_user_not_approved" });
         continue;

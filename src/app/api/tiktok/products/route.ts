@@ -6,6 +6,7 @@ import {
   TikTokReconnectRequired,
 } from "@/lib/tiktok-access-token";
 import { collectTikTokProductImageUrls } from "@/lib/tiktok-product-image";
+import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
 import {
   fetchTikTokSkuQuantities,
   quantityFromTikTokSkuStockInfos,
@@ -47,7 +48,7 @@ export async function GET(request: NextRequest) {
 
   let uid: string;
   try {
-    const decoded = await adminAuth().verifyIdToken(token);
+    const decoded = await verifyClientDataIdToken(token);
     uid = decoded.uid;
     if (!uid) throw new Error("No uid");
   } catch {

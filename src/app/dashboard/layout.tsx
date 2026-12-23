@@ -16,6 +16,7 @@ import { LexiClientChat } from "@/components/dashboard/lexi/lexi-client-chat";
 import { UserAuditActivityTracker } from "@/components/audit/user-audit-activity-tracker";
 import { DashboardNavProvider } from "@/contexts/dashboard-nav-context";
 import { hasRole, getUserRoles, isAccountActivated, hasFeature } from "@/lib/permissions";
+import { isClientDelegateProfile } from "@/lib/client-delegate";
 import { isEmailVerificationSatisfied } from "@/lib/email-verification";
 import { userRequiresEmailVerification } from "@/lib/email-verification";
 import { loginPathWithNext } from "@/lib/safe-redirect";
@@ -285,6 +286,12 @@ export default function DashboardLayout({
           <main className="flex flex-1 flex-col gap-3 overflow-auto overflow-x-hidden p-3 sm:gap-6 sm:p-6 lg:p-8 w-full min-w-0 max-w-full">
             <div className="w-full min-w-0 max-w-full space-y-3 sm:space-y-4">
               <ClientInvoiceLateFeeNotice />
+              {isClientDelegateProfile(userProfile) ? (
+                <div className="rounded-md border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-900">
+                  Signed in as {userProfile?.name || userProfile?.email || "team member"} on{" "}
+                  {userProfile?.companyName || "this client account"}. You can use only the features granted to you.
+                </div>
+              ) : null}
               <ClientFeatureGate>{children}</ClientFeatureGate>
             </div>
           </main>

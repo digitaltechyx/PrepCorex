@@ -3,6 +3,7 @@ import { FieldValue } from "firebase-admin/firestore";
 import { adminAuth, adminDb } from "@/lib/firebase-admin";
 import { isAdminLikeUserDoc, isPartnerOrgOperatorDoc } from "@/lib/api-admin-auth";
 import { MASTER_ORGANIZATION_ID } from "@/lib/organization-constants";
+import { callerCanAccessClientUid } from "@/lib/client-delegate-server";
 
 export type ManageClientAuth =
   | {
@@ -46,7 +47,7 @@ export async function assertCanManageClientUser(
     const actorName = String(actor?.name || actor?.email || decoded.email || uid);
     const actorOrg = String(actor?.organizationId || "").trim() || null;
 
-    if (uid === targetId) {
+    if (uid === targetId || (await callerCanAccessClientUid(uid, targetId))) {
       return {
         ok: true,
         uid,

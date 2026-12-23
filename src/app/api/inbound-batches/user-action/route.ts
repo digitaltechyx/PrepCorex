@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { verifyBearerToken } from "@/lib/api-admin-auth";
+
 import { getAdminDb, getAdminFieldValue } from "@/lib/firebase-admin";
+import { verifyClientDataBearerToken } from "@/lib/client-delegate-server";
 
 export const runtime = "nodejs";
 
@@ -59,7 +60,7 @@ async function refreshBatchCounts(userId: string, batchId: string) {
 }
 
 export async function POST(request: NextRequest) {
-  const decoded = await verifyBearerToken(request);
+  const decoded = await verifyClientDataBearerToken(request);
   if (!decoded?.uid) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }

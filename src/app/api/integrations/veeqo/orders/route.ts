@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminAuth, adminDb } from "@/lib/firebase-admin";
 import { syncVeeqoOrdersForConnection } from "@/lib/veeqo-sync";
+import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
 
 export const dynamic = "force-dynamic";
 
@@ -40,7 +41,7 @@ async function resolveCaller(request: NextRequest): Promise<{ callerUid: string;
   const token = authHeader.slice(7).trim();
   if (!token) throw Object.assign(new Error("Unauthorized"), { status: 401 });
 
-  const decoded = await adminAuth().verifyIdToken(token);
+  const decoded = await verifyClientDataIdToken(token);
   if (!decoded.uid) throw Object.assign(new Error("Unauthorized"), { status: 401 });
 
   const userDoc = await adminDb().collection("users").doc(decoded.uid).get();

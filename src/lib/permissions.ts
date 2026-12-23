@@ -2,6 +2,7 @@ import type { UserProfile, UserRole, UserFeature } from "@/types";
 import { canAccessIntegrationPath } from "@/lib/integration-permissions";
 import { getRequiredFeatureForPath } from "@/lib/dashboard-routes";
 import { isFeatureAllowedByUserPack } from "@/lib/organization-feature-pack";
+import { isClientDelegateProfile } from "@/lib/client-delegate";
 
 /**
  * Default features for client users after MSA activation (and for legacy users with features).
@@ -235,6 +236,9 @@ export function hasFeature(userProfile: UserProfile | null | undefined, feature:
 
   if (hasRole(userProfile, "user")) {
     if (!isAccountActivated(userProfile)) return false;
+    if (isClientDelegateProfile(userProfile)) {
+      return Array.isArray(features) && features.includes(feature);
+    }
     if (hasExplicitFeatures) {
       if (features.includes(feature)) return true;
       // Existing clients: Reports ships with Dashboard until admin saves an explicit grant.

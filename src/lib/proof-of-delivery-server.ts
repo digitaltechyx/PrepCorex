@@ -8,6 +8,7 @@ import {
 } from "@/lib/api-admin-auth";
 import { MASTER_ORGANIZATION_ID } from "@/lib/organization-constants";
 import { hasRole } from "@/lib/permissions";
+import { resolveClientDataUid } from "@/lib/client-delegate-server";
 import type { UserProfile } from "@/types";
 import {
   PROOF_OF_DELIVERY_COLLECTION,
@@ -130,12 +131,14 @@ export async function requireProofOfDeliveryAuth(
   if (!decoded?.uid) {
     return { ok: false, status: 401, error: "Unauthorized" };
   }
-  const snap = await adminDb().collection("users").doc(decoded.uid).get();
+  const actorUid = decoded.uid;
+  const dataUid = await resolveClientDataUid(actorUid);
+  const snap = await adminDb().collection("users").doc(actorUid).get();
   if (!snap.exists) {
     return { ok: false, status: 403, error: "User profile not found" };
   }
   const data = snap.data() ?? {};
-  const profile = { uid: decoded.uid, ...data } as UserProfile;
+  const profile = { uid: actorUid, ...data } as UserProfile;
   const isPlatformAdmin =
     isAdminLikeToken(decoded as Record<string, unknown>) ||
     isAdminLikeUserDoc(data) ||
@@ -150,8 +153,8 @@ export async function requireProofOfDeliveryAuth(
   return {
     ok: true,
     auth: {
-      uid: decoded.uid,
-      name: String(data.name || decoded.name || data.email || decoded.email || decoded.uid),
+      uid: dataUid,
+      name: String(data.name || decoded.name || data.email || decoded.email || actorUid),
       isPlatformAdmin,
       isAdmin: isPlatformAdmin || partnerOrgOk,
       isPartnerOperator: partnerOrgOk,

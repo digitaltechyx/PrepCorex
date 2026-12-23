@@ -3,6 +3,7 @@ import { adminAuth, adminDb, adminFieldValue } from "@/lib/firebase-admin";
 import type { ShopifySelectedVariant } from "@/types";
 import { shopifyAdminRestUrl } from "@/lib/shopify-api";
 import { getValidShopifyAccessToken } from "@/lib/shopify-access-token";
+import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
 
 export const dynamic = "force-dynamic";
 
@@ -34,7 +35,7 @@ export async function PUT(request: NextRequest) {
 
   let uid: string;
   try {
-    const decoded = await adminAuth().verifyIdToken(token);
+    const decoded = await verifyClientDataIdToken(token);
     uid = decoded.uid;
     if (!uid) throw new Error("No uid");
   } catch {

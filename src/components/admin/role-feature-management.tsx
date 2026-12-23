@@ -81,6 +81,11 @@ const CLIENT_FEATURES: { value: UserFeature; label: string; description: string 
     label: "LEXI™ Assistant",
     description: "Client chat assistant for own inventory, inbound/outbound requests (Confirm required). Off by default — enable only for selected clients.",
   },
+  {
+    value: "team_access",
+    label: "Team access",
+    description: "Client can create separate logins and grant selected features. Off by default — enable only for selected clients.",
+  },
   { value: "affiliate_dashboard", label: "Affiliate Dashboard", description: "Access affiliate/commission dashboard" },
 ];
 

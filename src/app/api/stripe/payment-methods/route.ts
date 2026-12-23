@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { verifyBearerToken } from "@/lib/api-admin-auth";
+
 import { detachSavedCard, listSavedCards } from "@/lib/stripe-customer";
+import { verifyClientDataBearerToken } from "@/lib/client-delegate-server";
 
 /** GET — list saved cards for the signed-in user */
 export async function GET(request: NextRequest) {
   try {
-    const decoded = await verifyBearerToken(request);
+    const decoded = await verifyClientDataBearerToken(request);
     if (!decoded?.uid) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
@@ -24,7 +25,7 @@ export async function GET(request: NextRequest) {
 /** DELETE — remove a saved card (?paymentMethodId=pm_xxx) */
 export async function DELETE(request: NextRequest) {
   try {
-    const decoded = await verifyBearerToken(request);
+    const decoded = await verifyClientDataBearerToken(request);
     if (!decoded?.uid) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }

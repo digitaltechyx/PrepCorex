@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { adminDb, adminStorageBucket } from "@/lib/firebase-admin";
 import { verifyBearerToken } from "@/lib/api-admin-auth";
+import { resolveClientDataUid } from "@/lib/client-delegate-server";
 import { assertCanManageClientUser } from "@/lib/partner-client-auth";
 import { firebaseDownloadUrl } from "@/lib/organization-assets-server";
 import {
@@ -250,7 +251,8 @@ export async function authorizeLabelUpload(
     return { ok: false, status: 401, error: "Please sign in again to upload labels." };
   }
   const uid = decoded.uid;
-  const clientUserId = String(requestedClientUserId || "").trim() || uid;
+  const dataUid = await resolveClientDataUid(uid);
+  const clientUserId = String(requestedClientUserId || "").trim() || dataUid;
 
   if (clientUserId !== uid) {
     const manage = await assertCanManageClientUser(request, clientUserId);

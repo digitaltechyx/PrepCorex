@@ -162,9 +162,32 @@ service cloud.firestore {
       return signedIn() && request.auth.uid == userId;
     }
 
+    function isActiveDelegateDoc() {
+      return currentUserDoc().exists &&
+        currentUserDoc().data.clientAccountOwnerUid is string &&
+        currentUserDoc().data.clientAccountOwnerUid.size() > 0 &&
+        currentUserDoc().data.status != 'deleted' &&
+        currentUserDoc().data.status != 'disabled';
+    }
+
+    function isClientDelegateFor(userId) {
+      return signedIn() &&
+        isActiveDelegateDoc() &&
+        currentUserDoc().data.clientAccountOwnerUid == userId;
+    }
+
+    function isClientDataActor(userId) {
+      return isSelf(userId) || isClientDelegateFor(userId);
+    }
+
+    function delegateSelfUpdateKeepsBounds() {
+      return request.resource.data.diff(resource.data).affectedKeys()
+        .hasOnly(['name', 'phone', 'profilePictureUrl', 'password', 'lastLoginAt']);
+    }
+
     // Unified client-data access (PrepCorex staff + partner org operators ≈ sub-admin).
     function canActOnUserData(userId) {
-      return isSelf(userId) || isAdminOrSubAdmin() || isWarehouseOperator() ||
+      return isClientDataActor(userId) || isAdminOrSubAdmin() || isWarehouseOperator() ||
         canPartnerManageUser(userId);
     }
 
@@ -176,7 +199,14 @@ service cloud.firestore {
     // ---- USERS (profiles) ----
     match /users/{userId} {
       // PrepCorex path unchanged
-      allow get, update: if isSelfOrAdmin(userId);
+      allow get: if isSelfOrAdmin(userId) || isClientDelegateFor(userId);
+      allow update: if isAdminOrSubAdmin();
+      allow update: if isSelf(userId) && (
+        !('clientAccountOwnerUid' in resource.data) ||
+        resource.data.clientAccountOwnerUid == null ||
+        resource.data.clientAccountOwnerUid == '' ||
+        delegateSelfUpdateKeepsBounds()
+      );
 
       // Additive partner same-org access (separate allows — do not rewrite PrepCorex path)
       allow get: if canPartnerManageUser(userId);
@@ -196,7 +226,7 @@ service cloud.firestore {
       allow read: if canActOnUserData(userId);
       allow create: if canActOnUserData(userId);
       allow update: if isAdminOrSubAdmin() || isWarehouseOperator() || (
-        isSelf(userId) &&
+        isClientDataActor(userId) &&
         resource.data.status == 'pending' &&
         request.resource.data.status == 'cancelled' &&
         request.resource.data.cancellationReason is string &&
@@ -209,10 +239,10 @@ service cloud.firestore {
     }
 
     match /users/{userId}/inboundBatches/{batchId} {
-      allow read: if isSelf(userId) || isAdminOrSubAdmin() || isWarehouseOperator();
+      allow read: if isClientDataActor(userId) || isAdminOrSubAdmin() || isWarehouseOperator();
       allow read: if canPartnerManageUser(userId);
       // Parent batch docs must be creatable (lines alone are not enough).
-      allow create: if isSelf(userId) || isAdminOrSubAdmin() || isWarehouseOperator();
+      allow create: if isClientDataActor(userId) || isAdminOrSubAdmin() || isWarehouseOperator();
       allow create: if canPartnerManageUser(userId);
       allow update: if isAdminOrSubAdmin() || isWarehouseOperator();
       allow update: if canPartnerManageUser(userId);
@@ -221,8 +251,8 @@ service cloud.firestore {
     }
 
     match /users/{userId}/inboundBatches/{batchId}/lines/{lineId} {
-      allow read: if isSelf(userId) || isAdminOrSubAdmin() || isWarehouseOperator();
-      allow create: if isSelf(userId);
+      allow read: if isClientDataActor(userId) || isAdminOrSubAdmin() || isWarehouseOperator();
+      allow create: if isClientDataActor(userId);
       allow create: if canPartnerManageUser(userId);
       allow update: if isAdminOrSubAdmin() || isWarehouseOperator();
       allow update: if canPartnerManageUser(userId);
@@ -231,9 +261,9 @@ service cloud.firestore {
     }
 
     match /users/{userId}/inboundImportJobs/{jobId} {
-      allow read: if isSelf(userId);
-      allow create: if isSelf(userId);
-      allow update: if isSelf(userId) && (
+      allow read: if isClientDataActor(userId);
+      allow create: if isClientDataActor(userId);
+      allow update: if isClientDataActor(userId) && (
         (
           resource.data.status == 'uploading' &&
           request.resource.data.status == 'queued' &&
@@ -248,13 +278,13 @@ service cloud.firestore {
     }
 
     match /users/{userId}/inboundImportJobs/{jobId}/chunks/{chunkId} {
-      allow read: if isSelf(userId);
-      allow create: if isSelf(userId);
+      allow read: if isClientDataActor(userId);
+      allow create: if isClientDataActor(userId);
       allow update, delete: if false;
     }
 
     match /users/{userId}/inboundReceiveLogs/{logId} {
-      allow read: if isSelf(userId) || isAdminOrSubAdmin();
+      allow read: if isClientDataActor(userId) || isAdminOrSubAdmin();
       allow create: if isAdminOrSubAdmin() || isWarehouseOperator();
     }
 
@@ -269,7 +299,7 @@ service cloud.firestore {
       allow read: if canActOnUserData(userId);
       allow create: if canActOnUserData(userId);
       allow update: if isAdminOrSubAdmin() || isWarehouseOperator() || (
-        isSelf(userId) && (
+        isClientDataActor(userId) && (
           (
             resource.data.status == 'pending' &&
             request.resource.data.status == 'cancelled' &&
@@ -319,7 +349,7 @@ service cloud.firestore {
 
     // ---- ALL USER SUBCOLLECTIONS ----
     match /users/{userId}/{document=**} {
-      allow read, write: if isSelfOrAdmin(userId);
+      allow read, write: if isSelfOrAdmin(userId) || isClientDelegateFor(userId);
       // Additive partner same-org (separate allow — PrepCorex path untouched)
       allow read, write: if canPartnerManageUser(userId);
     }
@@ -518,12 +548,15 @@ service cloud.firestore {
     match /quarantineRequests/{requestId} {
       allow read: if isAdminOrSubAdmin()
                   || isWarehouseOperator()
-                  || (signedIn() && resource.data.userId == request.auth.uid);
+                  || (signedIn() && resource.data.userId == request.auth.uid)
+                  || (signedIn() && isClientDelegateFor(resource.data.userId));
       allow create: if isAdminOrSubAdmin()
-                    || (signedIn() && request.resource.data.userId == request.auth.uid);
+                    || (signedIn() && request.resource.data.userId == request.auth.uid)
+                    || (signedIn() && isClientDelegateFor(request.resource.data.userId));
       allow update: if isAdminOrSubAdmin()
                     || isWarehouseOperator()
-                    || (signedIn() && resource.data.userId == request.auth.uid);
+                    || (signedIn() && resource.data.userId == request.auth.uid)
+                    || (signedIn() && isClientDelegateFor(resource.data.userId));
       allow delete: if isAdminOrSubAdmin();
     }
 

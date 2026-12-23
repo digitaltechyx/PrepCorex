@@ -86,6 +86,10 @@ async function handleRequest(request: NextRequest) {
     for (const userDoc of usersSnapshot.docs) {
       const userId = userDoc.id;
       const userData = userDoc.data() || {};
+      if (String(userData.clientAccountOwnerUid || "").trim()) {
+        results.push({ userId, status: "skipped_delegate" });
+        continue;
+      }
 
       // Get ALL shipments for this user (not just today's)
       const shipmentsSnapshot = await db

@@ -5,6 +5,7 @@ import {
   type QueryDocumentSnapshot,
 } from "firebase-admin/firestore";
 import { adminAuth, adminDb } from "@/lib/firebase-admin";
+import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -48,7 +49,7 @@ export async function POST(request: NextRequest) {
     if (!authHeader?.startsWith("Bearer ")) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
-    const decoded = await adminAuth().verifyIdToken(authHeader.slice(7).trim());
+    const decoded = await verifyClientDataIdToken(authHeader.slice(7).trim());
     const body = await request.json().catch(() => ({}));
     const userId = String(body.userId || decoded.uid).trim();
     if (!userId) {

@@ -1,6 +1,7 @@
 import { AccessToken } from "livekit-server-sdk";
 import { adminAuth, adminDb } from "@/lib/firebase-admin";
 import { verifyBearerToken } from "@/lib/api-admin-auth";
+import { resolveClientDataUid } from "@/lib/client-delegate-server";
 import { hasFeature, hasRole } from "@/lib/permissions";
 import type { UserProfile } from "@/types";
 import type {
@@ -42,12 +43,14 @@ export async function requireWarehouseCameraAuth(
   if (!decoded?.uid) {
     return { ok: false, status: 401, error: "Unauthorized" };
   }
-  const snap = await adminDb().collection("users").doc(decoded.uid).get();
+  const actorUid = decoded.uid;
+  const dataUid = await resolveClientDataUid(actorUid);
+  const snap = await adminDb().collection("users").doc(actorUid).get();
   if (!snap.exists) {
     return { ok: false, status: 403, error: "User profile not found" };
   }
   const data = snap.data() ?? {};
-  const profile = { uid: decoded.uid, ...data } as UserProfile;
+  const profile = { uid: actorUid, ...data } as UserProfile;
   const isAdmin = hasRole(profile, "admin") || hasRole(profile, "sub_admin");
   const canOperate =
     isAdmin ||
@@ -57,7 +60,7 @@ export async function requireWarehouseCameraAuth(
   return {
     ok: true,
     auth: {
-      uid: decoded.uid,
+      uid: dataUid,
       name: String(data.name || decoded.name || data.email || decoded.email || decoded.uid),
       email: String(data.email || decoded.email || ""),
       profile,

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminAuth, adminDb } from "@/lib/firebase-admin";
+import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
 import {
   executeAmazonQuickFulfill,
   type AmazonQuickFulfillLineInput,
@@ -19,7 +20,7 @@ export async function POST(request: NextRequest) {
 
   let callerName = "Admin";
   try {
-    const decoded = await adminAuth().verifyIdToken(token);
+    const decoded = await verifyClientDataIdToken(token);
     if (!decoded.uid) throw new Error("No uid");
     const userDoc = await adminDb().collection("users").doc(decoded.uid).get();
     const data = userDoc.data();

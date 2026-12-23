@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminDb, adminFieldValue } from "@/lib/firebase-admin";
-import { verifyBearerToken } from "@/lib/api-admin-auth";
+
 import { resolveShipBestCustomNo } from "@/lib/label-refund";
 import { shipbestOrderDetail } from "@/lib/shipbest-api";
 import type { LabelPurchase } from "@/types";
+import { verifyClientDataBearerToken } from "@/lib/client-delegate-server";
 
 /**
  * Re-fetch ShipBest order detail and persist labelUrl / tracking when the PDF
@@ -11,7 +12,7 @@ import type { LabelPurchase } from "@/types";
  */
 export async function POST(request: NextRequest) {
   try {
-    const decoded = await verifyBearerToken(request);
+    const decoded = await verifyClientDataBearerToken(request);
     if (!decoded?.uid) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }

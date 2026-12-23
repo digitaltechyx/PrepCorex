@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminAuth, adminDb } from "@/lib/firebase-admin";
+import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
 
 export type AmazonRouteAuth = {
   callerUid: string;
@@ -20,7 +21,7 @@ export async function authorizeAmazonUserRoute(
   }
 
   try {
-    const decoded = await adminAuth().verifyIdToken(token);
+    const decoded = await verifyClientDataIdToken(token);
     const callerUid = decoded.uid;
     if (!callerUid) throw new Error("No uid");
     const userDoc = await adminDb().collection("users").doc(callerUid).get();

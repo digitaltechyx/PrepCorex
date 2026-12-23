@@ -6,6 +6,7 @@ import {
   fetchTikTokShippingProviders,
   loadTikTokOrderDetail,
 } from "@/lib/tiktok-fulfillment";
+import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
 import {
   getValidTikTokAccessToken,
   TikTokReconnectRequired,
@@ -31,7 +32,7 @@ export async function GET(request: NextRequest) {
   let callerUid: string;
   let isAdmin = false;
   try {
-    const decoded = await adminAuth().verifyIdToken(token);
+    const decoded = await verifyClientDataIdToken(token);
     callerUid = decoded.uid;
     if (!callerUid) throw new Error("No uid");
     const userDoc = await adminDb().collection("users").doc(callerUid).get();
