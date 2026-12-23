@@ -51,6 +51,10 @@ import { isFbaLabelWorkflowRequest } from "@/lib/fba-shipment-workflow";
 import { normalizeCourierScan } from "@/lib/warehouse-courier-label";
 import { orderLinesForRequests } from "@/lib/warehouse-outbound-lines";
 import {
+  outboundActiveFulfillmentLines,
+  outboundHasHeldLines,
+} from "@/lib/outbound-partial-fulfill";
+import {
   dispatchStatusFromRequest,
   packStatusFromRequest,
   pickStatusFromRequest,
@@ -829,7 +833,12 @@ async function loadOutboundPickOrder(input: {
   if (!snap.exists()) throw new Error("Shipment request not found.");
   const data = snap.data() as Record<string, unknown>;
   const [lines] = await orderLinesForRequests([{ clientUserId: input.clientUserId, data }]);
-  if (!lines?.length) throw new Error("Order has no pick lines.");
+  if (!lines?.length) {
+    if (outboundHasHeldLines(data) && outboundActiveFulfillmentLines(data).length === 0) {
+      throw new Error("Held products are waiting. Start pick and pack to ship them.");
+    }
+    throw new Error("Order has no pick lines.");
+  }
   return {
     data,
     order: {

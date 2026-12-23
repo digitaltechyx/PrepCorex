@@ -95,6 +95,30 @@ export function applyOutboundHoldSelection(
   });
 }
 
+/**
+ * Hold indexes to save when pick / pack starts.
+ * Leftover lines stay held after a partial dispatch. If every remaining line is still held,
+ * starting fulfillment ships those held products.
+ */
+export function outboundHoldIndexesForFulfillmentStart(
+  shipments: Array<Record<string, unknown>>,
+  heldLineIndexes: number[]
+): number[] {
+  const openIndexes = shipments.flatMap((shipment, index) =>
+    outboundLineIsOpenRemaining(shipment) ? [index] : []
+  );
+  const held = [...new Set(heldLineIndexes.filter((index) => openIndexes.includes(index)))];
+  const shipNowCount = openIndexes.filter((index) => !held.includes(index)).length;
+  if (openIndexes.length > 0 && shipNowCount === 0) return [];
+  return held;
+}
+
+export function outboundHeldLineIndexes(shipments: Array<Record<string, unknown>>): number[] {
+  return shipments.flatMap((shipment, index) =>
+    outboundLineIsHeld(shipment) && outboundLineIsOpenRemaining(shipment) ? [index] : []
+  );
+}
+
 export function outboundWaveIsIdle(data: Record<string, unknown>): boolean {
   const packStatus = String(data.warehousePackStatus ?? "").trim().toLowerCase();
   const pickStatus = String(data.warehousePickStatus ?? "").trim().toLowerCase();

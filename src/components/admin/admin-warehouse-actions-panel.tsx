@@ -164,6 +164,8 @@ type OutboundProps = {
   invoiceOpening?: boolean;
   /** When false, show Add services → CRM instead of Create Invoice. */
   allowPrepcorexCreateInvoice?: boolean;
+  /** Save the current Ship now / Hold for later choice before pick, pack, or inventory ship. */
+  onBeforeFulfill?: () => Promise<void>;
 };
 
 type AdminWarehouseActionsPanelProps = InboundProps | OutboundProps;
@@ -1451,6 +1453,7 @@ export function AdminWarehouseActionsPanel(props: AdminWarehouseActionsPanelProp
     onCreateInvoice,
     invoiceOpening = false,
     allowPrepcorexCreateInvoice = true,
+    onBeforeFulfill,
   } = props;
   const reqData = request as unknown as Record<string, unknown>;
   const packStatus = String(reqData.warehousePackStatus ?? "").trim().toLowerCase();
@@ -1620,6 +1623,7 @@ export function AdminWarehouseActionsPanel(props: AdminWarehouseActionsPanelProp
                 if (!selectedWarehouse || !user) return;
                 setBusy(true);
                 try {
+                  await onBeforeFulfill?.();
                   await adminAutoPickAndPackOutbound({
                     warehouse: selectedWarehouse,
                     clientUserId,
@@ -1654,6 +1658,7 @@ export function AdminWarehouseActionsPanel(props: AdminWarehouseActionsPanelProp
                 if (!preferredWarehouseId || !user) return;
                 setBusy(true);
                 try {
+                  await onBeforeFulfill?.();
                   await adminShipOutboundFromInventoryOnly({
                     warehouseId: preferredWarehouseId,
                     clientUserId,

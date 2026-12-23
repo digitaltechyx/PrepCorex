@@ -63,9 +63,13 @@ import {
 } from "@/lib/prep-outbound";
 import {
   fulfillHeldOutboundLines,
+  outboundActiveFulfillmentLines,
   outboundHasHeldLines,
+  outboundHeldLineIndexes,
+  outboundHoldIndexesForFulfillmentStart,
   outboundLineIsHeld,
   outboundLineIsOpenRemaining,
+  outboundShipmentsFromData,
   outboundWaveIsIdle,
 } from "@/lib/outbound-partial-fulfill";
 import {
@@ -1884,6 +1888,25 @@ function ReviewShipmentDialog({
       .filter((index: number) => index >= 0)
   );
   const [releasingHeld, setReleasingHeld] = useState(false);
+  const prepareNextOutboundWave = async () => {
+    if (!clientUserId || !requestId) return;
+    const data = request as unknown as Record<string, unknown>;
+    if (!outboundWaveIsIdle(data)) return;
+    const shipments = outboundShipmentsFromData(data);
+    const openRemaining = shipments.filter((shipment) => outboundLineIsOpenRemaining(shipment));
+    if (openRemaining.length === 0) return;
+    const nextHeld = outboundHoldIndexesForFulfillmentStart(shipments, heldLineIndexes);
+    const savedHeld = outboundHeldLineIndexes(shipments);
+    const activeCount = outboundActiveFulfillmentLines(data).length;
+    const selectionChanged =
+      savedHeld.length !== nextHeld.length || savedHeld.some((index) => !nextHeld.includes(index));
+    if (activeCount > 0 && !selectionChanged) return;
+    await fulfillHeldOutboundLines({
+      clientUserId,
+      shipmentRequestId: requestId,
+      heldLineIndexes: nextHeld,
+    });
+  };
   const remainingOpenLines = (request.shipments || []).filter((shipment: any) =>
     outboundLineIsOpenRemaining(shipment as Record<string, unknown>)
   );
@@ -3196,7 +3219,7 @@ function ReviewShipmentDialog({
               <div className="mb-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
                 {heldLineIndexes.length} product(s) held for later.
                 {confirmedUndispatched
-                  ? " Choose which remaining products ship on the next wave."
+                  ? " Complete pick & pack ships the held products. Mark Hold for later on any product that should keep waiting."
                   : " Confirm will send only the products marked Ship now."}
               </div>
             ) : null}
@@ -3252,12 +3275,15 @@ function ReviewShipmentDialog({
             {request.shipmentType === "product" || !request.shipmentType ? (
               <div className="mb-3">
                 <BoxSuggestionCard
-                  lines={request.shipments.map((shipment: any, index: number) => {
+                  lines={request.shipments.flatMap((shipment: any, index: number) => {
+                    if (shipment.warehouseLineRemoved || shipment.warehouseLineShipped) {
+                      return [];
+                    }
                     const product = inventory.find((item) => item.id === shipment.productId);
                     const effectivePackOf = isCustomProduct
                       ? (customProductPricing[index]?.packOf || shipment.packOf || 1)
                       : shipment.packOf || 1;
-                    return {
+                    return [{
                       productId: shipment.productId,
                       productName: product?.productName,
                       sku: product?.sku,
@@ -3265,7 +3291,7 @@ function ReviewShipmentDialog({
                       measurements: readProductUnitMeasurements(
                         product as unknown as Record<string, unknown> | undefined
                       ),
-                    };
+                    }];
                   })}
                 />
               </div>
@@ -3469,15 +3495,22 @@ function ReviewShipmentDialog({
                 const productTotal = baseTotal + packCharge;
 
                 return (
-                  <div key={index} className="space-y-3 border-b pb-4 last:border-b-0 last:pb-0">
+                  <div
+                    key={index}
+                    className={`space-y-3 border-b pb-4 last:border-b-0 last:pb-0 ${
+                      shipment.warehouseLineShipped
+                        ? "rounded-md border border-emerald-200 bg-emerald-50 px-3 pt-3 dark:border-emerald-900 dark:bg-emerald-950/40"
+                        : ""
+                    }`}
+                  >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
                         <p className="break-words text-base font-medium">{product?.productName || "Unknown Product"}</p>
                         {heldLineIndexes.includes(index) ? (
-                          <Badge variant="secondary" className="mt-1">Held for later</Badge>
+                          <Badge className="mt-1 border-amber-300 bg-amber-100 text-amber-950 hover:bg-amber-100">Held for later</Badge>
                         ) : null}
                         {shipment.warehouseLineShipped ? (
-                          <Badge variant="outline" className="mt-1 ml-1">Shipped</Badge>
+                          <Badge className="mt-1 ml-1 border-transparent bg-emerald-600 text-white hover:bg-emerald-600">Shipped</Badge>
                         ) : null}
                         
                         {/* Product Details */}
@@ -4526,6 +4559,7 @@ function ReviewShipmentDialog({
           {/* Calculate Grand Total */}
           {(() => {
             const totalProductCost = request.shipments.reduce((sum: number, shipment: any, index: number) => {
+              if (confirmedUndispatched && shipment.warehouseLineShipped) return sum;
               let unitPrice = shipment.unitPrice || 0;
               let packOfPrice = 0;
               
@@ -4873,6 +4907,7 @@ function ReviewShipmentDialog({
                 onCreateInvoice={(req) => onCreateInvoice?.(req)}
                 invoiceOpening={invoiceOpening}
                 allowPrepcorexCreateInvoice={allowPrepcorexCreateInvoice}
+                onBeforeFulfill={prepareNextOutboundWave}
               />
               <div className="flex justify-end">
                 <Button type="button" variant="outline" onClick={onClose}>
