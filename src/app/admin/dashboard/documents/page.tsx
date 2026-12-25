@@ -5,12 +5,13 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
+import { hasRole } from "@/lib/permissions";
 import { useCollectionGroup } from "@/hooks/use-collection";
 import { useManagedUsers } from "@/hooks/use-managed-users";
 import { doc, updateDoc, Timestamp } from "firebase/firestore";
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { db, storage } from "@/lib/firebase";
-import { FileText, Upload, Loader2, CheckCircle, Clock, Download, User, Search, FileStack, CalendarCheck, FileSignature, BookOpen } from "lucide-react";
+import { FileText, Upload, Loader2, CheckCircle, Clock, Download, User, Search, FileStack, CalendarCheck, FileSignature, BookOpen, Handshake } from "lucide-react";
 import { format, subDays } from "date-fns";
 import { generateSignedMsaPdfForUser } from "@/lib/signed-msa-pdf";
 import { formatPlatformVersionLabel } from "@/lib/platform-document-control";
@@ -40,6 +41,7 @@ import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CUSTOM_DOCUMENT_REQUEST_LABEL } from "@/lib/document-request-labels";
 import { PlatformDocumentsManagement } from "@/components/admin/platform-documents-management";
+import { WhiteLabelPartnerDocumentsManagement } from "@/components/admin/white-label-partner-documents-management";
 import {
   DEFAULT_LIST_PAGE_SIZE,
   ListPagination,
@@ -73,6 +75,7 @@ interface DocumentRequest {
 
 export default function DocumentRequestsPage() {
   const { userProfile } = useAuth();
+  const canManageWhiteLabelDocs = hasRole(userProfile, "admin") || hasRole(userProfile, "sub_admin");
   const { toast } = useToast();
   const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
   const [selectedRequest, setSelectedRequest] = useState<DocumentRequest | null>(null);
@@ -633,7 +636,7 @@ export default function DocumentRequestsPage() {
     <div className="min-w-0 space-y-3 sm:space-y-6">
       <Tabs value={managementTab} onValueChange={setManagementTab} className="min-w-0 space-y-3 sm:space-y-6">
         <div className="rounded-lg border bg-card p-1 shadow-sm sm:p-1.5">
-          <TabsList className="grid h-auto w-full grid-cols-3 gap-0.5 bg-muted/50 p-1 sm:max-w-3xl sm:gap-1.5">
+          <TabsList className={`grid h-auto w-full grid-cols-2 gap-0.5 bg-muted/50 p-1 sm:max-w-4xl sm:gap-1.5 ${canManageWhiteLabelDocs ? "sm:grid-cols-4" : "sm:grid-cols-3"}`}>
             <TabsTrigger value="requests" className={mgmtTabTriggerClass}>
               <FileStack className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
               <span className="sm:hidden">Requests</span>
@@ -655,6 +658,13 @@ export default function DocumentRequestsPage() {
               <span className="sm:hidden">Legal</span>
               <span className="hidden sm:inline">Legal Templates</span>
             </TabsTrigger>
+            {canManageWhiteLabelDocs ? (
+              <TabsTrigger value="white-label-legal" className={mgmtTabTriggerClass}>
+                <Handshake className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+                <span className="sm:hidden">Partner</span>
+                <span className="hidden sm:inline">White-label</span>
+              </TabsTrigger>
+            ) : null}
           </TabsList>
         </div>
 
@@ -1235,6 +1245,11 @@ export default function DocumentRequestsPage() {
         <TabsContent value="platform-legal" className="mt-0">
           <PlatformDocumentsManagement />
         </TabsContent>
+        {canManageWhiteLabelDocs ? (
+          <TabsContent value="white-label-legal" className="mt-0">
+            <WhiteLabelPartnerDocumentsManagement />
+          </TabsContent>
+        ) : null}
       </Tabs>
 
       {/* Upload Dialog */}

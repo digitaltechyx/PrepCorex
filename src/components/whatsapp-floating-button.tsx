@@ -30,7 +30,12 @@ export function WhatsAppFloatingButton() {
 
   // Keep the warehouse mobile bottom navigation and scan action unobstructed.
   // Hide on digital business card so only in-card WhatsApp CTA is shown.
-  if (!isVisible || pathname?.startsWith("/warehouse-ops") || pathname?.startsWith("/b-card")) {
+  if (
+    !isVisible ||
+    pathname?.startsWith("/warehouse-ops") ||
+    pathname?.startsWith("/b-card") ||
+    pathname?.startsWith("/partners")
+  ) {
     return null;
   }
 

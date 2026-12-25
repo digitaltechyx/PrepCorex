@@ -588,8 +588,26 @@ service cloud.firestore {
       allow delete: if isAdminOrSubAdmin();
     }
 
+    match /whiteLabelPartnerDocuments/{slug} {
+      allow read, write: if false;
+      match /versions/{versionId} {
+        allow read, write: if false;
+      }
+    }
+
+    match /whiteLabelPartnerApplications/{applicationId} {
+      allow read, write: if false;
+    }
+
+    match /whiteLabelPartnerApplyRate/{rateId} {
+      allow read, write: if false;
+    }
+
     match /{document=**} {
-      allow read, write: if isAdminOrSubAdmin();
+      allow read, write: if isAdminOrSubAdmin()
+        && !request.path.matches('/databases/' + database + '/documents/whiteLabelPartnerDocuments/.*')
+        && !request.path.matches('/databases/' + database + '/documents/whiteLabelPartnerApplications/.*')
+        && !request.path.matches('/databases/' + database + '/documents/whiteLabelPartnerApplyRate/.*');
     }
   }
 }

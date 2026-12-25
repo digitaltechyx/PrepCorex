@@ -430,6 +430,27 @@ exports.sendAdminOpsWorkSummary = functions
     return null;
   });
 
+// White-label partner setup reminder: once daily. Do not change to hourly or every minute.
+exports.sendWhiteLabelPartnerSetupReminders = functions
+  .runWith({ timeoutSeconds: 120, memory: "256MB" })
+  .pubsub.schedule("0 10 * * *")
+  .timeZone("America/New_York")
+  .onRun(async () => {
+    const appUrl = String(process.env.NEXT_PUBLIC_APP_URL || process.env.APP_URL || "https://prepcorex.com").replace(/\/$/, "");
+    const secret = process.env.CRON_SECRET || process.env.INVOICE_CRON_SECRET;
+    if (!secret) {
+      console.warn("[white-label-reminders] CRON_SECRET is not set; skip.");
+      return null;
+    }
+    const res = await fetch(`${appUrl}/api/white-label-applications/process-reminders`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${secret}` },
+    });
+    const body = await res.text();
+    console.log("[white-label-reminders]", res.status, body);
+    return null;
+  });
+
 // Inbound tracking 6h cron lives in functions-inbound-cron/ (separate codebase for faster deploy).
 // CRM Lexi cron lives in CRM-PrepCorex/functions (not here).
 

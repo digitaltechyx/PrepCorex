@@ -401,6 +401,9 @@ export async function generatePlatformDocumentPDF(
   options?: GeneratePlatformDocumentPdfOptions
 ): Promise<Blob> {
   const resolved = withResolvedDocumentMetadata(doc);
+  if (doc.documentControl?.length) {
+    resolved.documentControl = doc.documentControl;
+  }
   const pdf = new jsPDF("p", "mm", "a4");
   const layout = createLayout(pdf);
   const pageRef = { current: 1, total: 1 };
