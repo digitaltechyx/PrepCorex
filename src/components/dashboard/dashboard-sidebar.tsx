@@ -119,8 +119,8 @@ export function DashboardSidebar() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { userProfile } = useAuth();
-  const { appName, logoUrl } = useOrganization();
-  const sidebarLogoSrc = logoUrl || brandLogoSrc;
+  const { appName, logoUrl, isMaster } = useOrganization();
+  const sidebarLogoSrc = logoUrl || (isMaster ? brandLogoSrc : "");
   const sidebarLogoAlt = appName || "PrepCorex";
   const { setOpenMobile, isMobile } = useSidebar();
   const { managedUsers } = useManagedUsers();
@@ -884,14 +884,18 @@ export function DashboardSidebar() {
       <SidebarHeader className="border-b border-border/40 pb-4">
         <div className="flex items-center justify-between gap-3 px-3 py-3">
           <div className="flex min-w-0 flex-1 flex-col gap-2 pr-1">
-            <img
-              src={sidebarLogoSrc}
-              alt={sidebarLogoAlt}
-              className="h-auto w-full max-h-[5.5rem] object-contain object-left sm:max-h-28"
-              width={418}
-              height={100}
-              decoding="async"
-            />
+            {sidebarLogoSrc ? (
+              <img
+                src={sidebarLogoSrc}
+                alt={sidebarLogoAlt}
+                className="h-auto w-full max-h-[5.5rem] object-contain object-left sm:max-h-28"
+                width={418}
+                height={100}
+                decoding="async"
+              />
+            ) : (
+              <span className="truncate text-lg font-semibold">{sidebarLogoAlt}</span>
+            )}
           </div>
           {isMobile && (
             <Button

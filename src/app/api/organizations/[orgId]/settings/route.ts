@@ -5,6 +5,7 @@ import { adminDb } from "@/lib/firebase-admin";
 import { MASTER_ORGANIZATION_ID, ORGANIZATIONS_COLLECTION } from "@/lib/organization-constants";
 import { assertCanManageOrganization } from "@/lib/organization-access-server";
 import { appendOrganizationAuditEvent } from "@/lib/organization-audit-server";
+import { normalizeBrandingAssetUrl } from "@/lib/organization-branding";
 
 export const dynamic = "force-dynamic";
 
@@ -104,9 +105,9 @@ export async function PATCH(
 
     const branding = {
       appName: brandingRaw.appName != null ? String(brandingRaw.appName).trim() || null : null,
-      logoUrl: brandingRaw.logoUrl != null ? String(brandingRaw.logoUrl).trim() || null : null,
+      logoUrl: brandingRaw.logoUrl != null ? normalizeBrandingAssetUrl(String(brandingRaw.logoUrl)) : null,
       faviconUrl:
-        brandingRaw.faviconUrl != null ? String(brandingRaw.faviconUrl).trim() || null : null,
+        brandingRaw.faviconUrl != null ? normalizeBrandingAssetUrl(String(brandingRaw.faviconUrl)) : null,
       primaryColor:
         brandingRaw.primaryColor != null ? String(brandingRaw.primaryColor).trim() || null : null,
       emailFromName:

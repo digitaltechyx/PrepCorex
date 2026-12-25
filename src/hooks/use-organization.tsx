@@ -13,6 +13,7 @@ import type { OrganizationBranding, UserFeature } from "@/types";
 import {
   applyDocumentFavicon,
   applyOrganizationTheme,
+  normalizeBrandingAssetUrl,
   resolveAppDisplayName,
   resolveFaviconUrl,
 } from "@/lib/organization-branding";
@@ -128,7 +129,7 @@ export function OrganizationProvider({ children }: { children: ReactNode }) {
       unresolved,
       unresolvedReason,
       appName: resolveAppDisplayName(org?.branding, org?.name),
-      logoUrl: org?.branding?.logoUrl || null,
+      logoUrl: normalizeBrandingAssetUrl(org?.branding?.logoUrl),
       loginTagline: org?.branding?.loginTagline || null,
       supportEmail: org?.branding?.supportEmail || null,
       isMaster: org?.isMaster !== false && !unresolved,

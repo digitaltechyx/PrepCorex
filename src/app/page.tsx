@@ -1,5 +1,11 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
+import { redirect } from "next/navigation";
 import { HomeGateway } from "@/components/marketing/home-gateway";
+import {
+  readAppHostFromHeaders,
+  resolveOrganizationForHost,
+} from "@/lib/organization-resolve-server";
 
 export const metadata: Metadata = {
   title: "PrepCorex | Warehouse & Fulfillment Operations, Connected",
@@ -21,7 +27,14 @@ export const metadata: Metadata = {
   },
 };
 
-export default function Home() {
+export default async function Home() {
+  const headerList = await headers();
+  const host = readAppHostFromHeaders(headerList);
+  const resolved = await resolveOrganizationForHost(host);
+  // Partner domains are login-only. A server redirect avoids the client
+  // handoff that can stick on "Opening … login…".
+  if (!resolved.ok || !resolved.organization.isMaster) {
+    redirect("/login");
+  }
   return <HomeGateway />;
 }
-

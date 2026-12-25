@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { resolveFaviconUrl } from "@/lib/organization-branding";
+import { normalizeBrandingAssetUrl, resolveFaviconUrl } from "@/lib/organization-branding";
 import {
   readAppHostFromHeaders,
   resolveOrganizationForHost,
@@ -18,9 +18,9 @@ export async function GET(request: NextRequest) {
     const host = readAppHostFromHeaders(request.headers);
     const resolved = await resolveOrganizationForHost(host);
     if (resolved.ok && !resolved.organization.isMaster) {
-      const partnerIcon = resolveFaviconUrl(resolved.organization.branding);
+      const partnerIcon = normalizeBrandingAssetUrl(resolveFaviconUrl(resolved.organization.branding));
       if (partnerIcon) {
-        return NextResponse.redirect(partnerIcon, 307);
+        return NextResponse.redirect(new URL(partnerIcon, request.url), 307);
       }
     }
   } catch (e) {

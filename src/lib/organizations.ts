@@ -17,6 +17,7 @@ import {
   ORGANIZATIONS_COLLECTION,
 } from "@/lib/organization-constants";
 import { normalizeAppHost } from "@/lib/organization-host";
+import { normalizeBrandingAssetUrl } from "@/lib/organization-branding";
 import type {
   Organization,
   OrganizationBranding,
@@ -103,8 +104,8 @@ export function parseOrganization(id: string, data: DocumentData | undefined | n
   const branding: OrganizationBranding | null = brandingRaw
     ? {
         appName: asString((brandingRaw as OrganizationBranding).appName) || null,
-        logoUrl: asString((brandingRaw as OrganizationBranding).logoUrl) || null,
-        faviconUrl: asString((brandingRaw as OrganizationBranding).faviconUrl) || null,
+        logoUrl: normalizeBrandingAssetUrl(asString((brandingRaw as OrganizationBranding).logoUrl)),
+        faviconUrl: normalizeBrandingAssetUrl(asString((brandingRaw as OrganizationBranding).faviconUrl)),
         primaryColor: asString((brandingRaw as OrganizationBranding).primaryColor) || null,
         emailFromName: asString((brandingRaw as OrganizationBranding).emailFromName) || null,
         loginTagline: asString((brandingRaw as OrganizationBranding).loginTagline) || null,
@@ -393,7 +394,16 @@ export async function updateOrganization(
   }
   if (patch.ownerUserId !== undefined) updates.ownerUserId = asString(patch.ownerUserId) || null;
   if (patch.notes !== undefined) updates.notes = asString(patch.notes) || null;
-  if (patch.branding !== undefined) updates.branding = patch.branding;
+  if (patch.branding !== undefined) {
+    const branding = patch.branding;
+    updates.branding = branding
+      ? {
+          ...branding,
+          logoUrl: normalizeBrandingAssetUrl(branding.logoUrl),
+          faviconUrl: normalizeBrandingAssetUrl(branding.faviconUrl),
+        }
+      : null;
+  }
   if (patch.featurePack !== undefined) updates.featurePack = patch.featurePack;
   if (patch.usageLimits !== undefined) {
     updates.usageLimits = normalizeUsageLimits(patch.usageLimits);

@@ -4,6 +4,7 @@ import {
   ORGANIZATIONS_COLLECTION,
 } from "@/lib/organization-constants";
 import { isMasterAppHost, normalizeAppHost } from "@/lib/organization-host";
+import { normalizeBrandingAssetUrl } from "@/lib/organization-branding";
 import type { OrganizationBranding, OrganizationModel, OrganizationStatus, UserFeature } from "@/types";
 
 /** Safe org snapshot for public / client branding (no secrets). */
@@ -78,8 +79,8 @@ function mapDoc(
     branding: brandingRaw
       ? {
           appName: brandingRaw.appName ? String(brandingRaw.appName) : null,
-          logoUrl: brandingRaw.logoUrl ? String(brandingRaw.logoUrl) : null,
-          faviconUrl: brandingRaw.faviconUrl ? String(brandingRaw.faviconUrl) : null,
+          logoUrl: normalizeBrandingAssetUrl(brandingRaw.logoUrl ? String(brandingRaw.logoUrl) : null),
+          faviconUrl: normalizeBrandingAssetUrl(brandingRaw.faviconUrl ? String(brandingRaw.faviconUrl) : null),
           primaryColor: brandingRaw.primaryColor ? String(brandingRaw.primaryColor) : null,
           emailFromName: brandingRaw.emailFromName ? String(brandingRaw.emailFromName) : null,
           loginTagline: brandingRaw.loginTagline ? String(brandingRaw.loginTagline) : null,

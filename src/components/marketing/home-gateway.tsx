@@ -29,7 +29,7 @@ export function HomeGateway() {
   useEffect(() => {
     if (loading || orgLoading || unresolved || user) return;
     if (organization && !isMaster) {
-      router.replace("/login");
+      window.location.replace("/login");
     }
   }, [loading, orgLoading, unresolved, user, organization, isMaster, router]);
 

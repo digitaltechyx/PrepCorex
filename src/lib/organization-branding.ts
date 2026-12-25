@@ -91,13 +91,30 @@ export function resolveAppDisplayName(branding: OrganizationBranding | null | un
   );
 }
 
+/** Accept a real image URL, including a pasted HTML image tag. */
+export function normalizeBrandingAssetUrl(value: string | null | undefined): string | null {
+  const raw = String(value || "").trim();
+  if (!raw) return null;
+  const fromHtml = raw.match(/https?:\/\/[^\s"'<>]+/i);
+  const candidate = (fromHtml ? fromHtml[0] : raw).replace(/&amp;/g, "&").trim();
+  if (!candidate) return null;
+  if (candidate.startsWith("/") && !candidate.startsWith("//")) return candidate;
+  try {
+    const url = new URL(candidate);
+    if (url.protocol === "http:" || url.protocol === "https:") return url.toString();
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 /** Prefer explicit favicon; fall back to logo so partner tabs are not PrepCorex. */
 export function resolveFaviconUrl(
   branding: OrganizationBranding | null | undefined
 ): string | null {
   return (
-    String(branding?.faviconUrl || "").trim() ||
-    String(branding?.logoUrl || "").trim() ||
+    normalizeBrandingAssetUrl(branding?.faviconUrl) ||
+    normalizeBrandingAssetUrl(branding?.logoUrl) ||
     null
   );
 }
@@ -105,7 +122,7 @@ export function resolveFaviconUrl(
 /** Update every browser icon link so Next.js metadata icons do not keep PrepCorex. */
 export function applyDocumentFavicon(url: string | null | undefined): void {
   if (typeof document === "undefined") return;
-  const href = String(url || "").trim();
+  const href = normalizeBrandingAssetUrl(url);
   if (!href) return;
 
   const selectors = [
