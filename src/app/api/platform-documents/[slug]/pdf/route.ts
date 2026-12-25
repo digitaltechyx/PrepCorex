@@ -47,6 +47,22 @@ export async function GET(request: NextRequest, context: RouteContext) {
         if (request.nextUrl.searchParams.get("mode") === "url") {
           return NextResponse.json({ url: document.pdfUrl });
         }
+        // `mode=bytes` returns the uploaded file so a signed copy can append the acceptance page.
+        if (request.nextUrl.searchParams.get("mode") === "bytes") {
+          const fileRes = await fetch(document.pdfUrl);
+          if (!fileRes.ok) {
+            return NextResponse.json({ error: "Could not load the uploaded PDF." }, { status: 502 });
+          }
+          const buffer = Buffer.from(await fileRes.arrayBuffer());
+          return new NextResponse(new Uint8Array(buffer), {
+            status: 200,
+            headers: {
+              "Content-Type": "application/pdf",
+              "Content-Disposition": `inline; filename="${document.pdfFileName || "agreement.pdf"}"`,
+              "Cache-Control": "no-store",
+            },
+          });
+        }
         return NextResponse.redirect(document.pdfUrl, 307);
       }
     } else {

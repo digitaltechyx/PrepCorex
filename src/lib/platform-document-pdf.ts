@@ -382,6 +382,20 @@ export type GeneratePlatformDocumentPdfOptions = {
   signedMsaAcceptance?: SignedMsaAcceptanceData;
 };
 
+/** Signature page appended to a partner-uploaded MSA PDF after the client signs. */
+export async function generateSignedMsaAcceptancePagePDF(
+  doc: PlatformDocument,
+  acceptance: SignedMsaAcceptanceData
+): Promise<Blob> {
+  const resolved = withResolvedDocumentMetadata(doc);
+  const pdf = new jsPDF("p", "mm", "a4");
+  const layout = createLayout(pdf);
+  const pageRef = { current: 1, total: 1 };
+  drawSignedMsaAcceptance(layout, resolved, pageRef, acceptance);
+  drawPageChrome(layout, resolved, 1, 1);
+  return pdf.output("blob");
+}
+
 export async function generatePlatformDocumentPDF(
   doc: PlatformDocument,
   options?: GeneratePlatformDocumentPdfOptions
