@@ -30,6 +30,7 @@ import {
   isEmailVerificationSatisfied,
 } from "@/lib/email-verification";
 import { useOrganization } from "@/hooks/use-organization";
+import { navigateWithRouter } from "@/lib/partner-navigation";
 
 const formSchema = z.object({
   email: z.string().email({ message: "Invalid email address." }),
@@ -116,7 +117,7 @@ function LoginPageContent() {
             title: "Verify your email",
             description: "Please confirm your email address before signing in.",
           });
-          router.push(`/verify-email?email=${encodeURIComponent(values.email)}`);
+          navigateWithRouter(router, `/verify-email?email=${encodeURIComponent(values.email)}`);
           return;
         }
 
@@ -136,7 +137,7 @@ function LoginPageContent() {
           return;
         }
         
-        const { getPostLoginPath } = await import("@/lib/auth-redirect");
+        const { resolvePostLoginPath } = await import("@/lib/auth-redirect");
         const { getSafeInternalPath } = await import("@/lib/safe-redirect");
         const { beginAuditSession, logUserAuditEvent } = await import("@/lib/user-audit-trail-client");
         const session = beginAuditSession();
@@ -148,7 +149,9 @@ function LoginPageContent() {
           },
         });
         const nextPath = getSafeInternalPath(searchParams.get("next"));
-        router.push(nextPath || getPostLoginPath(userProfile));
+        const dest = resolvePostLoginPath(userProfile, nextPath);
+        navigateWithRouter(router, dest);
+        return;
       } else {
         // If no profile exists, redirect to regular dashboard
         const { getSafeInternalPath } = await import("@/lib/safe-redirect");
@@ -162,7 +165,7 @@ function LoginPageContent() {
           },
         });
         const nextPath = getSafeInternalPath(searchParams.get("next"));
-        router.push(nextPath || "/dashboard");
+        navigateWithRouter(router, nextPath || "/dashboard");
       }
     } catch (error: any) {
       // Map auth error codes to generic, product-friendly messages

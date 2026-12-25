@@ -17,6 +17,7 @@ import { LexiFloatingChat } from "@/components/admin/lexi/lexi-floating-chat";
 import { PartnerSetupGate } from "@/components/admin/partner-setup-gate";
 import { AdminFeatureGate } from "@/components/admin/admin-feature-gate";
 import { loginPathWithNext } from "@/lib/safe-redirect";
+import { navigateWithRouter } from "@/lib/partner-navigation";
 
 export default function AdminDashboardLayout({
   children,
@@ -44,11 +45,11 @@ export default function AdminDashboardLayout({
           typeof window !== "undefined"
             ? `${window.location.pathname}${window.location.search || ""}`
             : "/admin/dashboard";
-        router.replace(loginPathWithNext(returnTo));
+        navigateWithRouter(router, loginPathWithNext(returnTo));
         return;
       }
       if (!canAccessAdmin) {
-        router.replace("/login");
+        navigateWithRouter(router, "/login");
       }
     }
   }, [user, canAccessAdmin, loading, router]);

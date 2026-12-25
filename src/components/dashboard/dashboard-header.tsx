@@ -20,6 +20,7 @@ import {
 import { useCollection } from "@/hooks/use-collection";
 import { doc, updateDoc, writeBatch } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import { navigateWithRouter } from "@/lib/partner-navigation";
 import { useMemo } from "react";
 
 type UserNotification = {
@@ -46,7 +47,7 @@ export function DashboardHeader({ onProfileClick }: DashboardHeaderProps) {
 
   const handleSignOut = async () => {
     await signOut();
-    router.push("/login");
+    navigateWithRouter(router, "/login");
   };
 
   const handleProfileClick = () => {
@@ -210,22 +211,25 @@ export function DashboardHeader({ onProfileClick }: DashboardHeaderProps) {
             </DropdownMenuContent>
           </DropdownMenu>
 
-          <div className="hidden flex-col items-end sm:flex">
-            <span className="text-sm font-medium">{userProfile?.name}</span>
-            <span className="text-xs text-muted-foreground">
-              User{userProfile?.clientId ? ` · #${userProfile.clientId}` : ""}
-              {hasRole(userProfile, "user") && isAccountActivated(userProfile) && (
-                <Badge variant="outline" className="ml-2 border-green-500/50 bg-green-50 text-green-700 text-[10px] px-1.5 py-0">
-                  <CheckCircle className="h-3 w-3 mr-0.5" />
-                  Active
-                </Badge>
-              )}
-            </span>
-          </div>
-
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" className="relative h-9 w-9 rounded-full sm:h-10 sm:w-10">
+              <Button
+                variant="ghost"
+                aria-label="Account menu"
+                className="h-auto gap-2 rounded-full px-1.5 py-1 hover:bg-accent sm:gap-3 sm:px-2"
+              >
+                <div className="hidden flex-col items-end sm:flex">
+                  <span className="text-sm font-medium">{userProfile?.name}</span>
+                  <span className="text-xs text-muted-foreground">
+                    User{userProfile?.clientId ? ` · #${userProfile.clientId}` : ""}
+                    {hasRole(userProfile, "user") && isAccountActivated(userProfile) && (
+                      <Badge variant="outline" className="ml-2 border-green-500/50 bg-green-50 text-green-700 text-[10px] px-1.5 py-0">
+                        <CheckCircle className="h-3 w-3 mr-0.5" />
+                        Active
+                      </Badge>
+                    )}
+                  </span>
+                </div>
                 <Avatar className="h-9 w-9 border-2 border-border sm:h-10 sm:w-10">
                   <AvatarImage
                     src={getAvatarSrc()}
@@ -237,7 +241,7 @@ export function DashboardHeader({ onProfileClick }: DashboardHeaderProps) {
                 </Avatar>
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent className="w-56" align="end" forceMount>
+            <DropdownMenuContent className="w-56" align="end">
               <DropdownMenuLabel className="font-normal">
                 <div className="flex flex-col space-y-1">
                   <p className="text-sm font-medium leading-none">{userProfile?.name}</p>

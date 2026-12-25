@@ -4,6 +4,7 @@ import { LogOut, User as UserIcon, Shield } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/use-auth";
 import { useRouter } from "next/navigation";
+import { navigateWithRouter } from "@/lib/partner-navigation";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
   SidebarTrigger,
@@ -27,7 +28,7 @@ export function AdminHeader({ onProfileClick }: AdminHeaderProps) {
 
   const handleSignOut = async () => {
     await signOut();
-    router.push("/login");
+    navigateWithRouter(router, "/login");
   };
 
   const handleProfileClick = () => {
@@ -49,17 +50,20 @@ export function AdminHeader({ onProfileClick }: AdminHeaderProps) {
       
       <div className="flex flex-1 items-center justify-end gap-4">
         <div className="flex items-center gap-3">
-          <div className="hidden sm:flex flex-col items-end">
-            <span className="text-sm font-medium">{userProfile?.name}</span>
-            <span className="text-xs text-muted-foreground flex items-center gap-1">
-              <Shield className="h-3 w-3" />
-              Administrator
-            </span>
-          </div>
-          
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" className="relative h-10 w-10 rounded-full">
+              <Button
+                variant="ghost"
+                aria-label="Account menu"
+                className="h-auto gap-3 rounded-full px-2 py-1 hover:bg-accent [&_svg]:size-3"
+              >
+                <div className="hidden sm:flex flex-col items-end">
+                  <span className="text-sm font-medium">{userProfile?.name}</span>
+                  <span className="text-xs text-muted-foreground flex items-center gap-1">
+                    <Shield className="h-3 w-3" />
+                    Administrator
+                  </span>
+                </div>
                 <Avatar className="h-10 w-10 border-2 border-border">
                   <AvatarImage 
                     src={`https://avatar.vercel.sh/${userProfile?.email}.png`} 
@@ -71,7 +75,7 @@ export function AdminHeader({ onProfileClick }: AdminHeaderProps) {
                 </Avatar>
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent className="w-56" align="end" forceMount>
+            <DropdownMenuContent className="w-56" align="end">
               <DropdownMenuLabel className="font-normal">
                 <div className="flex flex-col space-y-1">
                   <p className="text-sm font-medium leading-none">{userProfile?.name}</p>

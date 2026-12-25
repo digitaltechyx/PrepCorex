@@ -11,6 +11,7 @@ import { WarehouseOpsLiveProvider } from "@/components/warehouse-ops/warehouse-o
 import { WarehouseOpsTopbar } from "@/components/warehouse-ops/warehouse-ops-topbar";
 import { WarehouseOpsMobileBottomNav } from "@/components/warehouse-ops/warehouse-ops-mobile-bottom-nav";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
+import { navigateWithRouter } from "@/lib/partner-navigation";
 
 export default function WarehouseOpsLayout({ children }: { children: React.ReactNode }) {
   const { user, userProfile, loading } = useAuth();
@@ -19,7 +20,7 @@ export default function WarehouseOpsLayout({ children }: { children: React.React
   useEffect(() => {
     if (!loading) {
       if (!user || !hasWarehouseOpsAccess(userProfile)) {
-        router.replace("/login");
+        navigateWithRouter(router, "/login");
       }
     }
   }, [user, userProfile, loading, router]);

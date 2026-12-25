@@ -1,35 +1,24 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { normalizeAppHost } from "@/lib/organization-host";
 
 /**
- * White-label Phase 2: stamp normalized host on every request so server
- * code can resolve organization without re-parsing proxy headers.
+ * White-label Phase 2: rewrite `/favicon.ico` through the host-aware branding API.
+ * Browsers still request the static file convention even when metadata links point
+ * at the partner logo.
  *
- * Also rewrite `/favicon.ico` through the host-aware branding API. Browsers
- * still request the static file convention (PrepCorex ICO) even when metadata
- * links point at the partner logo — without this rewrite the tab icon stays PrepCorex.
+ * Do not override request headers here. Copying headers into
+ * `NextResponse.next({ request: { headers } })` can break App Router client
+ * navigation: the address bar changes and the previous page stays on screen.
+ * Host resolution already reads `x-forwarded-host` / `host`.
  */
 export function middleware(request: NextRequest) {
-  const raw =
-    request.headers.get("x-forwarded-host") ||
-    request.headers.get("host") ||
-    "";
-  const host = normalizeAppHost(raw);
-  const requestHeaders = new Headers(request.headers);
-  if (host) requestHeaders.set("x-app-host", host);
-
   if (request.nextUrl.pathname === "/favicon.ico") {
     const url = request.nextUrl.clone();
     url.pathname = "/api/branding/favicon";
-    return NextResponse.rewrite(url, {
-      request: { headers: requestHeaders },
-    });
+    return NextResponse.rewrite(url);
   }
 
-  return NextResponse.next({
-    request: { headers: requestHeaders },
-  });
+  return NextResponse.next();
 }
 
 export const config = {

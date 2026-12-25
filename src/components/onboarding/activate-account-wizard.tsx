@@ -11,6 +11,7 @@ import {
   ChevronRight,
   FileSignature,
   Loader2,
+  LogOut,
   Sparkles,
   User,
 } from "lucide-react";
@@ -26,6 +27,7 @@ import {
 } from "@/lib/onboarding-options";
 import { formatMsaAgreementVersionLabel } from "@/lib/platform-document-control";
 import { getDefaultFeaturesForRole, hasRole, isAccountActivated } from "@/lib/permissions";
+import { navigateWithRouter } from "@/lib/partner-navigation";
 import { logUserAuditEvent } from "@/lib/user-audit-trail-client";
 import { createMsaDocumentSnapshot } from "@/lib/signed-msa-pdf";
 import {
@@ -65,7 +67,7 @@ function SectionBody({ body }: { body: string }) {
 }
 
 export function ActivateAccountWizard() {
-  const { userProfile, loading } = useAuth();
+  const { userProfile, loading, signOut } = useAuth();
   const { appName, isMaster } = useOrganization();
   const brandName = appName || "PrepCorex";
   const router = useRouter();
@@ -406,6 +408,20 @@ export function ActivateAccountWizard() {
   return (
     <div className="min-h-full bg-gradient-to-b from-muted/20 to-background">
       <div className="mx-auto max-w-3xl space-y-6 py-10 px-4 sm:px-6">
+        <div className="flex justify-end">
+          <Button
+            type="button"
+            variant="ghost"
+            className="gap-2 text-red-600 hover:text-red-600"
+            onClick={async () => {
+              await signOut();
+              navigateWithRouter(router, "/login");
+            }}
+          >
+            <LogOut className="h-4 w-4" />
+            Log out
+          </Button>
+        </div>
         <div className="flex items-center justify-center gap-2 flex-wrap">
           {STEPS.map((label, index) => (
             <div key={label} className="flex items-center gap-2">

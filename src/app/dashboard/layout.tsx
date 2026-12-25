@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { useAuth } from "@/hooks/use-auth";
-import { Loader2 } from "lucide-react";
+import { Loader2, LogOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ProfileDialog } from "@/components/dashboard/profile-dialog";
@@ -16,6 +16,8 @@ import { LexiClientChat } from "@/components/dashboard/lexi/lexi-client-chat";
 import { UserAuditActivityTracker } from "@/components/audit/user-audit-activity-tracker";
 import { DashboardNavProvider } from "@/contexts/dashboard-nav-context";
 import { hasRole, getUserRoles, isAccountActivated, hasFeature } from "@/lib/permissions";
+import { CLIENT_ACTIVATE_ACCOUNT_PATH } from "@/lib/auth-redirect";
+import { navigateWithRouter } from "@/lib/partner-navigation";
 import { isClientDelegateProfile } from "@/lib/client-delegate";
 import { isEmailVerificationSatisfied } from "@/lib/email-verification";
 import { userRequiresEmailVerification } from "@/lib/email-verification";
@@ -67,7 +69,7 @@ export default function DashboardLayout({
       hasFeature(userProfile, "manage_etsy_orders") ||
       hasFeature(userProfile, "manage_amazon_orders");
     if (hasAdminRole && !hasUserRole && !hasAgentRole && canManageOrderIntegrations) {
-      router.replace("/admin/dashboard/integrations");
+      navigateWithRouter(router, "/admin/dashboard/integrations");
     }
   }, [loading, user, userProfile, pathname, router]);
 
@@ -119,48 +121,49 @@ export default function DashboardLayout({
       // Allow access to agent dashboard if user has "commission_agent" role (even if they also have sub_admin)
       // Admin/sub_admin without client role may open Integrations (linked from admin sidebar) when they have order features
       if (hasAdminRole && !hasUserRole && !hasAgentRole && !adminCanUseClientIntegrationsHub) {
-        router.replace("/admin/dashboard");
+        navigateWithRouter(router, "/admin/dashboard");
       } else if (isOnAgentDashboard && !hasAgentRole) {
         // User is trying to access agent dashboard but doesn't have agent role
         if (hasAdminRole) {
-          router.replace("/admin/dashboard");
+          navigateWithRouter(router, "/admin/dashboard");
         } else if (hasUserRole) {
-          router.replace("/dashboard");
+          navigateWithRouter(router, "/dashboard");
         } else {
-          router.replace("/login");
+          navigateWithRouter(router, "/login");
         }
       } else if (!isOnAgentDashboard && !hasUserRole && !hasAgentRole && !adminCanUseClientIntegrationsHub) {
         // User is on client dashboard but doesn't have user or agent role
         if (hasAdminRole) {
-          router.replace("/admin/dashboard");
+          navigateWithRouter(router, "/admin/dashboard");
         } else {
-          router.replace("/login");
+          navigateWithRouter(router, "/login");
         }
       } else if (userRoles.length === 0) {
         // Unknown role, redirect to login
-        router.replace("/login");
+        navigateWithRouter(router, "/login");
       } else if (user && !isEmailVerificationSatisfied(userProfile, user)) {
       } else if (
         userRequiresEmailVerification(userProfile) &&
         user &&
         !user.emailVerified
       ) {
-        router.replace("/verify-email");
+        navigateWithRouter(router, "/verify-email");
       } else if (userProfile.status === "pending") {
         // Redirect pending users to a waiting page
-        router.replace("/pending-approval");
+        navigateWithRouter(router, "/pending-approval");
       } else if (hasUserRole && !isAccountActivated(userProfile)) {
         // Clients must accept MSA before client dashboard routes (agent routes stay available).
         const isOnActivatePage =
-          pathname === "/dashboard/activate-account" ||
-          pathname?.startsWith("/dashboard/activate-account");
+          pathname === CLIENT_ACTIVATE_ACCOUNT_PATH ||
+          pathname?.startsWith(`${CLIENT_ACTIVATE_ACCOUNT_PATH}/`);
         if (!isOnActivatePage && !isOnAgentDashboard) {
-          router.replace("/dashboard/activate-account");
+          // Full load: partner hosts can leave client router.replace stuck on the dashboard.
+          window.location.replace(CLIENT_ACTIVATE_ACCOUNT_PATH);
         }
       } else if (userProfile.status === "deleted") {
         // Sign out deleted users
         signOut();
-        router.replace("/login");
+        navigateWithRouter(router, "/login");
       }
       // locked/disabled clients may sign in and see the restricted overlay (Option A)
     } else if (!loading && !user) {
@@ -169,7 +172,7 @@ export default function DashboardLayout({
         typeof window !== "undefined"
           ? `${pathname || "/dashboard"}${window.location.search || ""}`
           : pathname || "/dashboard";
-      router.replace(loginPathWithNext(returnTo));
+      navigateWithRouter(router, loginPathWithNext(returnTo));
     }
   }, [
     user,
@@ -271,7 +274,9 @@ export default function DashboardLayout({
   }
 
   const isOnActivatePage =
-    pathname === "/dashboard/activate-account" || pathname?.startsWith("/dashboard/activate-account");
+    pathname === CLIENT_ACTIVATE_ACCOUNT_PATH ||
+    pathname?.startsWith(`${CLIENT_ACTIVATE_ACCOUNT_PATH}/`);
+  const isOnAgentDashboard = pathname?.startsWith("/dashboard/agent");
   const needsClientActivation =
     !!userProfile && hasRole(userProfile, "user") && !isAccountActivated(userProfile);
 
@@ -281,6 +286,27 @@ export default function DashboardLayout({
         <UserAuditActivityTracker />
         <main className="min-h-screen w-full bg-background">{children}</main>
       </>
+    );
+  }
+
+  // Do not paint the locked dashboard while the setup wizard redirect is in flight.
+  if (needsClientActivation && !isOnAgentDashboard) {
+    return (
+      <div className="flex h-screen w-full flex-col items-center justify-center gap-4">
+        <Loader2 className="h-12 w-12 animate-spin text-primary" />
+        <Button
+          type="button"
+          variant="outline"
+          className="gap-2"
+          onClick={async () => {
+            await signOut();
+            navigateWithRouter(router, "/login");
+          }}
+        >
+          <LogOut className="h-4 w-4" />
+          Log out
+        </Button>
+      </div>
     );
   }
 
