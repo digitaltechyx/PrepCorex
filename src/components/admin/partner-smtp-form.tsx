@@ -148,6 +148,67 @@ export function PartnerSmtpForm({
 
   return (
     <div className="space-y-5">
+      <div className="rounded-xl border bg-muted/40 p-4 text-sm">
+        <p className="font-medium">How to find your email settings</p>
+        <p className="mt-2 text-muted-foreground">
+          These boxes tell PrepCorex how to send mail from your company mailbox. Your email provider
+          or website host already has these details.
+        </p>
+        <ol className="mt-3 list-decimal space-y-2.5 pl-5 text-muted-foreground">
+          <li>
+            Sign in to the account where you manage your email. This is usually your hosting
+            dashboard, such as Hostinger, GoDaddy, Namecheap, or cPanel, or your email service, such
+            as Google Workspace, Microsoft 365, or Zoho.
+          </li>
+          <li>
+            Open the mailbox you want emails to come from, for example{" "}
+            <span className="font-medium text-foreground">support@yourdomain.com</span>.
+          </li>
+          <li>
+            Look for a page named <strong className="text-foreground">SMTP</strong>,{" "}
+            <strong className="text-foreground">Outgoing mail</strong>,{" "}
+            <strong className="text-foreground">Mail client settings</strong>, or{" "}
+            <strong className="text-foreground">Connect apps and devices</strong>.
+          </li>
+          <li>
+            Copy the <strong className="text-foreground">SMTP host</strong>,{" "}
+            <strong className="text-foreground">port</strong>,{" "}
+            <strong className="text-foreground">username</strong>, and{" "}
+            <strong className="text-foreground">password</strong> into the boxes below.
+          </li>
+          <li>
+            Username is usually the full email address. Password is the password for that mailbox.
+            Some providers ask you to create an app password instead of the normal login password.
+          </li>
+          <li>
+            From email is the address your clients will see. Use the same mailbox, or another
+            address that this mailbox is allowed to send from. From name is your company name.
+          </li>
+          <li>
+            Turn <strong className="text-foreground">Enabled</strong> on, type the password, click{" "}
+            <strong className="text-foreground">Send test email</strong>, then click{" "}
+            <strong className="text-foreground">Save email settings</strong>.
+          </li>
+        </ol>
+        <p className="mt-3 text-muted-foreground">
+          If you cannot find these details, contact your email provider or hosting company. Ask them
+          for your outgoing SMTP settings: host, port, username, and whether to use port 587 or 465.
+        </p>
+        <div className="mt-3 rounded-lg border bg-background/70 p-3">
+          <p className="font-medium text-foreground">Common examples</p>
+          <ul className="mt-2 list-disc space-y-1.5 pl-5 text-muted-foreground">
+            <li>Hostinger: smtp.hostinger.com, port 465 or 587, username is the full email</li>
+            <li>Google Workspace or Gmail: smtp.gmail.com, port 587</li>
+            <li>Microsoft 365 or Outlook: smtp.office365.com, port 587</li>
+            <li>Zoho Mail: smtp.zoho.com, port 465 or 587</li>
+            <li>Many website hosts: mail.yourdomain.com, port 465 or 587</li>
+          </ul>
+          <p className="mt-2 text-xs text-muted-foreground">
+            Use your provider’s values when they are different from these examples.
+          </p>
+        </div>
+      </div>
+
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-muted/30 px-4 py-3">
         <div className="flex items-center gap-3">
           <div className="flex h-9 w-9 items-center justify-center rounded-full bg-primary/10 text-primary">
@@ -186,6 +247,7 @@ export function PartnerSmtpForm({
         <div className="space-y-1.5">
           <Label htmlFor="smtp-user">Username</Label>
           <Input id="smtp-user" value={smtpUser} onChange={(e) => setSmtpUser(e.target.value)} autoComplete="off" />
+          <p className="text-xs text-muted-foreground">Usually the full mailbox email address.</p>
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="smtp-password">
@@ -208,10 +270,12 @@ export function PartnerSmtpForm({
         <div className="space-y-1.5">
           <Label htmlFor="smtp-from-email">From email</Label>
           <Input id="smtp-from-email" value={fromEmail} onChange={(e) => setFromEmail(e.target.value)} placeholder="no-reply@yourdomain.com" />
+          <p className="text-xs text-muted-foreground">The address clients see when they receive the email.</p>
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="smtp-from-name">From name</Label>
           <Input id="smtp-from-name" value={fromName} onChange={(e) => setFromName(e.target.value)} />
+          <p className="text-xs text-muted-foreground">Your company name, shown next to the From email.</p>
         </div>
       </div>
 

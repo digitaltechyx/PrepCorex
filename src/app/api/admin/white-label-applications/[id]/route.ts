@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireAdmin } from "@/lib/api-admin-auth";
+import { requireAdmin, requireFullAdmin } from "@/lib/api-admin-auth";
 import {
-  getWhiteLabelApplication,
+  getWhiteLabelApplicationAdmin,
   updateWhiteLabelApplication,
 } from "@/lib/white-label-partner-applications-server";
 import type { WhiteLabelApplicationStatus } from "@/lib/white-label-partner-types";
@@ -11,12 +11,12 @@ export const dynamic = "force-dynamic";
 type RouteContext = { params: Promise<{ id: string }> };
 
 export async function GET(request: NextRequest, context: RouteContext) {
-  const auth = await requireAdmin(request);
+  const auth = await requireFullAdmin(request);
   if (!auth.ok) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
   const { id } = await context.params;
-  const application = await getWhiteLabelApplication(id);
+  const application = await getWhiteLabelApplicationAdmin(id);
   if (!application) return NextResponse.json({ error: "Application not found." }, { status: 404 });
   return NextResponse.json({ application });
 }

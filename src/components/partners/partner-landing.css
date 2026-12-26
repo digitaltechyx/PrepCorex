@@ -46,8 +46,11 @@
 }
 
 .wl-brand img {
-  height: 40px;
+  display: block;
+  height: 46px;
   width: auto;
+  max-width: min(280px, 62vw);
+  object-fit: contain;
 }
 
 .wl-nav-cta,

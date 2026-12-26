@@ -3,7 +3,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/hooks/use-toast";
-import type { WhiteLabelApplicationPublic } from "@/lib/white-label-partner-types";
+import type {
+  WhiteLabelApplicationAdmin,
+  WhiteLabelApplicationPublic,
+} from "@/lib/white-label-partner-types";
+import type { OrganizationSetupPrefill } from "@/components/admin/organization-setup-wizard";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -17,10 +21,38 @@ function statusClass(status: WhiteLabelApplicationPublic["status"]) {
   return "bg-amber-100 text-amber-900 border-amber-200";
 }
 
+function applicationNotes(row: WhiteLabelApplicationAdmin): string {
+  return [
+    `Created from white-label application ${row.id}.`,
+    `Legal name: ${row.legalName}`,
+    `Tax ID: ${row.businessTaxId}`,
+    `Address: ${[row.businessAddress, row.city, row.state, row.zipCode, row.country].filter(Boolean).join(", ")}`,
+    row.website ? `Website: ${row.website}` : "",
+    row.expectedMonthlyClients ? `Expected monthly clients: ${row.expectedMonthlyClients}` : "",
+    row.setupNotes ? `Applicant notes: ${row.setupNotes}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+export function prefillFromApplication(row: WhiteLabelApplicationAdmin): OrganizationSetupPrefill {
+  return {
+    applicationId: row.id,
+    name: row.businessName,
+    notes: applicationNotes(row),
+    primaryDomain: row.requestedDomain,
+    brandName: row.brandName || row.businessName,
+    supportEmail: row.email,
+    ownerName: row.legalName,
+    ownerEmail: row.loginEmail,
+    ownerPassword: row.loginPassword || "",
+  };
+}
+
 export function WhiteLabelApplicationsPanel({
-  onSetupCreated,
+  onCreateOrganization,
 }: {
-  onSetupCreated?: (organizationId: string) => void;
+  onCreateOrganization?: (prefill: OrganizationSetupPrefill) => void;
 }) {
   const { user } = useAuth();
   const { toast } = useToast();
@@ -28,6 +60,8 @@ export function WhiteLabelApplicationsPanel({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [rows, setRows] = useState<WhiteLabelApplicationPublic[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<WhiteLabelApplicationAdmin | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
   const [notes, setNotes] = useState("");
 
   const reload = useCallback(async () => {
@@ -56,6 +90,40 @@ export function WhiteLabelApplicationsPanel({
     void reload();
   }, [reload]);
 
+  async function loadDetail(id: string): Promise<WhiteLabelApplicationAdmin> {
+    if (!user) throw new Error("Sign in required.");
+    const token = await user.getIdToken();
+    const res = await fetch(`/api/admin/white-label-applications/${encodeURIComponent(id)}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || "Could not load application details");
+    return data.application as WhiteLabelApplicationAdmin;
+  }
+
+  async function openReview(row: WhiteLabelApplicationPublic) {
+    if (openId === row.id) {
+      setOpenId(null);
+      setDetail(null);
+      return;
+    }
+    setOpenId(row.id);
+    setNotes(row.adminNotes || "");
+    setDetail(null);
+    setDetailLoading(true);
+    try {
+      setDetail(await loadDetail(row.id));
+    } catch (e) {
+      toast({
+        variant: "destructive",
+        title: "Review failed",
+        description: e instanceof Error ? e.message : "Please try again.",
+      });
+    } finally {
+      setDetailLoading(false);
+    }
+  }
+
   async function patch(id: string, body: Record<string, unknown>) {
     if (!user) return;
     setBusyId(id);
@@ -72,6 +140,7 @@ export function WhiteLabelApplicationsPanel({
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Update failed");
       await reload();
+      if (openId === id) setDetail(await loadDetail(id));
     } catch (e) {
       toast({
         variant: "destructive",
@@ -83,30 +152,18 @@ export function WhiteLabelApplicationsPanel({
     }
   }
 
-  async function createSetup(id: string) {
-    if (!user) return;
+  async function startCreateOrganization(id: string) {
     setBusyId(id);
     try {
-      const token = await user.getIdToken();
-      const res = await fetch(
-        `/api/admin/white-label-applications/${encodeURIComponent(id)}/create-setup`,
-        {
-          method: "POST",
-          headers: { Authorization: `Bearer ${token}` },
-        }
-      );
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "Could not create setup");
-      toast({
-        title: "Partner setup created",
-        description: `Organization ${data.organizationId} is ready. Continue branding and domain verification in the setup wizard.`,
-      });
-      await reload();
-      if (data.organizationId) onSetupCreated?.(String(data.organizationId));
+      const application = await loadDetail(id);
+      if (!application.loginPassword) {
+        throw new Error("The submitted login password is not available for this application.");
+      }
+      onCreateOrganization?.(prefillFromApplication(application));
     } catch (e) {
       toast({
         variant: "destructive",
-        title: "Setup failed",
+        title: "Could not open Create organization",
         description: e instanceof Error ? e.message : "Please try again.",
       });
     } finally {
@@ -120,7 +177,8 @@ export function WhiteLabelApplicationsPanel({
         <div>
           <CardTitle>White-label applications</CardTitle>
           <CardDescription>
-            Review submitted partner applications and signed agreements, then create the organization setup.
+            Review every submitted detail, including the requested login username and password, then
+            create the organization. Form submit only stores the application.
           </CardDescription>
         </div>
         <Button type="button" variant="outline" size="sm" onClick={() => void reload()} disabled={loading}>
@@ -139,6 +197,7 @@ export function WhiteLabelApplicationsPanel({
           <div className="space-y-3">
             {rows.map((row) => {
               const open = openId === row.id;
+              const review = open && detail?.id === row.id ? detail : null;
               return (
                 <div key={row.id} className="rounded-lg border p-4">
                   <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
@@ -161,10 +220,7 @@ export function WhiteLabelApplicationsPanel({
                         type="button"
                         size="sm"
                         variant="outline"
-                        onClick={() => {
-                          setOpenId(open ? null : row.id);
-                          setNotes(row.adminNotes || "");
-                        }}
+                        onClick={() => void openReview(row)}
                       >
                         {open ? "Hide" : "Review"}
                       </Button>
@@ -183,10 +239,10 @@ export function WhiteLabelApplicationsPanel({
                             type="button"
                             size="sm"
                             disabled={busyId === row.id}
-                            onClick={() => void createSetup(row.id)}
+                            onClick={() => void startCreateOrganization(row.id)}
                           >
                             {busyId === row.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-                            Create setup
+                            Create organization
                           </Button>
                           <Button
                             type="button"
@@ -210,25 +266,40 @@ export function WhiteLabelApplicationsPanel({
                   </div>
                   {open ? (
                     <div className="mt-4 grid gap-3 text-sm md:grid-cols-2">
-                      <p><strong>Tax ID (EIN Number):</strong> {row.businessTaxId}</p>
-                      <p><strong>Phone:</strong> {row.contactNumber}</p>
-                      <p className="md:col-span-2"><strong>Address:</strong> {row.businessAddress}</p>
-                      <p><strong>City:</strong> {row.city || "—"}</p>
-                      <p><strong>State or province:</strong> {row.state || "—"}</p>
-                      <p><strong>Country:</strong> {row.country || "—"}</p>
-                      <p><strong>ZIP / postal code:</strong> {row.zipCode || "—"}</p>
-                      <p><strong>Website:</strong> {row.website || "—"}</p>
-                      <p><strong>Brand:</strong> {row.brandName || "—"}</p>
-                      <p><strong>Signed by:</strong> {row.signatureName}</p>
-                      <p><strong>Submitted:</strong> {row.submittedAt ? new Date(row.submittedAt).toLocaleString() : "—"}</p>
-                      <p className="md:col-span-2">
-                        <strong>Accepted:</strong>{" "}
-                        {row.acceptedDocuments.map((doc) => `${doc.title} v${doc.version}`).join(" · ")}
-                      </p>
-                      {row.setupNotes ? <p className="md:col-span-2"><strong>Notes:</strong> {row.setupNotes}</p> : null}
-                      {row.organizationId ? (
-                        <p className="md:col-span-2"><strong>Organization:</strong> {row.organizationId}</p>
-                      ) : null}
+                      {detailLoading || !review ? (
+                        <p className="md:col-span-2 text-muted-foreground">Loading full application…</p>
+                      ) : (
+                        <>
+                          <p><strong>Legal name:</strong> {review.legalName}</p>
+                          <p><strong>Email:</strong> {review.email}</p>
+                          <p><strong>Tax ID (EIN Number):</strong> {review.businessTaxId}</p>
+                          <p><strong>Phone:</strong> {review.contactNumber}</p>
+                          <p className="md:col-span-2"><strong>Address:</strong> {review.businessAddress}</p>
+                          <p><strong>City:</strong> {review.city || "—"}</p>
+                          <p><strong>State or province:</strong> {review.state || "—"}</p>
+                          <p><strong>Country:</strong> {review.country || "—"}</p>
+                          <p><strong>ZIP / postal code:</strong> {review.zipCode || "—"}</p>
+                          <p><strong>Website:</strong> {review.website || "—"}</p>
+                          <p><strong>Expected monthly clients:</strong> {review.expectedMonthlyClients || "—"}</p>
+                          <p><strong>Brand:</strong> {review.brandName || "—"}</p>
+                          <p><strong>Requested domain:</strong> {review.requestedDomain || "—"}</p>
+                          <p><strong>Login username:</strong> {review.loginEmail || "—"}</p>
+                          <p>
+                            <strong>Login password:</strong>{" "}
+                            {review.loginPassword || "Not stored for this application"}
+                          </p>
+                          <p><strong>Signed by:</strong> {review.signatureName}</p>
+                          <p><strong>Submitted:</strong> {review.submittedAt ? new Date(review.submittedAt).toLocaleString() : "—"}</p>
+                          <p className="md:col-span-2">
+                            <strong>Accepted:</strong>{" "}
+                            {review.acceptedDocuments.map((doc) => `${doc.title} v${doc.version}`).join(" · ")}
+                          </p>
+                          {review.setupNotes ? <p className="md:col-span-2"><strong>Notes:</strong> {review.setupNotes}</p> : null}
+                          {review.organizationId ? (
+                            <p className="md:col-span-2"><strong>Organization:</strong> {review.organizationId}</p>
+                          ) : null}
+                        </>
+                      )}
                       <div className="md:col-span-2 space-y-2">
                         <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Internal review notes" />
                         <Button type="button" size="sm" variant="outline" onClick={() => void patch(row.id, { adminNotes: notes })}>

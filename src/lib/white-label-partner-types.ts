@@ -78,6 +78,12 @@ export type WhiteLabelApplicationPublic = {
   declineReason: string | null;
 };
 
+/** Admin review payload. Password is decrypted only for platform admin review. */
+export type WhiteLabelApplicationAdmin = WhiteLabelApplicationPublic & {
+  loginPassword: string | null;
+  hasLoginPassword: boolean;
+};
+
 export function isWhiteLabelPartnerDocumentSlug(
   value: string
 ): value is WhiteLabelPartnerDocumentSlug {

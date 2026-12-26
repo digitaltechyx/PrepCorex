@@ -87,6 +87,39 @@ function emptyDraft(): WizardDraft {
   };
 }
 
+export type OrganizationSetupPrefill = {
+  applicationId: string;
+  name: string;
+  notes: string;
+  primaryDomain: string;
+  brandName: string;
+  supportEmail: string;
+  ownerName: string;
+  ownerEmail: string;
+  ownerPassword: string;
+};
+
+function draftFromPrefill(prefill: OrganizationSetupPrefill): WizardDraft {
+  const name = prefill.name.trim();
+  const brand = prefill.brandName.trim() || name;
+  return {
+    ...emptyDraft(),
+    name,
+    notes: prefill.notes.trim(),
+    primaryDomain: prefill.primaryDomain.trim(),
+    branding: {
+      ...emptyDraft().branding,
+      appName: brand,
+      emailFromName: brand,
+      supportEmail: prefill.supportEmail.trim(),
+    },
+    ownerName: prefill.ownerName.trim(),
+    ownerEmail: prefill.ownerEmail.trim(),
+    ownerPassword: prefill.ownerPassword,
+    createOwnerNow: true,
+  };
+}
+
 function draftFromOrg(org: Organization): WizardDraft {
   return {
     name: org.name || "",
@@ -117,6 +150,7 @@ export function OrganizationSetupWizard({
   onOpenChange,
   mode,
   organization,
+  prefill,
   user,
   onComplete,
 }: {
@@ -124,6 +158,7 @@ export function OrganizationSetupWizard({
   onOpenChange: (open: boolean) => void;
   mode: "create" | "continue";
   organization?: Organization | null;
+  prefill?: OrganizationSetupPrefill | null;
   user: User | null;
   onComplete: (org: Organization) => void | Promise<void>;
 }) {
@@ -136,8 +171,12 @@ export function OrganizationSetupWizard({
     if (!open) return;
     setStepIndex(0);
     setError(null);
-    setDraft(mode === "continue" && organization ? draftFromOrg(organization) : emptyDraft());
-  }, [open, mode, organization]);
+    if (mode === "continue" && organization) {
+      setDraft(draftFromOrg(organization));
+      return;
+    }
+    setDraft(prefill ? draftFromPrefill(prefill) : emptyDraft());
+  }, [open, mode, organization, prefill]);
 
   const step = STEPS[stepIndex];
   const isLast = stepIndex === STEPS.length - 1;
@@ -261,6 +300,25 @@ export function OrganizationSetupWizard({
 
       if (draft.createOwnerNow && draft.ownerEmail.trim() && draft.ownerPassword.length >= 6) {
         await createOwnerAccount(org.id);
+      }
+
+      if (mode === "create" && prefill?.applicationId) {
+        const token = await user.getIdToken();
+        const linkRes = await fetch(
+          `/api/admin/white-label-applications/${encodeURIComponent(prefill.applicationId)}/link-organization`,
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ organizationId: org.id }),
+          }
+        );
+        const linkData = await linkRes.json().catch(() => ({}));
+        if (!linkRes.ok) {
+          throw new Error(String(linkData.error || "Organization created, but the application could not be linked."));
+        }
       }
 
       await onComplete(org);

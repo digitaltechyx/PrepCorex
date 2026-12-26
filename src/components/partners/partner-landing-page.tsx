@@ -2,7 +2,6 @@
 
 import { FormEvent, PointerEvent, useEffect, useMemo, useRef, useState } from "react";
 import { PhoneInput } from "@/components/ui/phone-input";
-import { brandLogoSrc } from "@/components/logo";
 import { PartnerProductPreview } from "./partner-product-preview";
 import "./partner-landing.css";
 import {
@@ -277,7 +276,7 @@ export function PartnerLandingPage() {
     <div className="wl-page" ref={pageRef}>
       <nav className="wl-nav">
         <div className="wl-brand">
-          <img src={brandLogoSrc} alt="PrepCorex" />
+          <img src="/prepcorex-partners-logo.png" alt="PrepCorex" />
         </div>
         <button
           type="button"
@@ -363,7 +362,7 @@ export function PartnerLandingPage() {
               <div className="wl-kicker">Submitted</div>
               <h3>Application Received</h3>
               <p className="wl-muted">
-                Thank you for applying. A confirmation email has been sent to you. Our team will review your agreements and contact you with the next steps.
+                Thank you for applying. This form only sends your details for review. It does not create an account. A confirmation email has been sent to you. Our team will review your agreements and contact you with the next steps.
               </p>
               <p className="wl-success-ref">Application Reference: {doneId}</p>
             </div>

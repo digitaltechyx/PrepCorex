@@ -73,7 +73,10 @@ import {
   Gauge,
 } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
-import { OrganizationSetupWizard } from "@/components/admin/organization-setup-wizard";
+import {
+  OrganizationSetupWizard,
+  type OrganizationSetupPrefill,
+} from "@/components/admin/organization-setup-wizard";
 
 function statusBadge(status: OrganizationStatus) {
   if (status === "active") return "bg-emerald-100 text-emerald-900 border-emerald-200";
@@ -81,7 +84,13 @@ function statusBadge(status: OrganizationStatus) {
   return "bg-amber-100 text-amber-900 border-amber-200";
 }
 
-export function OrganizationsManagement() {
+export function OrganizationsManagement({
+  applicationPrefill,
+  onApplicationPrefillConsumed,
+}: {
+  applicationPrefill?: OrganizationSetupPrefill | null;
+  onApplicationPrefillConsumed?: () => void;
+} = {}) {
   const { user, userProfile } = useAuth();
   const { toast } = useToast();
   const isAdmin = hasRole(userProfile, "admin");
@@ -93,6 +102,7 @@ export function OrganizationsManagement() {
   const [wizardOpen, setWizardOpen] = useState(false);
   const [wizardMode, setWizardMode] = useState<"create" | "continue">("create");
   const [wizardOrg, setWizardOrg] = useState<Organization | null>(null);
+  const [wizardPrefill, setWizardPrefill] = useState<OrganizationSetupPrefill | null>(null);
 
   const [assignOpen, setAssignOpen] = useState(false);
   const [assignOrgId, setAssignOrgId] = useState<string | null>(null);
@@ -164,6 +174,15 @@ export function OrganizationsManagement() {
     void reload();
   }, [reload]);
 
+  useEffect(() => {
+    if (!applicationPrefill) return;
+    setWizardMode("create");
+    setWizardOrg(null);
+    setWizardPrefill(applicationPrefill);
+    setWizardOpen(true);
+    onApplicationPrefillConsumed?.();
+  }, [applicationPrefill, onApplicationPrefillConsumed]);
+
   if (!isAdmin) {
     return (
       <Card>
@@ -178,12 +197,14 @@ export function OrganizationsManagement() {
   function openCreateWizard() {
     setWizardMode("create");
     setWizardOrg(null);
+    setWizardPrefill(null);
     setWizardOpen(true);
   }
 
   function openContinueSetup(org: Organization) {
     setWizardMode("continue");
     setWizardOrg(org);
+    setWizardPrefill(null);
     setWizardOpen(true);
   }
 
@@ -925,9 +946,13 @@ export function OrganizationsManagement() {
 
       <OrganizationSetupWizard
         open={wizardOpen}
-        onOpenChange={setWizardOpen}
+        onOpenChange={(open) => {
+          setWizardOpen(open);
+          if (!open) setWizardPrefill(null);
+        }}
         mode={wizardMode}
         organization={wizardOrg}
+        prefill={wizardPrefill}
         user={user}
         onComplete={async (org) => {
           toast({
