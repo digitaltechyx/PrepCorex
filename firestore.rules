@@ -549,6 +549,18 @@ service cloud.firestore {
     match /crmLeads/{leadId}/timeline/{entryId} {
       allow read, write: if isAdminOrSubAdmin();
     }
+    match /crm_contacts/{contactId} {
+      allow read, write: if isAdminOrSubAdmin();
+    }
+    match /crm_settings/{docId} {
+      allow read, write: if isAdminOrSubAdmin();
+    }
+    match /external_invoice_email_logs/{logId} {
+      allow read, write: if isAdminOrSubAdmin();
+    }
+    match /quote_delete_logs/{logId} {
+      allow read, write: if isAdminOrSubAdmin();
+    }
 
     match /system/clientIdCounter {
       allow read, write: if signedIn();
@@ -603,11 +615,15 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // request.path is a Path, so convert it before using string.matches().
+    function isServerOnlyWhiteLabelPath() {
+      return string(request.path).matches('.*/documents/whiteLabelPartnerDocuments(/.*)?$')
+        || string(request.path).matches('.*/documents/whiteLabelPartnerApplications(/.*)?$')
+        || string(request.path).matches('.*/documents/whiteLabelPartnerApplyRate(/.*)?$');
+    }
+
     match /{document=**} {
-      allow read, write: if isAdminOrSubAdmin()
-        && !request.path.matches('/databases/' + database + '/documents/whiteLabelPartnerDocuments/.*')
-        && !request.path.matches('/databases/' + database + '/documents/whiteLabelPartnerApplications/.*')
-        && !request.path.matches('/databases/' + database + '/documents/whiteLabelPartnerApplyRate/.*');
+      allow read, write: if isAdminOrSubAdmin() && !isServerOnlyWhiteLabelPath();
     }
   }
 }
