@@ -104,28 +104,48 @@ async function pendingDocs(
   }
 }
 
-/** Inbound lines on the Notifications Pending tab, including pending_approval. */
+/** Inbound lines on the Notifications Pending tab, including pending_approval and dock receive. */
 async function pendingInventoryDocs(allowedUserIds: Set<string>): Promise<QueryDoc[]> {
   const db = adminDb();
+  const byId = new Map<string, QueryDoc>();
+  const addDocs = (
+    docs: Array<{ id: string; ref: { path: string }; data: () => Record<string, unknown> }>
+  ) => {
+    for (const d of docs) {
+      if (!allowedUserIds.has(uidFromDocPath(d.ref.path))) continue;
+      byId.set(d.ref.path, {
+        id: d.id,
+        ref: { path: d.ref.path },
+        data: () => d.data() as Record<string, unknown>,
+      });
+    }
+  };
+
   try {
     const snap = await db
       .collectionGroup("inventoryRequests")
       .where("status", "in", [...INVENTORY_PENDING_STATUS_QUERY])
       .get();
-    return snap.docs
-      .filter((d) => {
-        if (!isPendingInventoryNotificationStatus(d.data().status)) return false;
-        return allowedUserIds.has(uidFromDocPath(d.ref.path));
-      })
-      .map((d) => ({
-        id: d.id,
-        ref: { path: d.ref.path },
-        data: () => d.data() as Record<string, unknown>,
-      }));
+    addDocs(
+      snap.docs.filter((d: { data: () => Record<string, unknown> }) =>
+        isPendingInventoryNotificationStatus(d.data().status)
+      )
+    );
   } catch (e) {
     console.warn("[dashboard-summary] inventory pending query failed:", e);
-    return [];
   }
+
+  try {
+    const openSnap = await db
+      .collectionGroup("inventoryRequests")
+      .where("fulfillmentStatus", "==", "open")
+      .get();
+    addDocs(openSnap.docs);
+  } catch (e) {
+    console.warn("[dashboard-summary] inventory open-receive query failed:", e);
+  }
+
+  return [...byId.values()];
 }
 
 function mapScopedDocs(
@@ -225,6 +245,10 @@ export async function countPendingRequests(allowedUserIds: Set<string>): Promise
       status: data.status,
       batchId: String(data.batchId || ""),
       totalLines: Number(data.totalLines || 0),
+      fulfillmentStatus: data.fulfillmentStatus,
+      inboundReceiveMode: data.inboundReceiveMode,
+      inventoryType: data.inventoryType,
+      inboundWorkflowVersion: data.inboundWorkflowVersion,
     };
   };
 
@@ -351,8 +375,10 @@ export async function buildAdminDashboardSummary(input: {
   const allowedUserIds = new Set(userIds);
   const allTime = input.allTime ?? !(input.from && input.to);
 
+  // Pending Requests on the dashboard uses the live sidebar badge, not this summary.
+  // Skipping the count here avoids repeating those collection reads on the 2-minute refresh.
   const [pendingRequestsCount, todayActivity, financial] = await Promise.all([
-    countPendingRequests(allowedUserIds),
+    Promise.resolve(0),
     countTodayActivity(allowedUserIds),
     withTimeout(
       buildAdminDashboardFinanceMetrics({

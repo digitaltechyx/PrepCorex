@@ -54,6 +54,17 @@ export function useAllProductReturns() {
 
   const refetch = useCallback(() => setReloadTick((n) => n + 1), []);
 
+  const patchReturn = useCallback(
+    (ownerUserId: string, returnId: string, patch: Partial<ProductReturn>) => {
+      setData((prev) =>
+        prev.map((row) =>
+          row.id === returnId && row.ownerUserId === ownerUserId ? { ...row, ...patch } : row
+        )
+      );
+    },
+    []
+  );
+
   // White-label partners: org-scoped Admin SDK read (one request, no per-user fan-out).
   useEffect(() => {
     if (!partnerScoped) return;
@@ -154,7 +165,7 @@ export function useAllProductReturns() {
       cancelled = true;
       unsubscribe?.();
     };
-  }, [usersLoading, partnerScoped, managedUsers]);
+  }, [usersLoading, partnerScoped, managedUsers, reloadTick]);
 
-  return { data, loading, error, refetch };
+  return { data, loading, error, refetch, patchReturn };
 }

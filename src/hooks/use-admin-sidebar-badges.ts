@@ -73,6 +73,10 @@ function countPendingNotificationDocs(
           status: data.status,
           batchId: String(data.batchId || ""),
           totalLines: Number(data.totalLines || 0),
+          fulfillmentStatus: data.fulfillmentStatus,
+          inboundReceiveMode: data.inboundReceiveMode,
+          inventoryType: data.inventoryType,
+          inboundWorkflowVersion: data.inboundWorkflowVersion,
         };
       })
       .filter((x): x is NonNullable<typeof x> => x != null);
@@ -116,7 +120,12 @@ export function useAdminSidebarBadges(
   const [quarantinePendingCount, setQuarantinePendingCount] = useState(0);
   const [labelRefundPendingCount, setLabelRefundPendingCount] = useState(0);
   /** Aligned with Notifications Pending tab + dashboard Pending Requests card. */
-  const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
+  const [pendingRequestsCount, setPendingRequestsCount] = useState(() => {
+    if (typeof window === "undefined") return 0;
+    const cached = Number(sessionStorage.getItem("admin-pending-requests-count") || 0);
+    return Number.isFinite(cached) && cached > 0 ? cached : 0;
+  });
+  const [pendingRequestsCountReady, setPendingRequestsCountReady] = useState(false);
   const [pendingDocumentRequestsCount, setPendingDocumentRequestsCount] = useState(0);
   const [pendingInvoicesCount, setPendingInvoicesCount] = useState(0);
   const [pendingLabelsCount, setPendingLabelsCount] = useState(0);
@@ -228,7 +237,14 @@ export function useAdminSidebarBadges(
           pendingLabelsCount?: number;
         };
         if (cancelled) return;
-        setPendingRequestsCount(Number(data.pendingRequestsCount) || 0);
+        const nextPending = Number(data.pendingRequestsCount) || 0;
+        setPendingRequestsCount(nextPending);
+        setPendingRequestsCountReady(true);
+        try {
+          sessionStorage.setItem("admin-pending-requests-count", String(nextPending));
+        } catch {
+          /* ignore quota / private mode */
+        }
         setPendingInvoicesCount(Number(data.pendingInvoicesCount) || 0);
         setPendingDocumentRequestsCount(Number(data.pendingDocumentRequestsCount) || 0);
         setPartnerPendingUsersCount(Number(data.pendingUsersCount) || 0);
@@ -266,13 +282,37 @@ export function useAdminSidebarBadges(
 
     let cancelled = false;
 
+    const pendingReadyRef = { current: new Set<string>() };
+    const PENDING_LISTENER_KEYS = [
+      "ship",
+      "inv",
+      "invOpen",
+      "ret",
+      "dispose",
+      "del",
+      "quarantine",
+      "labelRefund",
+      "disposeBatches",
+      "wallet",
+      "apiFee",
+    ] as const;
+
     const recomputePendingRequestsCount = () => {
       if (cancelled) return;
       // Avoid wiping the badge to 0 before managed users finish loading.
       if (managedUidSetRef.current.size === 0) return;
-      setPendingRequestsCount(
-        countPendingNotificationDocs(managedUidSetRef.current, pendingDocsRef.current)
+      if (pendingReadyRef.current.size < PENDING_LISTENER_KEYS.length) return;
+      const nextPending = countPendingNotificationDocs(
+        managedUidSetRef.current,
+        pendingDocsRef.current
       );
+      setPendingRequestsCount(nextPending);
+      setPendingRequestsCountReady(true);
+      try {
+        sessionStorage.setItem("admin-pending-requests-count", String(nextPending));
+      } catch {
+        /* ignore quota / private mode */
+      }
     };
     recomputePendingRequestsCountRef.current = recomputePendingRequestsCount;
 
@@ -287,6 +327,11 @@ export function useAdminSidebarBadges(
       collectionGroup(db, "inventoryRequests"),
       ...orgEq,
       where("status", "in", [...INVENTORY_PENDING_STATUS_QUERY])
+    );
+    const inventoryOpenQ = query(
+      collectionGroup(db, "inventoryRequests"),
+      ...orgEq,
+      where("fulfillmentStatus", "==", "open")
     );
     const returnsQ = query(
       collectionGroup(db, "productReturns"),
@@ -401,25 +446,66 @@ export function useAdminSidebarBadges(
       console.warn(`[AdminSidebarBadges] ${label} badge listener:`, e?.code || e?.message || err);
     };
 
+    const markPendingReady = (key: string) => {
+      pendingReadyRef.current.add(key);
+    };
+
     const unsub1 = onSnapshot(
       shipmentQ,
       (snap) => {
         if (cancelled) return;
         pendingDocsRef.current.ship = snap.docs;
         setShipmentPendingCount(snap.size);
+        markPendingReady("ship");
         recomputePendingRequestsCount();
       },
-      onListenerError("shipmentRequests")
+      (err) => {
+        markPendingReady("ship");
+        onListenerError("shipmentRequests")(err);
+        recomputePendingRequestsCount();
+      }
     );
     const unsub2 = onSnapshot(
       inventoryQ,
       (snap) => {
         if (cancelled) return;
-        pendingDocsRef.current.inv = snap.docs;
+        const openDocs = pendingDocsRef.current.inv.filter(
+          (docSnap) => String(docSnap.data().fulfillmentStatus || "").trim().toLowerCase() === "open"
+        );
+        const merged = new Map(snap.docs.map((docSnap) => [docSnap.ref.path, docSnap]));
+        for (const docSnap of openDocs) merged.set(docSnap.ref.path, docSnap);
+        pendingDocsRef.current.inv = [...merged.values()];
         setInventoryPendingCount(snap.size);
+        markPendingReady("inv");
         recomputePendingRequestsCount();
       },
-      onListenerError("inventoryRequests")
+      (err) => {
+        markPendingReady("inv");
+        onListenerError("inventoryRequests")(err);
+        recomputePendingRequestsCount();
+      }
+    );
+    const unsubInvOpen = onSnapshot(
+      inventoryOpenQ,
+      (snap) => {
+        if (cancelled) return;
+        const pendingDocs = pendingDocsRef.current.inv.filter((docSnap) => {
+          const status = String(docSnap.data().status || "")
+            .trim()
+            .toLowerCase();
+          return status === "pending" || status === "pending_approval";
+        });
+        const merged = new Map(pendingDocs.map((docSnap) => [docSnap.ref.path, docSnap]));
+        for (const docSnap of snap.docs) merged.set(docSnap.ref.path, docSnap);
+        pendingDocsRef.current.inv = [...merged.values()];
+        markPendingReady("invOpen");
+        recomputePendingRequestsCount();
+      },
+      (err) => {
+        markPendingReady("invOpen");
+        onListenerError("inventoryRequestsOpen")(err);
+        recomputePendingRequestsCount();
+      }
     );
     const unsub3 = onSnapshot(
       returnsQ,
@@ -427,9 +513,14 @@ export function useAdminSidebarBadges(
         if (cancelled) return;
         pendingDocsRef.current.ret = snap.docs;
         setProductReturnsPendingCount(snap.size);
+        markPendingReady("ret");
         recomputePendingRequestsCount();
       },
-      onListenerError("productReturns")
+      (err) => {
+        markPendingReady("ret");
+        onListenerError("productReturns")(err);
+        recomputePendingRequestsCount();
+      }
     );
     const unsub5 = onSnapshot(
       disposeQ,
@@ -437,9 +528,14 @@ export function useAdminSidebarBadges(
         if (cancelled) return;
         pendingDocsRef.current.dispose = snap.docs;
         setDisposePendingCount(snap.size);
+        markPendingReady("dispose");
         recomputePendingRequestsCount();
       },
-      onListenerError("disposeRequests")
+      (err) => {
+        markPendingReady("dispose");
+        onListenerError("disposeRequests")(err);
+        recomputePendingRequestsCount();
+      }
     );
     const unsubDelete = onSnapshot(
       deleteQ,
@@ -447,9 +543,14 @@ export function useAdminSidebarBadges(
         if (cancelled) return;
         pendingDocsRef.current.del = snap.docs;
         setDeletePendingCount(snap.size);
+        markPendingReady("del");
         recomputePendingRequestsCount();
       },
-      onListenerError("deleteRequests")
+      (err) => {
+        markPendingReady("del");
+        onListenerError("deleteRequests")(err);
+        recomputePendingRequestsCount();
+      }
     );
     const unsubQuarantine = onSnapshot(
       quarantineQ,
@@ -457,9 +558,14 @@ export function useAdminSidebarBadges(
         if (cancelled) return;
         pendingDocsRef.current.quarantine = snap.docs;
         setQuarantinePendingCount(snap.size);
+        markPendingReady("quarantine");
         recomputePendingRequestsCount();
       },
-      onListenerError("quarantineRequests")
+      (err) => {
+        markPendingReady("quarantine");
+        onListenerError("quarantineRequests")(err);
+        recomputePendingRequestsCount();
+      }
     );
     const unsubLabelRefund = onSnapshot(
       labelRefundQ,
@@ -467,9 +573,14 @@ export function useAdminSidebarBadges(
         if (cancelled) return;
         pendingDocsRef.current.labelRefund = snap.docs;
         setLabelRefundPendingCount(snap.size);
+        markPendingReady("labelRefund");
         recomputePendingRequestsCount();
       },
-      onListenerError("labelRefundRequests")
+      (err) => {
+        markPendingReady("labelRefund");
+        onListenerError("labelRefundRequests")(err);
+        recomputePendingRequestsCount();
+      }
     );
     const unsubInboundBatches = onSnapshot(
       inboundBatchesQ,
@@ -485,27 +596,42 @@ export function useAdminSidebarBadges(
       (snap) => {
         if (cancelled) return;
         pendingDocsRef.current.disposeBatches = snap.docs;
+        markPendingReady("disposeBatches");
         recomputePendingRequestsCount();
       },
-      onListenerError("disposeBatches")
+      (err) => {
+        markPendingReady("disposeBatches");
+        onListenerError("disposeBatches")(err);
+        recomputePendingRequestsCount();
+      }
     );
     const unsubWallet = onSnapshot(
       walletTopupQ,
       (snap) => {
         if (cancelled) return;
         pendingDocsRef.current.wallet = snap.docs;
+        markPendingReady("wallet");
         recomputePendingRequestsCount();
       },
-      onListenerError(LABEL_WALLET_TOPUP_COLLECTION)
+      (err) => {
+        markPendingReady("wallet");
+        onListenerError(LABEL_WALLET_TOPUP_COLLECTION)(err);
+        recomputePendingRequestsCount();
+      }
     );
     const unsubApiFee = onSnapshot(
       apiFeeQ,
       (snap) => {
         if (cancelled) return;
         pendingDocsRef.current.apiFee = snap.docs;
+        markPendingReady("apiFee");
         recomputePendingRequestsCount();
       },
-      onListenerError(LABEL_API_FEE_PAYMENT_COLLECTION)
+      (err) => {
+        markPendingReady("apiFee");
+        onListenerError(LABEL_API_FEE_PAYMENT_COLLECTION)(err);
+        recomputePendingRequestsCount();
+      }
     );
     const unsub4 = onSnapshot(
       documentsQ,
@@ -588,6 +714,7 @@ export function useAdminSidebarBadges(
       cancelled = true;
       unsub1();
       unsub2();
+      unsubInvOpen();
       unsub3();
       unsub4();
       unsub5();
@@ -623,6 +750,7 @@ export function useAdminSidebarBadges(
     pendingUsersCount,
     pendingCommissionAgentsCount,
     pendingRequestsCount,
+    pendingRequestsCountReady,
     inventoryActionCount,
     unfulfilledShopifyOrdersCount,
     unfulfilledEbayOrdersCount,

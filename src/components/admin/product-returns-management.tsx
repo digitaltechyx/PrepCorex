@@ -220,7 +220,7 @@ export function ProductReturnsManagement({
   // Used in "Close Return Request" dialog (admin enters per-unit shipping price; total uses remaining qty)
   const [closeShippingUnitPrice, setCloseShippingUnitPrice] = useState<string>("");
 
-  const { data: allReturns, loading, error, refetch: refetchReturns } = useAllProductReturns();
+  const { data: allReturns, loading, error, refetch: refetchReturns, patchReturn } = useAllProductReturns();
 
   // Partner list is a one-shot Admin SDK read (no listener): refresh once whenever the
   // details / "submit for user" dialogs close so new or updated returns appear right away.
@@ -375,6 +375,8 @@ export function ProductReturnsManagement({
         title: "Success",
         description: "Return request approved.",
       });
+      if (returnItem.id) patchReturn(ownerId, returnItem.id, { status: "approved" });
+      refetchReturns();
       setIsDetailsOpen(false);
     } catch (error: any) {
       toast({
@@ -415,6 +417,8 @@ export function ProductReturnsManagement({
         title: "Success",
         description: "Return request rejected.",
       });
+      if (selectedReturn.id) patchReturn(ownerId, selectedReturn.id, { status: "cancelled" });
+      refetchReturns();
       setIsDetailsOpen(false);
       setIsRejectDialogOpen(false);
       setRejectReason("");
@@ -647,6 +651,10 @@ export function ProductReturnsManagement({
         title: "Success",
         description: `Shipped ${quantity} units.${generateInvoiceOnShip && invoiceNumber ? ` Invoice ${invoiceNumber} generated.` : ''}`,
       });
+      if (selectedReturn.id) {
+        patchReturn(ownerId, selectedReturn.id, { shippedQuantity: newShippedQuantity });
+      }
+      refetchReturns();
 
       setShipQuantity("");
       setShipTo("");
@@ -1226,6 +1234,8 @@ export function ProductReturnsManagement({
         title: "Success",
         description: `Return request closed.${generateInvoiceOnClose && invoiceNumber ? ` Invoice ${invoiceNumber} generated.` : ''}${selectedReturn.additionalServices?.shipToAddress ? ' Shipped order created.' : ''}`,
       });
+      if (selectedReturn.id) patchReturn(ownerId, selectedReturn.id, { status: "closed" });
+      refetchReturns();
 
       setIsCloseDialogOpen(false);
       setIsDetailsOpen(false);
@@ -2017,6 +2027,7 @@ export function ProductReturnsManagement({
                       returnItem={{ ...selectedReturn, id: selectedReturn.id }}
                       operatorId={adminProfile.uid}
                       disabled={isProcessing}
+                      onUpdated={() => refetchReturns()}
                     />
                   ) : null}
                 </TabsContent>
@@ -2035,6 +2046,7 @@ export function ProductReturnsManagement({
                       returnItem={{ ...selectedReturn, id: selectedReturn.id }}
                       operatorId={adminProfile.uid}
                       disabled={isProcessing}
+                      onUpdated={() => refetchReturns()}
                     />
                   ) : null}
                 </TabsContent>

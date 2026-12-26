@@ -47,7 +47,24 @@ export type PendingNotificationCountItem = {
   status?: unknown;
   batchId?: string;
   totalLines?: number;
+  fulfillmentStatus?: unknown;
+  inboundReceiveMode?: unknown;
+  inventoryType?: unknown;
+  inboundWorkflowVersion?: unknown;
 };
+
+/** Pending tab: new inbound, plus approved inbound still waiting on dock receive. */
+export function isPendingInventoryNotificationItem(item: PendingNotificationCountItem): boolean {
+  if (isPendingInventoryNotificationStatus(item.status)) return true;
+  const status = String(item.status ?? "")
+    .trim()
+    .toLowerCase();
+  if (status !== "approved") return false;
+  if (String(item.fulfillmentStatus ?? "").trim().toLowerCase() !== "open") return false;
+  // Partial-receive inbound stays on the Partial tab.
+  if (String(item.inboundReceiveMode ?? "").trim().toLowerCase() === "partial") return false;
+  return true;
+}
 
 export type PendingNotificationCountBags = {
   ship: PendingNotificationCountItem[];
@@ -91,7 +108,7 @@ export function countPendingNotificationItems(
   addOwned(bags.labelRefund);
   addOwned(bags.wallet);
   addOwned(bags.apiFee);
-  addOwned(bags.inv, (d) => !isPendingInventoryNotificationStatus(d.status));
+  addOwned(bags.inv, (d) => !isPendingInventoryNotificationItem(d));
   // Any dispose line with batchId is represented by the dispose batch row.
   addOwned(bags.dispose, (d) => Boolean(String(d.batchId || "").trim()));
   addOwned(bags.quarantine);

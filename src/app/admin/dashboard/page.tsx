@@ -265,8 +265,12 @@ export default function AdminDashboardPage() {
   const [arrangingLayout, setArrangingLayout] = useState(false);
   const [draggingWidgetId, setDraggingWidgetId] = useState<AdminDashboardWidgetId | null>(null);
   const [dropWidgetId, setDropWidgetId] = useState<AdminDashboardWidgetId | null>(null);
-  const { unfulfilledShopifyOrdersCount, unfulfilledEbayOrdersCount } =
-    useAdminSidebarBadgesContext();
+  const {
+    unfulfilledShopifyOrdersCount,
+    unfulfilledEbayOrdersCount,
+    pendingRequestsCount: livePendingRequestsCount,
+    pendingRequestsCountReady,
+  } = useAdminSidebarBadgesContext();
 
   const [dateRangeFrom, setDateRangeFrom] = useState<Date | undefined>();
   const [dateRangeTo, setDateRangeTo] = useState<Date | undefined>();
@@ -294,7 +298,6 @@ export default function AdminDashboardPage() {
   const managedIdsSet = useMemo(() => (managedUserIds === null ? null : new Set(managedUserIds)), [managedUserIds]);
 
   const {
-    pendingRequestsCount,
     pendingInvoicesCount,
     pendingInvoicesAmount,
     ordersShippedToday,
@@ -311,7 +314,8 @@ export default function AdminDashboardPage() {
     enabled: Boolean(users?.length && adminUser?.uid),
   });
 
-  const requestsLoading = dashboardSummaryLoading;
+  const requestsLoading = !pendingRequestsCountReady;
+  const pendingRequestsCount = livePendingRequestsCount;
   const kpiInvoicesLoading = dashboardSummaryLoading;
   const shippedAndReceivedLoading = dashboardSummaryLoading;
   const financeLoading = dashboardSummaryLoading;
@@ -678,7 +682,9 @@ export default function AdminDashboardPage() {
     : 0;
   const integrationHealth = integrationStats.shopify + integrationStats.ebay > 0 ? "Healthy" : "Needs setup";
   const alerts = [
-    pendingRequestsCount > 0 ? `${pendingRequestsCount} pending requests` : null,
+    pendingRequestsCountReady && pendingRequestsCount > 0
+      ? `${pendingRequestsCount} pending requests`
+      : null,
     pendingInvoicesCount > 0 ? `${pendingInvoicesCount} due invoices` : null,
     (hasDateRange ? dueAmount : pendingInvoicesAmount) > 0
       ? `Outstanding balance $${Number(hasDateRange ? dueAmount : pendingInvoicesAmount).toLocaleString("en-US")}`

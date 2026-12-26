@@ -266,12 +266,24 @@ export function WarehouseOpsReturns({ warehouse }: Props) {
   const { clients, loading: clientsLoading } = useWarehouseOpsClients({
     includeUnapproved: true,
   });
-  const { data: allReturns, loading: returnsLoading } = useAllProductReturns();
+  const {
+    data: allReturns,
+    loading: returnsLoading,
+    refetch: refetchReturns,
+    patchReturn,
+  } = useAllProductReturns();
 
   const [tab, setTab] = useState<StatusTab>("pending");
   const [pageTab, setPageTab] = useState<"work" | "log">("work");
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<AdminProductReturn | null>(null);
+
+  useEffect(() => {
+    if (!selected?.id) return;
+    const owner = getReturnOwnerId(selected);
+    const fresh = allReturns.find((row) => row.id === selected.id && row.ownerUserId === owner);
+    if (fresh && fresh !== selected) setSelected(fresh);
+  }, [allReturns, selected]);
   const [logEntry, setLogEntry] = useState<AdminProductReturn | null>(null);
   const [busy, setBusy] = useState(false);
   const searchParams = useSearchParams();
@@ -705,6 +717,8 @@ export function WarehouseOpsReturns({ warehouse }: Props) {
         operatorId,
       });
       toast({ title: "Approved", description: resolveReturnProductName(row) });
+      patchReturn(owner, row.id, { status: "approved" });
+      refetchReturns();
       setSelected(null);
     } catch (e) {
       toast({
@@ -728,6 +742,8 @@ export function WarehouseOpsReturns({ warehouse }: Props) {
         reason: rejectReason,
       });
       toast({ title: "Rejected" });
+      patchReturn(owner, selected.id, { status: "cancelled" });
+      refetchReturns();
       setRejectOpen(false);
       setRejectReason("");
       setSelected(null);
@@ -835,6 +851,7 @@ export function WarehouseOpsReturns({ warehouse }: Props) {
         return [];
       });
       setRecvPhase("done");
+      refetchReturns();
     } catch (e) {
       toast({
         title: "Receive failed",
@@ -895,6 +912,7 @@ export function WarehouseOpsReturns({ warehouse }: Props) {
           : "Shipped orders updated",
       });
       setShipOpen(false);
+      refetchReturns();
     } catch (e) {
       toast({
         title: "Ship failed",
@@ -931,6 +949,8 @@ export function WarehouseOpsReturns({ warehouse }: Props) {
           ? `Invoice ${result.invoiceNumber} generated`
           : "Closed without invoice",
       });
+      patchReturn(owner, selected.id, { status: "closed" });
+      refetchReturns();
       setCloseOpen(false);
       setSelected(null);
     } catch (e) {
@@ -1016,6 +1036,7 @@ export function WarehouseOpsReturns({ warehouse }: Props) {
           description: `Approved · receive from Open / In progress (${returnId.slice(0, 8)}…)`,
         });
       }
+      refetchReturns();
       setFloorFlow("queue");
       setWalkPhase("pick-mode");
       setWalkName("");
@@ -1071,6 +1092,7 @@ export function WarehouseOpsReturns({ warehouse }: Props) {
         title: "Return started",
         description: `Linked · receive / putaway (${returnId.slice(0, 8)}…)`,
       });
+      refetchReturns();
       setFloorFlow("queue");
       setLinkUnitQuery("");
     } catch (e) {

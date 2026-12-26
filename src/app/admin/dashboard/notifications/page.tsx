@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/hooks/use-auth";
 import { useManagedUsers } from "@/hooks/use-managed-users";
@@ -34,7 +34,7 @@ import { LabelWalletTopupReviewDialog } from "@/components/admin/label-wallet-to
 import { LabelApiFeePaymentReviewDialog } from "@/components/admin/label-api-fee-payment-review-dialog";
 import { summarizeInboundTrackings, resolveInboundTrackings } from "@/lib/inbound-tracking";
 import { db } from "@/lib/firebase";
-import { collection, collectionGroup, getDocs, query } from "firebase/firestore";
+import { collection, collectionGroup, getDocs, query, where } from "firebase/firestore";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -499,6 +499,10 @@ export default function AdminNotificationsPage() {
     }
   }, [resolvedTabFromUrl]);
 
+  useEffect(() => {
+    if (activeTab !== "pending") setHistoryRequested(true);
+  }, [activeTab]);
+
   const [typeFilter, setTypeFilter] = useState<"all" | NotificationType>("all");
   const [userIdFilter, setUserIdFilter] = useState<string>("all");
   const [dateRangePreset, setDateRangePreset] = useState<NotificationDateRangePreset>("all");
@@ -539,7 +543,11 @@ export default function AdminNotificationsPage() {
     }
   }, [filterParamsKey, searchParams]);
   const [notificationPage, setNotificationPage] = useState(1);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [historyReady, setHistoryReady] = useState(false);
+  const [historyRequested, setHistoryRequested] = useState(false);
+  const historyReadyRef = useRef(false);
+  historyReadyRef.current = historyReady;
   const [notificationsRefreshKey, setNotificationsRefreshKey] = useState(0);
   const [inboundTrackingTarget, setInboundTrackingTarget] = useState<{
     userId: string;
@@ -595,9 +603,23 @@ export default function AdminNotificationsPage() {
           .filter((id) => id && id.trim() !== "");
 
     let cancelled = false;
+    let loadedFullHistory = false;
+
+    const keepPendingVisible =
+      shipmentRequests.length > 0 ||
+      inventoryRequests.length > 0 ||
+      productReturns.length > 0 ||
+      disposeRequests.length > 0 ||
+      deleteRequests.length > 0 ||
+      quarantineRequests.length > 0;
 
     const run = async () => {
-      setLoading(true);
+      if (historyRequested) {
+        if (!historyReadyRef.current) setLoading(true);
+      } else if (!keepPendingVisible) {
+        setLoading(true);
+        setHistoryReady(false);
+      }
       try {
         // White-label partners: Admin SDK list (collectionGroup is blocked by org rules).
         if (isPartnerOperator) {
@@ -670,8 +692,285 @@ export default function AdminNotificationsPage() {
           setLabelRefundRequests([]);
           setLabelWalletTopups([]);
           setLabelApiFeePayments([]);
+          setHistoryReady(true);
           return;
         }
+
+        const managed = new Set(userIds);
+        const pendingStatus = ["pending", "Pending"];
+        const inventoryPendingStatus = [
+          "pending",
+          "Pending",
+          "pending_approval",
+          "Pending Approval",
+          "pending approval",
+        ];
+
+        let pendingLoadOk = false;
+        try {
+          if (historyRequested && keepPendingVisible) {
+            pendingLoadOk = true;
+          } else {
+          const [
+            shipSnap,
+            invPendingSnap,
+            invOpenSnap,
+            retSnap,
+            disposeSnap,
+            disposeBatchSnap,
+            deleteSnap,
+            quarantineSnap,
+            refundSnap,
+            walletSnap,
+            apiFeeSnap,
+          ] = await Promise.all([
+            getDocs(query(collectionGroup(db, "shipmentRequests"), where("status", "in", pendingStatus))),
+            getDocs(
+              query(collectionGroup(db, "inventoryRequests"), where("status", "in", inventoryPendingStatus))
+            ),
+            getDocs(query(collectionGroup(db, "inventoryRequests"), where("fulfillmentStatus", "==", "open"))),
+            getDocs(query(collectionGroup(db, "productReturns"), where("status", "in", pendingStatus))),
+            getDocs(
+              query(
+                collectionGroup(db, "disposeRequests"),
+                where("status", "in", ["pending", "Pending", "partial", "Partial"])
+              )
+            ),
+            getDocs(
+              query(
+                collectionGroup(db, "disposeBatches"),
+                where("status", "in", ["pending", "Pending", "partial", "Partial"])
+              )
+            ),
+            getDocs(query(collectionGroup(db, "deleteRequests"), where("status", "in", pendingStatus))),
+            getDocs(query(collection(db, QUARANTINE_REQUESTS), where("status", "in", pendingStatus))),
+            getDocs(
+              query(collectionGroup(db, LABEL_REFUND_REQUESTS_COLLECTION), where("status", "in", pendingStatus))
+            ),
+            getDocs(
+              query(collectionGroup(db, LABEL_WALLET_TOPUP_COLLECTION), where("status", "in", pendingStatus))
+            ),
+            getDocs(
+              query(collectionGroup(db, LABEL_API_FEE_PAYMENT_COLLECTION), where("status", "in", pendingStatus))
+            ),
+          ]);
+          if (cancelled) return;
+
+          setShipmentRequests(
+            shipSnap.docs
+              .map((d) => {
+                const userId = d.ref.path.split("/")[1];
+                const data = d.data() as any as ShipmentRequest;
+                const dateMs = toMs((data as any).requestedAt) || toMs((data as any).date) || 0;
+                const shipTo = (data as any).shipTo || "";
+                return enrichShipmentNotificationRow(
+                  {
+                    type: "shipment_request",
+                    id: d.id,
+                    userId,
+                    status: String((data as any).status || ""),
+                    createdAtMs: dateMs,
+                    title: `Shipment Request • ${shipTo ? shipTo.substring(0, 40) : "N/A"}`,
+                    subtitle: `Items: ${(data as any).shipments?.length ?? 0}`,
+                  },
+                  data
+                );
+              })
+              .filter((row) => managed.has(row.userId))
+          );
+
+          const inventoryDocs = new Map<string, (typeof invPendingSnap.docs)[number]>();
+          for (const d of [...invPendingSnap.docs, ...invOpenSnap.docs]) {
+            inventoryDocs.set(d.ref.path, d);
+          }
+          setInventoryRequests(
+            [...inventoryDocs.values()]
+              .map((d) => {
+                const userId = d.ref.path.split("/")[1];
+                const data = d.data() as InventoryRequest & {
+                  trackingNumber?: string;
+                  carrier?: string;
+                  newProductName?: string;
+                  requestedQty?: number;
+                  cancellationReason?: string;
+                };
+                const dateMs = toMs((data as any).requestedAt) || toMs((data as any).addDate) || 0;
+                const productName = data.productName || data.newProductName || "Inventory Request";
+                const qtyLabel = `Qty: ${data.quantity ?? data.requestedQuantity ?? data.requestedQty ?? "N/A"}`;
+                return enrichInventoryNotificationRow(
+                  {
+                    type: "inventory_request" as const,
+                    id: d.id,
+                    userId,
+                    status: String(data.status || ""),
+                    createdAtMs: dateMs,
+                    title: `Inventory Request • ${String(productName).substring(0, 50)}`,
+                    subtitle: qtyLabel,
+                    inboundTrackings: resolveInboundTrackings(data),
+                    inboundLineRequestIds: [d.id],
+                  },
+                  userId,
+                  d.id,
+                  data,
+                  dateMs
+                );
+              })
+              .filter((row) => managed.has(row.userId))
+          );
+
+          setProductReturns(
+            retSnap.docs
+              .map((d) => {
+                const data = d.data() as any as ProductReturn;
+                return {
+                  type: "product_return" as const,
+                  id: d.id,
+                  userId: d.ref.path.split("/")[1],
+                  status: String((data as any).status || ""),
+                  createdAtMs: toMs((data as any).createdAt) || toMs((data as any).updatedAt) || 0,
+                  title: `Product Return • ${String((data as any).productName || (data as any).newProductName || "Product Return").substring(0, 50)}`,
+                  subtitle: `Req: ${(data as any).requestedQuantity ?? "N/A"} | Rec: ${(data as any).receivedQuantity ?? 0}`,
+                };
+              })
+              .filter((row) => managed.has(row.userId))
+          );
+
+          setDisposeRequests([
+            ...disposeSnap.docs
+              .filter((d) => !(d.data() as DisposeRequest).batchId)
+              .map((d) => {
+                const data = d.data() as any as DisposeRequest;
+                return {
+                  type: "dispose_request" as const,
+                  id: d.id,
+                  userId: d.ref.path.split("/")[1],
+                  status: String(data.status || ""),
+                  createdAtMs: toMs(data.requestedAt) || 0,
+                  title: `Dispose Request • ${String(data.productName || "").substring(0, 40)}`,
+                  subtitle: `Qty: ${data.quantity ?? 0} • ${(data.reason || "").substring(0, 30)}`,
+                };
+              }),
+            ...disposeBatchSnap.docs.map((d) => {
+              const data = d.data() as DisposeBatch;
+              return {
+                type: "dispose_request" as const,
+                id: d.id,
+                userId: d.ref.path.split("/")[1],
+                status: String(data.status || ""),
+                createdAtMs: toMs(data.requestedAt) || 0,
+                title: `Dispose Batch • ${Number(data.totalLines || 0).toLocaleString()} lines`,
+                subtitle: `${Number(data.pendingLines || 0).toLocaleString()} pending · ${Number(data.approvedLines || 0).toLocaleString()} approved · ${Number(data.rejectedLines || 0).toLocaleString()} rejected`,
+              };
+            }),
+          ].filter((row) => managed.has(row.userId)));
+
+          setDeleteRequests(
+            deleteSnap.docs
+              .map((d) => {
+                const data = d.data() as DeleteRequest;
+                return {
+                  type: "delete_request" as const,
+                  id: d.id,
+                  userId: d.ref.path.split("/")[1],
+                  status: String(data.status || ""),
+                  createdAtMs: toMs(data.requestedAt) || 0,
+                  title: `Delete Request • ${String(data.productName || "").substring(0, 40)}`,
+                  subtitle: `Qty: ${data.quantity ?? 0} • ${(data.reason || "").substring(0, 30)}`,
+                };
+              })
+              .filter((row) => managed.has(row.userId))
+          );
+
+          setQuarantineRequests(
+            quarantineSnap.docs
+              .map((d) => ({ id: d.id, ...(d.data() as Omit<QuarantineRequest, "id">) }))
+              .filter((r) => managed.has(String(r.userId || "")))
+              .map((r) => ({
+                type: "quarantine_request" as const,
+                id: r.id,
+                userId: String(r.userId || ""),
+                status: String(r.status || ""),
+                createdAtMs: requestSortMs(r),
+                title: `${quarantineRequestKindLabel(r.kind)} • ${String(r.productName || "").substring(0, 40)}`,
+                subtitle: `Qty: ${r.quantity ?? 0} • ${(r.reason || "").substring(0, 30)}`,
+              }))
+          );
+
+          setLabelRefundRequests(
+            refundSnap.docs
+              .map((d) => {
+                const data = d.data() as Omit<LabelRefundRequest, "id">;
+                const uid = String(data.userId || d.ref.parent.parent?.id || "");
+                return {
+                  type: "label_refund_request" as const,
+                  id: d.id,
+                  userId: uid,
+                  status: String(data.status || ""),
+                  createdAtMs: toMs(data.requestedAt) || Number(data.labelGeneratedAtMs) || 0,
+                  title: `Label refund • ${formatLabelMoney(data.paymentAmount, data.paymentCurrency)}`,
+                  subtitle: data.trackingNumber
+                    ? `Tracking ${data.trackingNumber} • ${(data.reason || "").substring(0, 40)}`
+                    : (data.reason || "").substring(0, 50),
+                };
+              })
+              .filter((row) => managed.has(row.userId))
+          );
+
+          setLabelWalletTopups(
+            walletSnap.docs
+              .map((d) => {
+                const data = d.data() as Omit<LabelWalletTopupRequest, "id">;
+                const uid = String(data.userId || d.ref.parent.parent?.id || "");
+                return {
+                  type: "label_wallet_topup" as const,
+                  id: d.id,
+                  userId: uid,
+                  status: String(data.status || ""),
+                  createdAtMs: toMs(data.requestedAt),
+                  title: `Wallet top-up${
+                    data.claimedAmountCents ? ` • ${formatLabelBillingMoney(data.claimedAmountCents)}` : ""
+                  }`,
+                  subtitle: (data.note || "Receipt uploaded").substring(0, 50),
+                };
+              })
+              .filter((row) => managed.has(row.userId))
+          );
+
+          setLabelApiFeePayments(
+            apiFeeSnap.docs
+              .map((d) => {
+                const data = d.data() as Omit<LabelApiFeePaymentRequest, "id">;
+                const uid = String(data.userId || d.ref.parent.parent?.id || "");
+                return {
+                  type: "label_api_fee" as const,
+                  id: d.id,
+                  userId: uid,
+                  status: String(data.status || ""),
+                  createdAtMs: toMs(data.requestedAt),
+                  title: `API fee${data.amountCents ? ` • ${formatLabelBillingMoney(data.amountCents)}` : ""}`,
+                  subtitle: (
+                    data.note ||
+                    `${data.cadence === "onetime" ? "One-time" : "Monthly"} · Receipt uploaded`
+                  ).substring(0, 50),
+                };
+              })
+              .filter((row) => managed.has(row.userId))
+          );
+
+          if (!cancelled) setLoading(false);
+            pendingLoadOk = true;
+          }
+        } catch (pendingErr) {
+          console.warn("Notifications: pending-first load failed, waiting for full history.", pendingErr);
+        }
+
+        // Pending is the default tab. Full history is ~1,400 docs and is only needed
+        // after the admin opens All or another history tab. If the pending read fails,
+        // fall through so the page can still load from full history.
+        if (!historyRequested && pendingLoadOk) {
+          return;
+        }
+        loadedFullHistory = true;
 
         let anyFailed = false;
 
@@ -1172,7 +1471,10 @@ export default function AdminNotificationsPage() {
           });
         }
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+          if (historyRequested || isPartnerOperator || loadedFullHistory) setHistoryReady(true);
+        }
       }
     };
 
@@ -1188,6 +1490,7 @@ export default function AdminNotificationsPage() {
     isPartnerOperator,
     canSeeAdminNotifications,
     notificationsRefreshKey,
+    historyRequested,
   ]);
 
   useEffect(() => {
@@ -1345,9 +1648,12 @@ export default function AdminNotificationsPage() {
     router.push(`/admin/dashboard/inventory?${params.toString()}`);
   };
 
-  const renderList = (rows: NotificationRow[]) => (
+  const renderList = (rows: NotificationRow[]) => {
+    const waitingForHistory = activeTab !== "pending" && !historyReady;
+    const visibleRows = waitingForHistory ? [] : rows;
+    return (
     <div className="space-y-2 sm:space-y-2">
-      {rows.map((r) => {
+      {visibleRows.map((r) => {
         const u = usersById.get(r.userId);
         const date = r.createdAtMs ? format(new Date(r.createdAtMs), "PP") : "N/A";
         return (
@@ -1481,22 +1787,26 @@ export default function AdminNotificationsPage() {
           </div>
         );
       })}
-      {rows.length === 0 && (
+      {visibleRows.length === 0 && (
         <div className="flex flex-col items-center justify-center py-16 text-center">
-          {loading ? (
+          {loading || waitingForHistory ? (
             <Loader2 className="h-10 w-10 animate-spin text-muted-foreground mb-3" />
           ) : (
             <Bell className="h-10 w-10 text-muted-foreground/50 mb-3" />
           )}
           <p className="text-sm text-muted-foreground">
-          {loading ? "Loading..." : "No notifications found."}
+          {loading || waitingForHistory
+            ? "Loading..."
+            : "No notifications found."}
           </p>
         </div>
       )}
     </div>
-  );
+    );
+  };
 
-  const paginationUI = filteredRows.length > NOTIFICATION_ITEMS_PER_PAGE ? (
+  const paginationUI = (activeTab === "pending" || historyReady) &&
+    filteredRows.length > NOTIFICATION_ITEMS_PER_PAGE ? (
     <div className="mt-4 flex flex-col items-center justify-between gap-2 border-t pt-3 sm:flex-row sm:gap-3 sm:pt-4">
       <div className="text-center text-xs text-muted-foreground sm:text-left sm:text-sm">
         Showing {paginatedResult.startIndex + 1}–{paginatedResult.endIndex} of {filteredRows.length}
@@ -1548,7 +1858,7 @@ export default function AdminNotificationsPage() {
               </div>
             </div>
             <Badge variant="secondary" className="w-fit border-white/30 bg-white/20 px-3 py-1.5 text-sm font-semibold text-white">
-              Total: {allRows.length}
+              Total: {historyReady ? allRows.length : "…"}
             </Badge>
           </div>
         </CardHeader>
@@ -1653,34 +1963,34 @@ export default function AdminNotificationsPage() {
             <div className="-mx-1 overflow-x-auto overscroll-x-contain rounded-lg border bg-muted/30 p-1 [-ms-overflow-style:none] [scrollbar-width:none] md:mx-0 md:overflow-visible [&::-webkit-scrollbar]:hidden">
               <TabsList className="inline-flex h-auto w-max min-w-full gap-1 bg-transparent p-0 md:flex md:w-full md:flex-wrap md:min-w-0">
                 <TabsTrigger value="all" className="min-h-[40px] shrink-0 rounded-md border border-transparent px-2.5 py-2 text-xs sm:px-3 sm:text-sm data-[state=active]:border-slate-300 data-[state=active]:bg-slate-100 data-[state=active]:text-slate-900 data-[state=active]:shadow-sm dark:data-[state=active]:border-slate-700 dark:data-[state=active]:bg-slate-900/40 dark:data-[state=active]:text-slate-100">
-                  All <Badge variant="secondary" className="ml-1.5 text-[10px] sm:text-xs">{statusCounts.all}</Badge>
+                  All <Badge variant="secondary" className="ml-1.5 text-[10px] sm:text-xs">{historyReady ? statusCounts.all : "…"}</Badge>
                 </TabsTrigger>
                 <TabsTrigger value="pending" className="min-h-[40px] shrink-0 rounded-md border border-transparent px-2.5 py-2 text-xs sm:px-3 sm:text-sm data-[state=active]:border-amber-300 data-[state=active]:bg-amber-100 data-[state=active]:text-amber-900 data-[state=active]:shadow-sm dark:data-[state=active]:border-amber-700 dark:data-[state=active]:bg-amber-900/30 dark:data-[state=active]:text-amber-200">
-                  Pending <Badge variant="secondary" className="ml-1.5 text-[10px] sm:text-xs">{statusCounts.pending ?? 0}</Badge>
+                  Pending <Badge variant="secondary" className="ml-1.5 text-[10px] sm:text-xs">{loading && (statusCounts.pending ?? 0) === 0 ? "…" : statusCounts.pending ?? 0}</Badge>
                 </TabsTrigger>
                 <TabsTrigger value="partial" className="min-h-[40px] shrink-0 rounded-md border border-transparent px-2.5 py-2 text-xs sm:px-3 sm:text-sm data-[state=active]:border-orange-300 data-[state=active]:bg-orange-100 data-[state=active]:text-orange-900 data-[state=active]:shadow-sm dark:data-[state=active]:border-orange-700 dark:data-[state=active]:bg-orange-900/30 dark:data-[state=active]:text-orange-200">
-                  Partial <Badge variant="secondary" className="ml-1.5 text-[10px] sm:text-xs">{statusCounts.partial ?? 0}</Badge>
+                  Partial <Badge variant="secondary" className="ml-1.5 text-[10px] sm:text-xs">{historyReady ? statusCounts.partial ?? 0 : "…"}</Badge>
                 </TabsTrigger>
                 <TabsTrigger value="approved" className="min-h-[40px] shrink-0 rounded-md border border-transparent px-2.5 py-2 text-xs sm:px-3 sm:text-sm data-[state=active]:border-emerald-300 data-[state=active]:bg-emerald-100 data-[state=active]:text-emerald-900 data-[state=active]:shadow-sm dark:data-[state=active]:border-emerald-700 dark:data-[state=active]:bg-emerald-900/30 dark:data-[state=active]:text-emerald-200">
-                  Approved <Badge variant="secondary" className="ml-1.5 text-[10px] sm:text-xs">{statusCounts.approved ?? 0}</Badge>
+                  Approved <Badge variant="secondary" className="ml-1.5 text-[10px] sm:text-xs">{historyReady ? statusCounts.approved ?? 0 : "…"}</Badge>
                 </TabsTrigger>
                 <TabsTrigger value="in_progress" className="min-h-[40px] shrink-0 rounded-md border border-transparent px-2.5 py-2 text-xs sm:px-3 sm:text-sm data-[state=active]:border-blue-300 data-[state=active]:bg-blue-100 data-[state=active]:text-blue-900 data-[state=active]:shadow-sm dark:data-[state=active]:border-blue-700 dark:data-[state=active]:bg-blue-900/30 dark:data-[state=active]:text-blue-200">
-                  In Progress <Badge variant="secondary" className="ml-1.5 text-[10px] sm:text-xs">{statusCounts.in_progress ?? 0}</Badge>
+                  In Progress <Badge variant="secondary" className="ml-1.5 text-[10px] sm:text-xs">{historyReady ? statusCounts.in_progress ?? 0 : "…"}</Badge>
                 </TabsTrigger>
                 <TabsTrigger value="confirmed" className="min-h-[40px] shrink-0 rounded-md border border-transparent px-2.5 py-2 text-xs sm:px-3 sm:text-sm data-[state=active]:border-green-300 data-[state=active]:bg-green-100 data-[state=active]:text-green-900 data-[state=active]:shadow-sm dark:data-[state=active]:border-green-700 dark:data-[state=active]:bg-green-900/30 dark:data-[state=active]:text-green-200">
-                  Confirmed <Badge variant="secondary" className="ml-1.5 text-[10px] sm:text-xs">{statusCounts.confirmed ?? 0}</Badge>
+                  Confirmed <Badge variant="secondary" className="ml-1.5 text-[10px] sm:text-xs">{historyReady ? statusCounts.confirmed ?? 0 : "…"}</Badge>
                 </TabsTrigger>
                 <TabsTrigger value="rejected" className="min-h-[40px] shrink-0 rounded-md border border-transparent px-2.5 py-2 text-xs sm:px-3 sm:text-sm data-[state=active]:border-red-300 data-[state=active]:bg-red-100 data-[state=active]:text-red-900 data-[state=active]:shadow-sm dark:data-[state=active]:border-red-700 dark:data-[state=active]:bg-red-900/30 dark:data-[state=active]:text-red-200">
-                  Rejected <Badge variant="secondary" className="ml-1.5 text-[10px] sm:text-xs">{statusCounts.rejected ?? 0}</Badge>
+                  Rejected <Badge variant="secondary" className="ml-1.5 text-[10px] sm:text-xs">{historyReady ? statusCounts.rejected ?? 0 : "…"}</Badge>
                 </TabsTrigger>
                 <TabsTrigger value="closed" className="min-h-[40px] shrink-0 rounded-md border border-transparent px-2.5 py-2 text-xs sm:px-3 sm:text-sm data-[state=active]:border-zinc-300 data-[state=active]:bg-zinc-100 data-[state=active]:text-zinc-900 data-[state=active]:shadow-sm dark:data-[state=active]:border-zinc-700 dark:data-[state=active]:bg-zinc-900/40 dark:data-[state=active]:text-zinc-200">
-                  Closed <Badge variant="secondary" className="ml-1.5 text-[10px] sm:text-xs">{statusCounts.closed ?? 0}</Badge>
+                  Closed <Badge variant="secondary" className="ml-1.5 text-[10px] sm:text-xs">{historyReady ? statusCounts.closed ?? 0 : "…"}</Badge>
                 </TabsTrigger>
                 <TabsTrigger value="cancelled" className="min-h-[40px] shrink-0 rounded-md border border-transparent px-2.5 py-2 text-xs sm:px-3 sm:text-sm data-[state=active]:border-rose-300 data-[state=active]:bg-rose-100 data-[state=active]:text-rose-900 data-[state=active]:shadow-sm dark:data-[state=active]:border-rose-700 dark:data-[state=active]:bg-rose-900/30 dark:data-[state=active]:text-rose-200">
-                  Cancelled <Badge variant="secondary" className="ml-1.5 text-[10px] sm:text-xs">{statusCounts.cancelled ?? 0}</Badge>
+                  Cancelled <Badge variant="secondary" className="ml-1.5 text-[10px] sm:text-xs">{historyReady ? statusCounts.cancelled ?? 0 : "…"}</Badge>
                 </TabsTrigger>
                 <TabsTrigger value="paid" className="min-h-[40px] shrink-0 rounded-md border border-transparent px-2.5 py-2 text-xs sm:px-3 sm:text-sm data-[state=active]:border-violet-300 data-[state=active]:bg-violet-100 data-[state=active]:text-violet-900 data-[state=active]:shadow-sm dark:data-[state=active]:border-violet-700 dark:data-[state=active]:bg-violet-900/30 dark:data-[state=active]:text-violet-200">
-                  Paid <Badge variant="secondary" className="ml-1.5 text-[10px] sm:text-xs">{statusCounts.paid ?? 0}</Badge>
+                  Paid <Badge variant="secondary" className="ml-1.5 text-[10px] sm:text-xs">{historyReady ? statusCounts.paid ?? 0 : "…"}</Badge>
                 </TabsTrigger>
             </TabsList>
             </div>

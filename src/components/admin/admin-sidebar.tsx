@@ -236,6 +236,7 @@ export function AdminSidebar() {
   const {
     pendingDocumentRequestsCount,
     pendingRequestsCount,
+    pendingRequestsCountReady,
     pendingInvoicesCount,
     pendingUsersCount,
     pendingCommissionAgentsCount,
@@ -354,7 +355,8 @@ export function AdminSidebar() {
       url: "/admin/dashboard/notifications",
       icon: Bell,
       color: "text-purple-600",
-      badge: pendingRequestsCount > 0 ? pendingRequestsCount : null,
+      badge:
+        pendingRequestsCountReady && pendingRequestsCount > 0 ? pendingRequestsCount : null,
       requiredFeature: "manage_notifications" as const,
     },
     {
