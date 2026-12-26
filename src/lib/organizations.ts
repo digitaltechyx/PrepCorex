@@ -27,6 +27,7 @@ import type {
   OrganizationModel,
   OrganizationSmtpConnector,
   OrganizationStatus,
+  OrganizationStripeApiConnector,
   OrganizationStripeConnect,
   OrganizationStripeConnectStatus,
   OrganizationUsageLimits,
@@ -163,6 +164,10 @@ export function parseOrganization(id: string, data: DocumentData | undefined | n
       connectorsRaw.googleDrive && typeof connectorsRaw.googleDrive === "object"
         ? (connectorsRaw.googleDrive as Record<string, unknown>)
         : null;
+    const stripeRawKeys =
+      connectorsRaw.stripe && typeof connectorsRaw.stripe === "object"
+        ? (connectorsRaw.stripe as Record<string, unknown>)
+        : null;
     const smtp: OrganizationSmtpConnector | null = smtpRaw
       ? {
           enabled: Boolean(smtpRaw.enabled),
@@ -190,7 +195,23 @@ export function parseOrganization(id: string, data: DocumentData | undefined | n
           disabled: Boolean(driveRaw.disabled),
         }
       : null;
-    connectors = { smtp, googleDrive };
+    const stripe: OrganizationStripeApiConnector | null = stripeRawKeys
+      ? {
+          connected: Boolean(asString(stripeRawKeys.publishableKey) && asString(stripeRawKeys.secretKeyEnc)),
+          publishableKey: asString(stripeRawKeys.publishableKey) || null,
+          hasSecretKey: Boolean(asString(stripeRawKeys.secretKeyEnc)),
+          mode:
+            stripeRawKeys.mode === "live" || stripeRawKeys.mode === "test"
+              ? stripeRawKeys.mode
+              : null,
+          accountName: asString(stripeRawKeys.accountName) || null,
+          connectedAt: (stripeRawKeys.connectedAt as OrganizationStripeApiConnector["connectedAt"]) ?? null,
+          connectedBy: asString(stripeRawKeys.connectedBy) || null,
+          lastVerifiedAt:
+            (stripeRawKeys.lastVerifiedAt as OrganizationStripeApiConnector["lastVerifiedAt"]) ?? null,
+        }
+      : null;
+    connectors = { smtp, googleDrive, stripe };
   }
 
   return {

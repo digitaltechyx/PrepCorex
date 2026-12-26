@@ -15,7 +15,9 @@ import type {
   OrganizationConnectors,
   OrganizationGoogleDriveConnector,
   OrganizationSmtpConnector,
+  OrganizationStripeApiConnector,
 } from "@/types";
+import { publicStripeApiConnector } from "@/lib/org-stripe-keys-server";
 
 function asString(v: unknown): string {
   return typeof v === "string" ? v.trim() : "";
@@ -29,6 +31,8 @@ export function parseOrganizationConnectors(raw: unknown): OrganizationConnector
     data.googleDrive && typeof data.googleDrive === "object"
       ? (data.googleDrive as Record<string, unknown>)
       : null;
+  const stripeRaw =
+    data.stripe && typeof data.stripe === "object" ? (data.stripe as Record<string, unknown>) : null;
 
   const smtp: OrganizationSmtpConnector | null = smtpRaw
     ? {
@@ -61,7 +65,9 @@ export function parseOrganizationConnectors(raw: unknown): OrganizationConnector
       }
     : null;
 
-  return { smtp, googleDrive };
+  const stripe: OrganizationStripeApiConnector | null = publicStripeApiConnector(stripeRaw);
+
+  return { smtp, googleDrive, stripe };
 }
 
 export async function getOrganizationConnectors(

@@ -6,6 +6,7 @@ import { MASTER_ORGANIZATION_ID, ORGANIZATIONS_COLLECTION } from "@/lib/organiza
 import { assertCanManageOrganization } from "@/lib/organization-access-server";
 import { appendOrganizationAuditEvent } from "@/lib/organization-audit-server";
 import { normalizeBrandingAssetUrl } from "@/lib/organization-branding";
+import { publicStripeApiConnector } from "@/lib/org-stripe-keys-server";
 
 export const dynamic = "force-dynamic";
 
@@ -70,6 +71,11 @@ export async function GET(
                 email: data.connectors.googleDrive.email || null,
               }
             : null,
+          stripe: publicStripeApiConnector(
+            data.connectors?.stripe && typeof data.connectors.stripe === "object"
+              ? (data.connectors.stripe as Record<string, unknown>)
+              : null
+          ),
         },
       },
     });

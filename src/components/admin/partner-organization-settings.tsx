@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { useSearchParams } from "next/navigation";
 import {
   BadgeCheck,
   CreditCard,
@@ -26,11 +25,13 @@ import {
 } from "@/components/admin/partner-branding-form";
 import { PartnerLegalDocumentsPanel } from "@/components/admin/partner-legal-documents-panel";
 import { PartnerSmtpForm, type SmtpInitial } from "@/components/admin/partner-smtp-form";
+import { PartnerStripeKeysForm } from "@/components/admin/partner-stripe-keys-form";
 import {
   isPartnerOrganizationOperator,
   isPlatformStaff,
 } from "@/lib/permissions";
 import { MASTER_ORGANIZATION_ID } from "@/lib/organization-constants";
+import type { OrganizationStripeApiConnector } from "@/types";
 
 type OrgSettings = {
   id: string;
@@ -48,6 +49,7 @@ type OrgSettings = {
   stripeConnect?: { status?: string; chargesEnabled?: boolean } | null;
   connectors?: {
     smtp?: SmtpInitial;
+    stripe?: OrganizationStripeApiConnector | null;
   };
 };
 
@@ -89,12 +91,10 @@ export function PartnerOrganizationSettings() {
   const { user, userProfile } = useAuth();
   const { refresh: refreshHostOrg } = useOrganization();
   const { toast } = useToast();
-  const searchParams = useSearchParams();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [org, setOrg] = useState<OrgSettings | null>(null);
   const [branding, setBranding] = useState<BrandingDraft>(() => brandingDraftFrom(null, ""));
-  const [stripeBusy, setStripeBusy] = useState(false);
 
   const organizationId = String(userProfile?.organizationId || "").trim();
   const canUse =
@@ -143,21 +143,6 @@ export function PartnerOrganizationSettings() {
     void load();
   }, [load]);
 
-  useEffect(() => {
-    const flag = searchParams.get("stripeConnect");
-    if (!flag || !organizationId || !canUse) return;
-    (async () => {
-      try {
-        const headers = await authHeaders();
-        await fetch(`/api/organizations/${organizationId}/stripe-connect/status`, { headers });
-        toast({ title: "Stripe Connect updated" });
-        await load();
-      } catch {
-        toast({ variant: "destructive", title: "Stripe Connect sync failed" });
-      }
-    })();
-  }, [authHeaders, canUse, load, organizationId, searchParams, toast]);
-
   async function saveBranding() {
     if (!organizationId) return;
     if (!branding.appName.trim()) {
@@ -181,36 +166,8 @@ export function PartnerOrganizationSettings() {
     }
   }
 
-  async function startStripe() {
-    if (!organizationId) return;
-    setStripeBusy(true);
-    try {
-      const headers = await authHeaders();
-      const res = await fetch(`/api/organizations/${organizationId}/stripe-connect/start`, {
-        method: "POST",
-        headers,
-        body: "{}",
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "Could not start Stripe Connect");
-      if (data.url) {
-        window.location.href = data.url;
-        return;
-      }
-      toast({ title: "Stripe Connect ready" });
-      await load();
-    } catch (e) {
-      toast({
-        variant: "destructive",
-        title: "Stripe Connect failed",
-        description: e instanceof Error ? e.message : "Unknown error",
-      });
-    } finally {
-      setStripeBusy(false);
-    }
-  }
-
   const smtpInitial = useMemo<SmtpInitial>(() => org?.connectors?.smtp ?? null, [org]);
+  const stripeInitial = useMemo(() => org?.connectors?.stripe ?? null, [org]);
 
   if (!canUse) {
     return (
@@ -229,6 +186,7 @@ export function PartnerOrganizationSettings() {
   }
 
   const smtpConfigured = Boolean(smtpInitial?.enabled && smtpInitial?.host && smtpInitial?.hasPassword);
+  const stripeConnected = Boolean(stripeInitial?.connected);
 
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
@@ -319,13 +277,18 @@ export function PartnerOrganizationSettings() {
       {/* Payments */}
       <SettingsSection
         icon={<CreditCard className="h-5 w-5" />}
-        title="Payments (Stripe Connect)"
-        description="Optional — for future partner payouts and other Stripe features."
+        title="Payments (Stripe)"
+        description="Connect your own Stripe account with API keys. Follow the steps below."
         badge={
-          <Badge variant="outline" className="capitalize">
-            {org?.stripeConnect?.status?.replace(/_/g, " ") || "not started"}
-            {org?.stripeConnect?.chargesEnabled ? " · charges enabled" : ""}
-          </Badge>
+          stripeConnected ? (
+            <Badge variant="outline" className="border-emerald-300 bg-emerald-50 text-emerald-800">
+              Connected{stripeInitial?.mode ? ` · ${stripeInitial.mode}` : ""}
+            </Badge>
+          ) : (
+            <Badge variant="outline" className="border-amber-300 bg-amber-50 text-amber-800">
+              Not connected
+            </Badge>
+          )
         }
       >
         <div className="space-y-4">
@@ -333,14 +296,16 @@ export function PartnerOrganizationSettings() {
             <Info className="mt-0.5 h-4 w-4 shrink-0" />
             <p>
               <strong>Buy Labels payments are collected by PrepCorex.</strong> Your clients pay PrepCorex
-              for label purchases, so you do not need Stripe Connect for Buy Labels. You can still connect
-              Stripe now for other payment features we add later.
+              for label purchases, so those charges stay on PrepCorex Stripe. Connect your own Stripe
+              account here for your organization payments.
             </p>
           </div>
-          <Button variant="outline" onClick={() => void startStripe()} disabled={stripeBusy}>
-            {stripeBusy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-            {org?.stripeConnect?.status ? "Continue Stripe onboarding" : "Connect Stripe (optional)"}
-          </Button>
+          <PartnerStripeKeysForm
+            organizationId={organizationId}
+            initial={stripeInitial}
+            getToken={getToken}
+            onSaved={() => load({ syncBranding: false })}
+          />
         </div>
       </SettingsSection>
     </div>

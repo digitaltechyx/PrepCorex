@@ -9,7 +9,7 @@ Use this runbook for one **Subscription** sandbox and one **Agency** sandbox bef
   - [ ] `ORG_CONNECTORS_SECRET` (or rely on `GOOGLE_CLIENT_SECRET` fallback)
   - [ ] `INTEGRATIONS_PUBLIC_URL` / `NEXT_PUBLIC_INTEGRATIONS_HOST` (Option A shared host, e.g. `https://integrations.prepcorex.com`)
   - [ ] Existing Stripe / SMTP / Google OAuth / marketplace app credentials
-- [ ] Stripe Connect Express enabled in Stripe Dashboard; Connect redirect URLs allow PrepCorex admin host
+- [ ] Partner Stripe API keys can be saved in Organization settings. Buy Labels still charge PrepCorex Stripe.
 - [ ] DNS + SSL for partner pilot domains and for integrations host (same Vercel project is fine)
 - [ ] Firebase Auth → authorized domains include partner hosts + integrations host if used for auth pages
 
@@ -19,7 +19,7 @@ Use this runbook for one **Subscription** sandbox and one **Agency** sandbox bef
 2. [ ] Set primary domain, branding (logo, colors, email from-name)
 3. [ ] Save feature pack; confirm Warehouse Ops on/off matches deal
 4. [ ] Invite / link partner owner user; confirm pack ceiling on their profile
-5. [ ] Connect Stripe (partner Express account)
+5. [ ] Partner Organization settings → Payments: paste Stripe publishable + secret keys and Connect
 6. [ ] Connectors → partner SMTP (save + test). Ops media uses Firebase Storage (no partner Drive)
 7. [ ] DNS live → open partner host → login shows partner branding (not PrepCorex marketing)
 8. [ ] Smoke: create inbound, invoice pay path, one marketplace connect if pack includes it, Ops screen if sold
@@ -28,7 +28,7 @@ Use this runbook for one **Subscription** sandbox and one **Agency** sandbox bef
 ## B. Agency pilot org
 
 1. [ ] Create org with model **Agency**
-2. [ ] Complete branding / domain / pack / Stripe / connectors as above (PrepCorex may operate Connect flows)
+2. [ ] Complete branding / domain / pack / Stripe API keys / connectors as above
 3. [ ] **Agency staff** → assign a PrepCorex operator UID (ops/admin/full); confirm audit log entry
 4. [ ] Confirm assignee keeps master `organizationId` and gains `agencyOrgIds` + `agencyStaff` doc
 5. [ ] Revoke test assignee; confirm audit + inactive staff
