@@ -74,6 +74,8 @@ import { pushShopifyInventoryHints } from "@/lib/shopify-inventory-sync";
 import { pushEbayInventoryHints } from "@/lib/ebay-inventory-sync";
 import { isDefaultNj2Warehouse } from "@/lib/warehouse-display";
 import { isFbaLabelWorkflowRequest } from "@/lib/fba-shipment-workflow";
+import { adminCloseOutboundAsAlreadyShipped } from "@/lib/admin-close-outbound-dispatched";
+import { hasRole } from "@/lib/permissions";
 import {
   expectedApprovedInboundQty,
   warehouseGoodReceivedQty,
@@ -185,6 +187,8 @@ export function AdminWarehouseActionsPanel(props: AdminWarehouseActionsPanelProp
   const { user, userProfile } = useAuth();
   const { toast } = useToast();
   const canOverride = hasAdminWarehouseOverride(userProfile);
+  const canCloseAsDispatched =
+    hasRole(userProfile, "admin") || hasRole(userProfile, "sub_admin");
   const { data: warehouses } = useCollection<WarehouseDoc>("warehouses");
 
   const activeWarehouses = useMemo(
@@ -232,6 +236,7 @@ export function AdminWarehouseActionsPanel(props: AdminWarehouseActionsPanelProp
   const [healedInboundGoodQty, setHealedInboundGoodQty] = useState<number | null>(null);
   const [closeDialogOpen, setCloseDialogOpen] = useState(false);
   const [closeRemarks, setCloseRemarks] = useState("");
+  const [closeAsDispatchedOpen, setCloseAsDispatchedOpen] = useState(false);
   const inboundRequest = props.mode === "inbound" ? props.request : null;
 
   useEffect(() => {
@@ -1954,6 +1959,81 @@ export function AdminWarehouseActionsPanel(props: AdminWarehouseActionsPanelProp
           <Button type="button" size="sm" variant="outline" onClick={() => onComplete?.()}>
             Close
           </Button>
+        </div>
+      ) : null}
+
+      {!isDispatched && status === "confirmed" && canCloseAsDispatched ? (
+        <div className="space-y-2 rounded-md border border-amber-300 bg-amber-50/80 p-3 dark:bg-amber-950/30">
+          <p className="text-sm font-medium">Already shipped?</p>
+          <p className="text-xs text-muted-foreground">
+            Use this when the goods already left and stock is 0. It marks the order dispatched without
+            deducting inventory again.
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            disabled={busy || !user}
+            onClick={() => setCloseAsDispatchedOpen(true)}
+          >
+            Close as dispatched
+          </Button>
+          <Dialog open={closeAsDispatchedOpen} onOpenChange={setCloseAsDispatchedOpen}>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>Close this order as dispatched?</DialogTitle>
+                <DialogDescription>
+                  Stock stays as it is. If a matching shipped record already exists, it is linked to
+                  this order. Otherwise a shipped record is created. The order leaves the Pending tab.
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => setCloseAsDispatchedOpen(false)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  disabled={busy || !user}
+                  onClick={async () => {
+                    if (!user) return;
+                    setBusy(true);
+                    try {
+                      const result = await adminCloseOutboundAsAlreadyShipped({
+                        clientUserId,
+                        shipmentRequestId: request.id,
+                        operatorId: user.uid,
+                      });
+                      toast({
+                        title: "Closed as dispatched",
+                        description: result.linkedExisting
+                          ? "Existing shipped record linked. Inventory was not deducted again."
+                          : "Shipped record created. Inventory was not deducted again.",
+                      });
+                      setCloseAsDispatchedOpen(false);
+                      setJustDispatchedForInvoice(true);
+                      onProgress?.();
+                    } catch (error: unknown) {
+                      toast({
+                        variant: "destructive",
+                        title: "Could not close order",
+                        description: error instanceof Error ? error.message : "Failed.",
+                      });
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                  Close as dispatched
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
         </div>
       ) : null}
 

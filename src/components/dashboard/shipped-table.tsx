@@ -40,6 +40,7 @@ import {
 } from "@/lib/shipment-utils";
 import { doc, updateDoc, Timestamp, runTransaction } from "firebase/firestore";
 import { restoreClientInventoryForOutboundRequest } from "@/lib/client-inventory-outbound-sync";
+import { adminCloseOutboundAsAlreadyShipped } from "@/lib/admin-close-outbound-dispatched";
 import { db } from "@/lib/firebase";
 import {
   Card,
@@ -395,6 +396,11 @@ export function ShippedTable({
   const [cancellationReason, setCancellationReason] = useState("");
   const [isCancelling, setIsCancelling] = useState(false);
   const [editingRequest, setEditingRequest] = useState<ShipmentRequest | null>(null);
+  const [closeDispatchTarget, setCloseDispatchTarget] = useState<{
+    requestId: string;
+    productName: string;
+  } | null>(null);
+  const [closingDispatch, setClosingDispatch] = useState(false);
 
   useEffect(() => {
     const raw = searchParams.get("status")?.toLowerCase();
@@ -1401,6 +1407,56 @@ export function ShippedTable({
     return null;
   };
 
+  const closeDispatchButton = (item: any) => {
+    if (!isAdminView || !admin?.clientUserId || !item?.isRequest) return null;
+    if (String(item.requestStatus || "").trim().toLowerCase() !== "confirmed") return null;
+    const requestId = String(item.requestId || item.shipmentRequestId || "").trim();
+    if (!requestId) return null;
+    return (
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="h-8 shrink-0 text-xs"
+        onClick={() =>
+          setCloseDispatchTarget({
+            requestId,
+            productName: String(item.productName || "this order"),
+          })
+        }
+      >
+        Close as dispatched
+      </Button>
+    );
+  };
+
+  const handleCloseAsDispatched = async () => {
+    if (!admin?.clientUserId || !closeDispatchTarget || !user) return;
+    setClosingDispatch(true);
+    try {
+      const result = await adminCloseOutboundAsAlreadyShipped({
+        clientUserId: admin.clientUserId,
+        shipmentRequestId: closeDispatchTarget.requestId,
+        operatorId: user.uid,
+      });
+      toast({
+        title: "Closed as dispatched",
+        description: result.linkedExisting
+          ? "Existing shipped record linked. Inventory was not deducted again."
+          : "Shipped record created. Inventory was not deducted again.",
+      });
+      setCloseDispatchTarget(null);
+    } catch (error: unknown) {
+      toast({
+        variant: "destructive",
+        title: "Could not close order",
+        description: error instanceof Error ? error.message : "Failed.",
+      });
+    } finally {
+      setClosingDispatch(false);
+    }
+  };
+
   const deleteShippedButton = (item: any) => {
     if (!admin?.onDeleteShippedOrder || item.isRequest || item.status !== "Shipped") return null;
     const shippedDoc = resolveShippedDoc(item);
@@ -1797,6 +1853,7 @@ export function ShippedTable({
                       Details
                     </Button>
                     {createInvoiceButton(item)}
+                    {closeDispatchButton(item)}
                     {(() => {
                       const shipmentId = outboundVideoShipmentId(item as any);
                       if (!shipmentId || !recordedShipmentIds.has(shipmentId)) return null;
@@ -1838,7 +1895,7 @@ export function ShippedTable({
                   <TableHead className="text-xs sm:text-sm text-center">Tracking</TableHead>
                   <TableHead className="text-xs sm:text-sm text-center">Proof of fulfilment</TableHead>
                   <TableHead className="text-xs sm:text-sm text-right">Details</TableHead>
-                  {admin?.onDeleteShippedOrder || admin?.onCreateInvoice ? (
+                  {isAdminView || admin?.onDeleteShippedOrder || admin?.onCreateInvoice ? (
                     <TableHead className="text-xs sm:text-sm text-right w-12">Actions</TableHead>
                   ) : null}
             </TableRow>
@@ -2180,9 +2237,10 @@ export function ShippedTable({
                           </Button>
                         </div>
                       </TableCell>
-                      {admin?.onDeleteShippedOrder || admin?.onCreateInvoice ? (
+                      {isAdminView || admin?.onDeleteShippedOrder || admin?.onCreateInvoice ? (
                         <TableCell className="text-right">
                           <div className="flex flex-wrap items-center justify-end gap-1">
+                            {closeDispatchButton(item)}
                             {createInvoiceButton(item)}
                             {deleteShippedButton(item)}
                           </div>
@@ -2192,7 +2250,7 @@ export function ShippedTable({
               ))
             ) : (
               <TableRow>
-                    <TableCell colSpan={admin?.onDeleteShippedOrder || admin?.onCreateInvoice ? 15 : 14} className="text-center py-8">
+                    <TableCell colSpan={isAdminView || admin?.onDeleteShippedOrder || admin?.onCreateInvoice ? 15 : 14} className="text-center py-8">
                       <div className="text-xs sm:text-sm text-gray-500">
                         {combinedData.length === 0 ? "No shipped orders or pending requests found." : "No orders match your search criteria."}
                       </div>
@@ -2673,6 +2731,34 @@ export function ShippedTable({
           </div>
         </DialogContent>
       </Dialog>
+
+      <AlertDialog
+        open={Boolean(closeDispatchTarget)}
+        onOpenChange={(open) => !open && !closingDispatch && setCloseDispatchTarget(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Close this order as dispatched?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Close &quot;{closeDispatchTarget?.productName || "this order"}&quot; as already shipped.
+              Client stock stays unchanged. A matching shipped record is linked when one exists;
+              otherwise a shipped record is created. The order leaves the Pending tab.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={closingDispatch}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={closingDispatch}
+              onClick={(event) => {
+                event.preventDefault();
+                void handleCloseAsDispatched();
+              }}
+            >
+              {closingDispatch ? "Closing…" : "Close as dispatched"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   );
 
