@@ -66,6 +66,31 @@ export async function approveUserAccount(
   }
 
   const roles = normalizeRoles(user);
+  const affiliateOrgId = String(user.organizationId || "").trim();
+  const orgRole = String(user.organizationRole || "").trim();
+  const isPartnerOperator =
+    orgRole === "org_owner" || orgRole === "org_admin" || orgRole === "org_staff";
+  const isCommissionOnly =
+    roles.includes("commission_agent") && !roles.includes("user") && String(user.role || "") === "commission_agent";
+  if (
+    affiliateOrgId &&
+    affiliateOrgId !== MASTER_ORGANIZATION_ID &&
+    !isPartnerOperator &&
+    !isCommissionOnly
+  ) {
+    const { assertClientSeatAvailableForApproval } = await import("@/lib/org-usage-limits-server");
+    await assertClientSeatAvailableForApproval(affiliateOrgId, uid);
+  }
+  if (roles.includes("commission_agent") && affiliateOrgId && affiliateOrgId !== MASTER_ORGANIZATION_ID) {
+    const orgSnap = await adminDb().collection(ORGANIZATIONS_COLLECTION).doc(affiliateOrgId).get();
+    const pack = orgSnap.data()?.featurePack;
+    const allowed = Array.isArray(pack?.allowedFeatures) ? pack.allowedFeatures : [];
+    if (!allowed.includes("manage_affiliate")) {
+      throw new Error("Please contact the sales team to unlock affiliate onboarding.");
+    }
+    const { assertAffiliateSlotAvailable } = await import("@/lib/org-usage-limits-server");
+    await assertAffiliateSlotAvailable(affiliateOrgId, uid);
+  }
   const updateData: Record<string, unknown> = {
     status: "approved",
     approvedAt: FieldValue.serverTimestamp(),

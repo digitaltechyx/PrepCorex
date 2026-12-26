@@ -12,8 +12,8 @@ import {
 import { getRequiredFeatureForAdminPath } from "@/lib/admin-routes";
 import { RestrictedFeatureOverlay } from "@/components/dashboard/client-feature-gate";
 import {
-  FEATURE_RESTRICTED_DESCRIPTION,
   FEATURE_RESTRICTED_TITLE,
+  featureRestrictedDescription,
   isFeatureInPartnerOrgPack,
 } from "@/lib/feature-restriction";
 
@@ -41,7 +41,7 @@ export function AdminFeatureGate({ children }: { children: React.ReactNode }) {
   const restricted = (
     <RestrictedFeatureOverlay
       title={FEATURE_RESTRICTED_TITLE}
-      description={FEATURE_RESTRICTED_DESCRIPTION}
+      description={featureRestrictedDescription(userProfile?.organizationId)}
     >
       {children}
     </RestrictedFeatureOverlay>
@@ -51,9 +51,20 @@ export function AdminFeatureGate({ children }: { children: React.ReactNode }) {
   if (isPartner && organization && !isMaster && !organization.isMaster) {
     const packAllows = (feature: import("@/types").UserFeature) =>
       isFeatureInPartnerOrgPack(organization.allowedFeatures, feature);
-    const allowed = required.anyOf?.length
-      ? required.anyOf.some((f) => packAllows(f))
-      : packAllows(required.feature);
+    const path = (pathname || "").replace(/\/$/, "");
+    const partnerOnlyFeature =
+      path === "/admin/dashboard/inbound-tracker"
+        ? "manage_inbound_tracker"
+        : path === "/admin/dashboard/outbound-tracker"
+          ? "manage_outbound_tracker"
+          : path === "/admin/dashboard/affiliate-management"
+            ? "manage_affiliate"
+            : null;
+    const allowed = partnerOnlyFeature
+      ? packAllows(partnerOnlyFeature)
+      : required.anyOf?.length
+        ? required.anyOf.some((f) => packAllows(f))
+        : packAllows(required.feature);
     if (!allowed) return restricted;
     return <>{children}</>;
   }

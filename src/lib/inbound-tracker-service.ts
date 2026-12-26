@@ -13,6 +13,15 @@ import {
   TRACKER_LABEL_PHOTOS_MAX,
 } from "@/lib/tracker-label-photos";
 import type { InboundTrackerEntry, TrackerLabelPhoto } from "@/types";
+import { isWhiteLabelOrganizationId } from "@/lib/organization-constants";
+
+function inboundTrackerCol(organizationId?: string | null) {
+  const db = getAdminDb();
+  if (organizationId && isWhiteLabelOrganizationId(organizationId)) {
+    return db.collection("organizations").doc(organizationId).collection("inboundTracker");
+  }
+  return db.collection(INBOUND_TRACKER_COLLECTION);
+}
 
 function trackingNow(): Timestamp {
   return Timestamp.now();
@@ -96,12 +105,13 @@ function withoutUndefined<T extends Record<string, unknown>>(data: T): Record<st
   return out;
 }
 
-async function persistEntry(entry: InboundTrackerEntry): Promise<void> {
-  const db = getAdminDb();
+async function persistEntry(
+  entry: InboundTrackerEntry,
+  organizationId?: string | null
+): Promise<void> {
   const FieldValue = getAdminFieldValue();
   const { id, ...rest } = entry;
-  await db
-    .collection(INBOUND_TRACKER_COLLECTION)
+  await inboundTrackerCol(organizationId)
     .doc(id)
     .set(
       withoutUndefined({ ...rest, updatedAt: FieldValue.serverTimestamp() }),
@@ -109,14 +119,17 @@ async function persistEntry(entry: InboundTrackerEntry): Promise<void> {
     );
 }
 
-export async function listInboundTrackerEntries(limit = 500): Promise<InboundTrackerEntry[]> {
-  const db = getAdminDb();
-  const snap = await db
-    .collection(INBOUND_TRACKER_COLLECTION)
+export async function listInboundTrackerEntries(
+  limit = 500,
+  organizationId?: string | null
+): Promise<InboundTrackerEntry[]> {
+  const snap = await inboundTrackerCol(organizationId)
     .orderBy("addedAt", "desc")
     .limit(limit)
     .get();
-  return snap.docs.map((doc) => entryFromFirestore(doc.id, doc.data()));
+  return snap.docs.map((doc: { id: string; data: () => FirebaseFirestore.DocumentData }) =>
+    entryFromFirestore(doc.id, doc.data())
+  );
 }
 
 export async function addInboundTrackerEntry(input: {
@@ -125,13 +138,13 @@ export async function addInboundTrackerEntry(input: {
   addedBy: string;
   addedByName?: string | null;
   addedVia?: "scan" | "manual";
+  organizationId?: string | null;
 }): Promise<InboundTrackerEntry> {
   const tn = normalizeTrackingNumber(input.trackingNumber);
   if (!tn) throw new Error("Tracking number is required.");
 
   const id = inboundTrackerDocId(tn);
-  const db = getAdminDb();
-  const ref = db.collection(INBOUND_TRACKER_COLLECTION).doc(id);
+  const ref = inboundTrackerCol(input.organizationId).doc(id);
   const existing = await ref.get();
   if (existing.exists) {
     throw new Error("This tracking number is already on Inbound Tracker.");
@@ -160,28 +173,30 @@ export async function addInboundTrackerEntry(input: {
     baselineStatusLabel: entry.lastStatusLabel ?? "Unknown",
   };
 
-  await persistEntry(entry);
+  await persistEntry(entry, input.organizationId);
   return entry;
 }
 
-export async function refreshInboundTrackerEntry(id: string): Promise<InboundTrackerEntry | null> {
-  const db = getAdminDb();
-  const snap = await db.collection(INBOUND_TRACKER_COLLECTION).doc(id).get();
+export async function refreshInboundTrackerEntry(
+  id: string,
+  organizationId?: string | null
+): Promise<InboundTrackerEntry | null> {
+  const snap = await inboundTrackerCol(organizationId).doc(id).get();
   if (!snap.exists) return null;
   const entry = entryFromFirestore(snap.id, snap.data()!);
   if (entry.isClosed) return entry;
   const updated = await refreshOneEntry(entry);
-  await persistEntry(updated);
+  await persistEntry(updated, organizationId);
   return updated;
 }
 
 export async function appendInboundTrackerLabelPhoto(input: {
   id: string;
   photo: TrackerLabelPhoto;
+  organizationId?: string | null;
 }): Promise<InboundTrackerEntry | null> {
-  const db = getAdminDb();
   const FieldValue = getAdminFieldValue();
-  const ref = db.collection(INBOUND_TRACKER_COLLECTION).doc(input.id);
+  const ref = inboundTrackerCol(input.organizationId).doc(input.id);
   const snap = await ref.get();
   if (!snap.exists) return null;
 
@@ -211,19 +226,22 @@ export async function appendInboundTrackerLabelPhoto(input: {
   return { ...entry, labelPhotos };
 }
 
-export async function deleteInboundTrackerEntry(id: string): Promise<boolean> {
-  const db = getAdminDb();
-  const ref = db.collection(INBOUND_TRACKER_COLLECTION).doc(id);
+export async function deleteInboundTrackerEntry(
+  id: string,
+  organizationId?: string | null
+): Promise<boolean> {
+  const ref = inboundTrackerCol(organizationId).doc(id);
   const snap = await ref.get();
   if (!snap.exists) return false;
   await ref.delete();
   return true;
 }
 
-export async function refreshOpenInboundTrackerEntries(limit = 1000): Promise<number> {
-  const db = getAdminDb();
-  const snap = await db
-    .collection(INBOUND_TRACKER_COLLECTION)
+export async function refreshOpenInboundTrackerEntries(
+  limit = 1000,
+  organizationId?: string | null
+): Promise<number> {
+  const snap = await inboundTrackerCol(organizationId)
     .where("isClosed", "==", false)
     .limit(limit)
     .get();
@@ -233,7 +251,7 @@ export async function refreshOpenInboundTrackerEntries(limit = 1000): Promise<nu
     const entry = entryFromFirestore(doc.id, doc.data());
     if (!isInboundTrackerStale(entry) && entry.lastCheckedAt) continue;
     const updated = await refreshOneEntry(entry);
-    await persistEntry(updated);
+    await persistEntry(updated, organizationId);
     count += 1;
   }
   return count;

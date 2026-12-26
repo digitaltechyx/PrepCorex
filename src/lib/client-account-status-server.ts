@@ -8,6 +8,7 @@ import {
   buildAccountUnlockedEmail,
 } from "@/lib/account-email-templates";
 import { isClientPortalAccount } from "@/lib/client-account-status";
+import { isWhiteLabelOrganizationId } from "@/lib/organization-constants";
 import { adminDb } from "@/lib/firebase-admin";
 import { getUserRoles } from "@/lib/permissions";
 import { friendlySmtpErrorMessage, getAppLoginUrl, sendTransactionalEmail } from "@/lib/smtp-send";
@@ -76,12 +77,13 @@ async function sendStatusEmail(
 
   const loginUrl = getAppLoginUrl();
   const contactName = String(user.name || "there");
+  const contactSales = isWhiteLabelOrganizationId(String(user.organizationId || ""));
   const mailBuilders = {
-    lock: () => buildAccountLockedEmail({ contactName, loginUrl }),
+    lock: () => buildAccountLockedEmail({ contactName, loginUrl, contactSales }),
     unlock: () => buildAccountUnlockedEmail({ contactName, loginUrl }),
-    disable: () => buildAccountDisabledEmail({ contactName, loginUrl }),
+    disable: () => buildAccountDisabledEmail({ contactName, loginUrl, contactSales }),
     enable: () => buildAccountEnabledEmail({ contactName, loginUrl }),
-    delete: () => buildAccountDeletedEmail({ contactName, loginUrl }),
+    delete: () => buildAccountDeletedEmail({ contactName, loginUrl, contactSales }),
     restore: () => buildAccountRestoredEmail({ contactName, loginUrl }),
   } as const;
 

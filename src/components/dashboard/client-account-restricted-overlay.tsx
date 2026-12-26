@@ -24,7 +24,10 @@ export function ClientAccountRestrictedOverlay() {
     return null;
   }
 
-  const message = getClientAccountRestrictionMessage(userProfile.status);
+  const message = getClientAccountRestrictionMessage(
+    userProfile.status,
+    userProfile.organizationId
+  );
 
   return (
     <div className="fixed inset-0 z-[200] flex items-center justify-center p-4">

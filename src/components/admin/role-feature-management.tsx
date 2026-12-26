@@ -33,7 +33,7 @@ import {
   buildIntegrationFeaturesForSave,
   type IntegrationPlatformId,
 } from "@/lib/integration-permissions";
-import { getUserRoles, getDefaultFeaturesForRole } from "@/lib/permissions";
+import { getUserRoles, getDefaultFeaturesForRole, isPartnerOrganizationOperator } from "@/lib/permissions";
 import {
   isFeatureAllowedByUserPack,
   userHasOrganizationPackCeiling,
@@ -48,6 +48,8 @@ import {
 } from "@/lib/default-warehouse";
 import { formatWarehouseDisplayName } from "@/lib/warehouse-display";
 import { useAuth } from "@/hooks/use-auth";
+import { useOrganization } from "@/hooks/use-organization";
+import { isFeatureInPartnerOrgPack } from "@/lib/feature-restriction";
 import { logRolesPermissionsEvent } from "@/lib/roles-permissions-audit";
 
 interface RoleFeatureManagementProps {
@@ -110,6 +112,9 @@ const ADMIN_FEATURES: { value: UserFeature; label: string; description: string }
   { value: "manage_amazon_orders", label: "Amazon Orders", description: "Access to Amazon FBM/FBA orders and fulfillment" },
   { value: "manage_inventory_admin", label: "Inventory Management", description: "Access to admin inventory management" },
   { value: "manage_notifications", label: "Notifications", description: "Access to notifications and pending requests" },
+  { value: "manage_affiliate", label: "Affiliate Management", description: "Affiliate agents, onboarding, and commission tabs" },
+  { value: "manage_inbound_tracker", label: "Inbound Tracker", description: "Inbound parcel tracker" },
+  { value: "manage_outbound_tracker", label: "Outbound Tracker", description: "Outbound parcel tracker" },
 ];
 
 // All features combined
@@ -210,9 +215,14 @@ export function RoleFeatureManagement({ user, onSuccess }: RoleFeatureManagement
             ? getDefaultFeaturesForRole("warehouse_operator")
             : [];
   const [selectedFeatures, setSelectedFeatures] = useState<UserFeature[]>(effectiveFeatures);
+  const { organization } = useOrganization();
+  const actorIsPartner = Boolean(adminUser && isPartnerOrganizationOperator(adminUser));
   const packCeilingActive = userHasOrganizationPackCeiling(user);
   const featureLockedByPack = (feature: UserFeature) =>
     packCeilingActive && !isFeatureAllowedByUserPack(user, feature);
+  const affiliateLockedForPartner =
+    actorIsPartner &&
+    !isFeatureInPartnerOrgPack(organization?.allowedFeatures, "manage_affiliate");
 
   const [managedLocationIds, setManagedLocationIds] = useState<string[]>(safeManagedLocationIds);
   const [assignedUserIds, setAssignedUserIds] = useState<string[]>(safeAssignedUserIds);
@@ -364,6 +374,28 @@ export function RoleFeatureManagement({ user, onSuccess }: RoleFeatureManagement
       }
 
       if (selectedRoles.includes("commission_agent")) {
+        if (affiliateLockedForPartner) {
+          throw new Error("Contact the sales team.");
+        }
+        const orgId = String(user.organizationId || adminUser?.organizationId || "").trim();
+        if (orgId && orgId !== "prepcorex" && !currentRoles.includes("commission_agent")) {
+          const { auth } = await import("@/lib/firebase");
+          const token = await auth.currentUser?.getIdToken();
+          if (token) {
+            const res = await fetch("/api/affiliate/assert-onboard", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({ organizationId: orgId }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || data.ok === false) {
+              throw new Error(data.error || "Contact the sales team.");
+            }
+          }
+        }
         for (const feature of getDefaultFeaturesForRole("commission_agent")) {
           if (!featuresToSave.includes(feature)) {
             featuresToSave = [...featuresToSave, feature];
@@ -583,17 +615,23 @@ export function RoleFeatureManagement({ user, onSuccess }: RoleFeatureManagement
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-2 p-3 pt-0 sm:space-y-3 sm:p-6 sm:pt-0">
-          {ALL_ROLES.map((role) => {
+          {ALL_ROLES.filter((role) => !(actorIsPartner && (role === "sub_admin" || role === "warehouse_operator"))).map((role) => {
             const isSelected = selectedRoles.includes(role);
+            const roleLocked = role === "commission_agent" && affiliateLockedForPartner;
             return (
               <div
                 key={role}
-                className="flex items-start gap-2.5 rounded-lg border p-2.5 hover:bg-accent/50 sm:gap-3 sm:p-4"
+                className={`flex items-start gap-2.5 rounded-lg border p-2.5 sm:gap-3 sm:p-4 ${
+                  roleLocked ? "opacity-50" : "hover:bg-accent/50"
+                }`}
               >
                 <Checkbox
                   id={`role-${role}`}
                   checked={isSelected}
-                  onCheckedChange={() => handleRoleToggle(role)}
+                  disabled={roleLocked}
+                  onCheckedChange={() => {
+                    if (!roleLocked) handleRoleToggle(role);
+                  }}
                   className="mt-0.5"
                 />
                 <div className="min-w-0 flex-1 space-y-0.5 sm:space-y-1">
@@ -619,8 +657,10 @@ export function RoleFeatureManagement({ user, onSuccess }: RoleFeatureManagement
                   <p className="text-[11px] text-muted-foreground sm:text-xs">
                     {role === "user"
                       ? "Client dashboard: inventory, shipments, invoices"
-                      : role === "commission_agent"
-                        ? "Affiliate dashboard: referrals & commissions"
+                        : role === "commission_agent"
+                        ? affiliateLockedForPartner
+                          ? "Contact the sales team."
+                          : "Affiliate dashboard: referrals & commissions"
                         : role === "warehouse_operator"
                           ? "Floor app /warehouse-ops — assign warehouses below"
                           : "Admin panel with limited features (select below)"}

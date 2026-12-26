@@ -10,15 +10,25 @@ import {
   listOutboundTrackerEntries,
   refreshOutboundTrackerEntry,
 } from "@/lib/outbound-tracking-service";
+import { assertPartnerTrackerAddAllowed, UsageLimitError } from "@/lib/org-usage-limits-server";
+import { assertPartnerTrackerFeature, resolveTrackerScope } from "@/lib/tracker-org-scope";
 
 export const dynamic = "force-dynamic";
+
+async function partnerGate(request: NextRequest) {
+  const scope = await resolveTrackerScope(request);
+  const gate = await assertPartnerTrackerFeature(scope, "manage_outbound_tracker");
+  return { scope, gate };
+}
 
 export async function GET(request: NextRequest) {
   const access = await assertPublicTrackerAccess(request);
   if (!access.ok) return publicTrackerAccessDeniedResponse(access);
+  const { scope, gate } = await partnerGate(request);
+  if (!gate.ok) return NextResponse.json({ error: gate.error }, { status: gate.status });
 
   try {
-    const entries = await listOutboundTrackerEntries();
+    const entries = await listOutboundTrackerEntries(500, scope.organizationId);
     return NextResponse.json({ entries });
   } catch (e) {
     return NextResponse.json(
@@ -31,6 +41,8 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const access = await assertPublicTrackerAccess(request);
   if (!access.ok) return publicTrackerAccessDeniedResponse(access);
+  const { scope, gate } = await partnerGate(request);
+  if (!gate.ok) return NextResponse.json({ error: gate.error }, { status: gate.status });
 
   const actor = await resolveTrackerActor(request);
 
@@ -47,15 +59,25 @@ export async function POST(request: NextRequest) {
   }
 
   try {
+    if (scope.organizationId) {
+      await assertPartnerTrackerAddAllowed({
+        organizationId: scope.organizationId,
+        kind: "outbound",
+      });
+    }
     const entry = await addOutboundTrackerEntry({
       trackingNumber,
       carrier: body.carrier ?? null,
-      addedBy: actor.uid,
+      addedBy: actor.uid || "public",
       addedByName: actor.name,
       addedVia: body.addedVia === "scan" ? "scan" : "manual",
+      organizationId: scope.organizationId,
     });
     return NextResponse.json({ entry });
   } catch (e) {
+    if (e instanceof UsageLimitError) {
+      return NextResponse.json({ error: e.message }, { status: e.status });
+    }
     const message = e instanceof Error ? e.message : "Failed to add tracking.";
     const status = message.includes("already") ? 409 : 500;
     return NextResponse.json({ error: message }, { status });
@@ -65,6 +87,8 @@ export async function POST(request: NextRequest) {
 export async function PATCH(request: NextRequest) {
   const access = await assertPublicTrackerAccess(request);
   if (!access.ok) return publicTrackerAccessDeniedResponse(access);
+  const { scope, gate } = await partnerGate(request);
+  if (!gate.ok) return NextResponse.json({ error: gate.error }, { status: gate.status });
 
   let body: { id?: string };
   try {
@@ -79,7 +103,7 @@ export async function PATCH(request: NextRequest) {
   }
 
   try {
-    const entry = await refreshOutboundTrackerEntry(id);
+    const entry = await refreshOutboundTrackerEntry(id, scope.organizationId);
     if (!entry) {
       return NextResponse.json({ error: "Tracking not found." }, { status: 404 });
     }
@@ -95,6 +119,8 @@ export async function PATCH(request: NextRequest) {
 export async function DELETE(request: NextRequest) {
   const access = await assertPublicTrackerAccess(request);
   if (!access.ok) return publicTrackerAccessDeniedResponse(access);
+  const { scope, gate } = await partnerGate(request);
+  if (!gate.ok) return NextResponse.json({ error: gate.error }, { status: gate.status });
 
   const id = String(request.nextUrl.searchParams.get("id") || "").trim();
   if (!id) {
@@ -102,7 +128,7 @@ export async function DELETE(request: NextRequest) {
   }
 
   try {
-    const deleted = await deleteOutboundTrackerEntry(id);
+    const deleted = await deleteOutboundTrackerEntry(id, scope.organizationId);
     if (!deleted) {
       return NextResponse.json({ error: "Tracking not found." }, { status: 404 });
     }

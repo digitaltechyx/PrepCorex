@@ -5,12 +5,17 @@ import {
 } from "@/lib/public-tracker-access";
 import { resolveTrackerActor } from "@/lib/tracker-api-auth";
 import { appendInboundTrackerLabelPhoto } from "@/lib/inbound-tracker-service";
+import { assertPartnerTrackerFeature, resolveTrackerScope } from "@/lib/tracker-org-scope";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest) {
   const access = await assertPublicTrackerAccess(request);
   if (!access.ok) return publicTrackerAccessDeniedResponse(access);
+
+  const scope = await resolveTrackerScope(request);
+  const gate = await assertPartnerTrackerFeature(scope, "manage_inbound_tracker");
+  if (!gate.ok) return NextResponse.json({ error: gate.error }, { status: gate.status });
 
   const actor = await resolveTrackerActor(request);
 
@@ -38,6 +43,7 @@ export async function POST(request: NextRequest) {
         uploadedBy: actor.uid,
         uploadedByName: actor.name,
       },
+      organizationId: scope.organizationId,
     });
     if (!entry) {
       return NextResponse.json({ error: "Tracking not found." }, { status: 404 });

@@ -3,9 +3,9 @@
 import React, { useState, useMemo, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/hooks/use-auth";
-import { useCollection } from "@/hooks/use-collection";
+import { useManagedUsers } from "@/hooks/use-managed-users";
 import type { UserProfile, UserRole } from "@/types";
-import { hasRole, getUserRoles } from "@/lib/permissions";
+import { hasRole, getUserRoles, isPartnerOrganizationOperator } from "@/lib/permissions";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
@@ -32,7 +32,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 export default function RolesPermissionsPage() {
   const router = useRouter();
   const { userProfile: adminUser } = useAuth();
-  const { data: users, loading: usersLoading } = useCollection<UserProfile>("users");
+  const { managedUsers: users, loading: usersLoading } = useManagedUsers();
   const [selectedUserId, setSelectedUserId] = useState<string>("");
   const [userSelectOpen, setUserSelectOpen] = useState(false);
   const [userSelectSearch, setUserSelectSearch] = useState("");
@@ -40,17 +40,26 @@ export default function RolesPermissionsPage() {
   const [selectedRoleForDialog, setSelectedRoleForDialog] = useState<UserRole | null>(null);
   const [dialogUserSearch, setDialogUserSearch] = useState("");
 
-  const isSuperAdmin = adminUser && hasRole(adminUser, "admin");
+  const isPartnerOp = Boolean(adminUser && isPartnerOrganizationOperator(adminUser));
+  const isSuperAdmin = Boolean(adminUser && hasRole(adminUser, "admin") && !isPartnerOp);
+  const canManageRoles = isSuperAdmin || isPartnerOp;
 
   useEffect(() => {
-    if (adminUser && !isSuperAdmin) {
+    if (adminUser && !canManageRoles) {
       router.replace("/admin/dashboard");
     }
-  }, [adminUser, isSuperAdmin, router]);
+  }, [adminUser, canManageRoles, router]);
+
+  const scopedUsers = useMemo(() => {
+    if (!isPartnerOp) return users;
+    const orgId = String(adminUser?.organizationId || "").trim();
+    if (!orgId) return [];
+    return users.filter((u) => String(u.organizationId || "").trim() === orgId);
+  }, [users, isPartnerOp, adminUser?.organizationId]);
 
   const roleCounts = useMemo(() => {
     const counts: Record<string, number> = { admin: 0, user: 0, commission_agent: 0, sub_admin: 0 };
-    users.forEach((u) => {
+    scopedUsers.forEach((u) => {
       const roles = getUserRoles(u);
       roles.forEach((r) => {
         if (r in counts) counts[r]++;
@@ -61,11 +70,11 @@ export default function RolesPermissionsPage() {
       }
     });
     return counts;
-  }, [users]);
+  }, [scopedUsers]);
 
   const nonAdminUsers = useMemo(
-    () => users.filter((u) => u.uid !== adminUser?.uid && u.status !== "deleted"),
-    [users, adminUser]
+    () => scopedUsers.filter((u) => u.uid !== adminUser?.uid && u.status !== "deleted"),
+    [scopedUsers, adminUser]
   );
 
   const sortedUsersForSelect = useMemo(
@@ -96,11 +105,11 @@ export default function RolesPermissionsPage() {
 
   const usersWithSelectedRole = useMemo(() => {
     if (!selectedRoleForDialog) return [];
-    return users
+    return scopedUsers
       .filter((u) => u.status !== "deleted")
       .filter((u) => getUserRoles(u).includes(selectedRoleForDialog))
       .sort((a, b) => (a.name || a.email || "").localeCompare(b.name || b.email || ""));
-  }, [users, selectedRoleForDialog]);
+  }, [scopedUsers, selectedRoleForDialog]);
 
   const roleLabelByValue: Record<UserRole, string> = useMemo(
     () =>
@@ -131,7 +140,7 @@ export default function RolesPermissionsPage() {
     );
   }
 
-  if (!isSuperAdmin) {
+  if (!canManageRoles) {
     return (
       <div className="flex min-h-[40vh] flex-col items-center justify-center gap-4">
         <AlertCircle className="h-12 w-12 text-amber-500" />

@@ -35,6 +35,10 @@ export async function POST(request: NextRequest, context: RouteContext) {
       emailError: result.emailError ?? null,
     });
   } catch (e) {
+    const { UsageLimitError } = await import("@/lib/org-usage-limits-server");
+    if (e instanceof UsageLimitError) {
+      return NextResponse.json({ error: e.message }, { status: e.status });
+    }
     console.error("[POST /api/admin/users/approve]", e);
     return NextResponse.json(
       { error: e instanceof Error ? e.message : "Failed to approve user." },

@@ -14,6 +14,7 @@ import {
   toFirestoreLabelBilling,
 } from "@/lib/label-billing";
 import { markupCentsToDollars } from "@/lib/buy-labels-markup";
+import { isWhiteLabelOrganizationId } from "@/lib/organization-constants";
 import type {
   LabelApiFeeCadence,
   LabelApiFeeSettings,
@@ -44,9 +45,14 @@ export async function resolveBuyLabelsRateOptions(
   const uid = String(userId || "").trim();
   if (!uid) return DEFAULT_RATE_OPTIONS;
   try {
-    const { settings } = await loadNormalizedLabelBilling(db, uid);
+    const { settings, raw } = await loadNormalizedLabelBilling(db, uid);
+    const { loadPartnerBuyLabelsMarkupDollars } = await import("@/lib/org-usage-limits-server");
+    const partnerMarkup = await loadPartnerBuyLabelsMarkupDollars(
+      String(raw.organizationId || "").trim() || null
+    );
     return {
-      markupDollars: markupCentsToDollars(settings.markupCents),
+      markupDollars:
+        partnerMarkup != null ? partnerMarkup : markupCentsToDollars(settings.markupCents),
       allowShippo: settings.allowShippo !== false,
       allowShipbest: settings.allowShipbest !== false,
     };
@@ -166,7 +172,14 @@ export async function assertCanSpendLabelBilling(
     paymentSource,
   });
   if (!gate.ok) {
-    throw Object.assign(new Error(gate.error), { code: gate.code });
+    let message = gate.error;
+    if (message.includes("Contact an administrator.")) {
+      const userSnap = await db.collection("users").doc(opts.userId).get();
+      if (isWhiteLabelOrganizationId(String(userSnap.data()?.organizationId || ""))) {
+        message = message.replace("Contact an administrator.", "Contact the sales team.");
+      }
+    }
+    throw Object.assign(new Error(message), { code: gate.code });
   }
   return settings;
 }
@@ -205,6 +218,7 @@ export async function applyLabelBillingSpend(
     const gate = canSpendLabelBilling(settings, amount, {
       preferWallet: opts.preferWallet,
       paymentSource,
+      contactSales: isWhiteLabelOrganizationId(String(data.organizationId || "")),
     });
     if (!gate.ok) {
       throw Object.assign(new Error(gate.error), { code: gate.code });

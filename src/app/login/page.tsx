@@ -31,6 +31,7 @@ import {
 } from "@/lib/email-verification";
 import { useOrganization } from "@/hooks/use-organization";
 import { navigateWithRouter } from "@/lib/partner-navigation";
+import { isWhiteLabelOrganizationId } from "@/lib/organization-constants";
 
 const formSchema = z.object({
   email: z.string().email({ message: "Invalid email address." }),
@@ -106,7 +107,9 @@ function LoginPageContent() {
           toast({
             variant: "destructive",
             title: "Account Deleted",
-            description: "Your account has been deleted. Please contact an administrator.",
+            description: isWhiteLabelOrganizationId(userProfile.organizationId)
+              ? "Your account has been deleted. Please contact the sales team."
+              : "Your account has been deleted. Please contact an administrator.",
           });
           await signOut(auth);
           return;
@@ -221,7 +224,9 @@ function LoginPageContent() {
           <h1 className="text-2xl font-bold font-headline">Portal unavailable</h1>
           <p className="text-sm text-muted-foreground">{reasonLabel}</p>
           <p className="text-sm text-muted-foreground">
-            Contact your administrator for the correct login URL.
+            {isMaster
+              ? "Contact your administrator for the correct login URL."
+              : "Contact the sales team for the correct login URL."}
           </p>
         </div>
       </div>

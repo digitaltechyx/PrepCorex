@@ -21,6 +21,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useCollection } from "@/hooks/use-collection";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
+import { isWhiteLabelOrganizationId } from "@/lib/organization-constants";
 import { generateQuoteInvoicePdfBlob } from "@/lib/quote-invoice-generator";
 import {
   Badge,
@@ -1024,7 +1025,9 @@ export function QuoteManagement() {
         variant: "destructive", 
         title: "Failed to delete quote.",
         description: errorMessage.includes("permission") 
-          ? "You don't have permission to delete quotes. Please contact an administrator."
+          ? isWhiteLabelOrganizationId(userProfile?.organizationId)
+            ? "You don't have permission to delete quotes. Please contact the sales team."
+            : "You don't have permission to delete quotes. Please contact an administrator."
           : errorMessage.includes("not-found")
           ? "Quote not found. It may have already been deleted."
           : `Error: ${errorMessage.substring(0, 100)}`

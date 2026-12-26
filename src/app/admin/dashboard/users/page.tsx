@@ -17,7 +17,10 @@ import { MemberManagement } from "@/components/admin/member-management";
 import { CommissionAgentsManagement } from "@/components/admin/commission-agents-management";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
-import { getUserRoles } from "@/lib/permissions";
+import { getUserRoles, isPartnerOrganizationOperator } from "@/lib/permissions";
+import { useOrganization } from "@/hooks/use-organization";
+import { isFeatureInPartnerOrgPack } from "@/lib/feature-restriction";
+import { RestrictedFeatureOverlay } from "@/components/dashboard/client-feature-gate";
 import { assignClientIdsToExistingUsers } from "@/lib/client-id";
 import { Hash, Loader2 } from "lucide-react";
 
@@ -26,6 +29,10 @@ export default function AdminUsersPage() {
   const { userProfile: adminUser } = useAuth();
   const { toast } = useToast();
   const { managedUsers: users, loading: usersLoading, isSubAdmin } = useManagedUsers();
+  const { organization } = useOrganization();
+  const partnerAffiliateLocked =
+    Boolean(adminUser && isPartnerOrganizationOperator(adminUser)) &&
+    !isFeatureInPartnerOrgPack(organization?.allowedFeatures, "manage_affiliate");
   const [searchTerm, setSearchTerm] = useState("");
   const [showCreateUser, setShowCreateUser] = useState(false);
   const [isAssigningIds, setIsAssigningIds] = useState(false);
@@ -241,6 +248,10 @@ export default function AdminUsersPage() {
                       <Skeleton key={i} className="h-14 w-full rounded-lg" />
                     ))}
                   </div>
+                ) : partnerAffiliateLocked ? (
+                  <RestrictedFeatureOverlay description="Contact the sales team.">
+                    <CommissionAgentsManagement adminUser={adminUser} />
+                  </RestrictedFeatureOverlay>
                 ) : (
                   <CommissionAgentsManagement adminUser={adminUser} />
                 )}

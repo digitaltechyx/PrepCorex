@@ -1,5 +1,6 @@
 import type { UserProfile } from "@/types";
 import { getUserRoles } from "@/lib/permissions";
+import { isWhiteLabelOrganizationId } from "@/lib/organization-constants";
 
 export const CLIENT_INACTIVITY_LOCK_DAYS = 30;
 export const CLIENT_INACTIVITY_DISABLE_DAYS = 60;
@@ -29,13 +30,17 @@ export function isAccountRestricted(user: Pick<UserProfile, "status"> | null | u
 }
 
 export function getClientAccountRestrictionMessage(
-  status: UserProfile["status"] | undefined
+  status: UserProfile["status"] | undefined,
+  organizationId?: string | null
 ): string {
+  const contact = isWhiteLabelOrganizationId(organizationId)
+    ? "Please contact the sales team."
+    : "Please contact the administrator.";
   if (status === "disabled") {
-    return "Your account has been disabled due to inactivity. Please contact the administrator.";
+    return `Your account has been disabled due to inactivity. ${contact}`;
   }
   if (status === "locked") {
-    return "You haven't logged into your account for 30 days. Your account is now locked. Please contact the administrator.";
+    return `You haven't logged into your account for 30 days. Your account is now locked. ${contact}`;
   }
   return "";
 }

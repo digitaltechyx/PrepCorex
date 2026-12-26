@@ -7,6 +7,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
 import { doc, getDoc } from "firebase/firestore";
 import { useAuth } from "@/hooks/use-auth";
+import { isWhiteLabelOrganizationId } from "@/lib/organization-constants";
 import { useCollection } from "@/hooks/use-collection";
 import { useToast } from "@/hooks/use-toast";
 import { db } from "@/lib/firebase";
@@ -1104,7 +1105,9 @@ export function BuyLabelsForm({
             variant: "destructive",
             title: "No couriers enabled",
             description:
-              "Contact an administrator to enable Shippo or ShipBest rates for your account.",
+              isWhiteLabelOrganizationId(userProfile?.organizationId)
+                ? "Contact the sales team to enable Shippo or ShipBest rates for your account."
+                : "Contact an administrator to enable Shippo or ShipBest rates for your account.",
           });
         }
         setRates([]);

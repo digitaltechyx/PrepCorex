@@ -7,7 +7,7 @@ import * as z from "zod";
 import { createUserWithEmailAndPassword } from "firebase/auth";
 import { doc, setDoc } from "firebase/firestore";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -29,6 +29,7 @@ import { Loader2 } from "lucide-react";
 import { PhoneInput } from "@/components/ui/phone-input";
 import { Textarea } from "@/components/ui/textarea";
 import { sendUserVerificationEmail } from "@/lib/email-verification";
+import { useOrganization } from "@/hooks/use-organization";
 
 const formSchema = z.object({
   email: z.string().email({ message: "Invalid email address." }),
@@ -51,7 +52,28 @@ const formSchema = z.object({
 export default function RegisterAgentPage() {
   const router = useRouter();
   const { toast } = useToast();
+  const { organization } = useOrganization();
   const [isLoading, setIsLoading] = useState(false);
+  const [affiliateBlocked, setAffiliateBlocked] = useState(false);
+
+  useEffect(() => {
+    if (!organization || organization.isMaster) {
+      setAffiliateBlocked(false);
+      return;
+    }
+    let cancelled = false;
+    void fetch("/api/organization/affiliate-onboarding", { cache: "no-store" })
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!cancelled) setAffiliateBlocked(!res.ok || data.allowed === false);
+      })
+      .catch(() => {
+        if (!cancelled) setAffiliateBlocked(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [organization]);
 
   const form = useForm<z.infer<typeof formSchema>>({
     resolver: zodResolver(formSchema),
@@ -73,6 +95,13 @@ export default function RegisterAgentPage() {
   async function onSubmit(values: z.infer<typeof formSchema>) {
     setIsLoading(true);
     try {
+      if (organization && !organization.isMaster) {
+        const gate = await fetch("/api/organization/affiliate-onboarding", { cache: "no-store" });
+        const gateData = await gate.json().catch(() => ({}));
+        if (!gate.ok || gateData.allowed === false) {
+          throw new Error(gateData.error || "Contact the sales team.");
+        }
+      }
       const userCredential = await createUserWithEmailAndPassword(auth, values.email, values.password);
       const user = userCredential.user;
 
@@ -84,6 +113,7 @@ export default function RegisterAgentPage() {
         password: values.password,
         role: "commission_agent",
         status: "pending",
+        ...(organization && !organization.isMaster ? { organizationId: organization.id } : {}),
         emailVerificationRequired: true,
         createdAt: new Date(),
         // Additional agent registration fields
@@ -141,6 +171,11 @@ export default function RegisterAgentPage() {
               Please complete all fields accurately. Once reviewed, our team will connect with you to finalize the process.
             </p>
           </div>
+          {affiliateBlocked ? (
+            <p className="rounded-lg border bg-background/80 p-4 text-center text-sm text-muted-foreground">
+              Contact the sales team.
+            </p>
+          ) : (
           <Form {...form}>
             <form onSubmit={form.handleSubmit(onSubmit)} className="grid gap-4">
               <FormField
@@ -420,6 +455,7 @@ export default function RegisterAgentPage() {
               </Button>
             </form>
           </Form>
+          )}
           <div className="mt-4 text-center text-sm">
             Already have an account?{" "}
             <Link href="/login" className="underline text-primary">

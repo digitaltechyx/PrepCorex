@@ -17,6 +17,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
 import { db } from "@/lib/firebase";
 import { buildReturnTrackingEntries } from "@/lib/return-tracking-client";
+import { assertClientUsageLimit } from "@/lib/org-usage-limits-client";
 import {
   returnDraftToFirestore,
   validateReturnDraft,
@@ -151,6 +152,25 @@ export function ProductReturnBulkImportDialog({
     try {
       const now = Timestamp.now();
       const addedBy = userProfile?.uid ?? null;
+
+      await assertClientUsageLimit({
+        kind: "product_return",
+        userId: ownerId,
+        additionalCount: validRows.length,
+        returnType: validRows.some((row) => validatedRowToReturnDraft(row).type === "new")
+          ? "new"
+          : "existing",
+        lines: validRows.map((row) => {
+          const draft = validatedRowToReturnDraft(row);
+          return {
+            inventoryType: "product",
+            productSubType: draft.type === "new" ? "new" : "restock",
+            productId: draft.productId,
+            sku: draft.sku || draft.newProductSku,
+            productName: draft.productName || draft.newProductName,
+          };
+        }),
+      });
 
       for (const row of validRows) {
         const draft = validatedRowToReturnDraft(row);

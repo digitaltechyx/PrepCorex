@@ -34,6 +34,7 @@ import {
   type InboundTrackingInput,
 } from "@/components/inventory/inbound-tracking-fields";
 import { buildReturnTrackingEntries } from "@/lib/return-tracking-client";
+import { assertClientUsageLimit } from "@/lib/org-usage-limits-client";
 import {
   createEmptyReturnDraft,
   returnDraftLabel,
@@ -505,6 +506,24 @@ export function ProductReturnRequestForm({
           addedBy,
           imageUrls,
         });
+
+        if (!(targetUserId && user)) {
+          await assertClientUsageLimit({
+            kind: "product_return",
+            userId,
+            additionalCount: 1,
+            returnType: draft.type === "new" ? "new" : "existing",
+            lines: [
+              {
+                inventoryType: "product",
+                productSubType: draft.type === "new" ? "new" : "restock",
+                productId: draft.productId,
+                sku: draft.sku || draft.newProductSku,
+                productName: draft.productName || draft.newProductName,
+              },
+            ],
+          });
+        }
 
         // Admin / partner-admin on behalf of a client: Admin SDK (org-scoped like sub-admin).
         if (targetUserId && user) {

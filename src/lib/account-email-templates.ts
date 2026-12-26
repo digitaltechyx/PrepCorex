@@ -1,6 +1,7 @@
 export type AccountEmailBrand = {
   brandName?: string | null;
   footerLine?: string | null;
+  contactSales?: boolean;
 };
 
 function brandOf(input?: AccountEmailBrand | null): { brandName: string; footerLine: string } {
@@ -211,6 +212,7 @@ export function buildAccountLockedEmail(input: {
   contactName: string;
   loginUrl: string;
   brandName?: string | null;
+  contactSales?: boolean;
 }) {
   const brand = brandOf(input);
   return accountNoticeEmail({
@@ -221,7 +223,9 @@ export function buildAccountLockedEmail(input: {
     bodyParagraphs: [
       `Your ${brand.brandName} client account has been locked because there has been no login activity for 30 days, or an administrator locked your account manually.`,
       "You can still sign in to view this notice, but dashboard access is paused until an administrator unlocks your account.",
-      "Please contact support or your account administrator to restore access.",
+      input.contactSales
+        ? "Please contact the sales team to restore access."
+        : "Please contact support or your account administrator to restore access.",
     ],
     loginUrl: input.loginUrl,
     buttonLabel: `Sign in to ${brand.brandName}`,
@@ -254,6 +258,7 @@ export function buildAccountDisabledEmail(input: {
   contactName: string;
   loginUrl: string;
   brandName?: string | null;
+  contactSales?: boolean;
 }) {
   const brand = brandOf(input);
   return accountNoticeEmail({
@@ -264,7 +269,9 @@ export function buildAccountDisabledEmail(input: {
     bodyParagraphs: [
       `Your ${brand.brandName} client account has been disabled because there has been no login activity for 60 days, or an administrator disabled your account manually.`,
       "You can still sign in to view this notice, but dashboard access remains unavailable until an administrator re-enables your account.",
-      "Please contact support or your account administrator for assistance.",
+      input.contactSales
+        ? "Please contact the sales team for assistance."
+        : "Please contact support or your account administrator for assistance.",
     ],
     loginUrl: input.loginUrl,
     buttonLabel: `Sign in to ${brand.brandName}`,
@@ -297,6 +304,7 @@ export function buildAccountDeletedEmail(input: {
   contactName: string;
   loginUrl: string;
   brandName?: string | null;
+  contactSales?: boolean;
 }) {
   const brand = brandOf(input);
   return accountNoticeEmail({
@@ -306,7 +314,9 @@ export function buildAccountDeletedEmail(input: {
     brandName: brand.brandName,
     bodyParagraphs: [
       `Your ${brand.brandName} client account has been deleted by an administrator.`,
-      "If you believe this was done in error, please contact support. Accounts can be restored by an administrator when appropriate.",
+      input.contactSales
+        ? "If you believe this was done in error, please contact the sales team."
+        : "If you believe this was done in error, please contact support. Accounts can be restored by an administrator when appropriate.",
     ],
     loginUrl: input.loginUrl,
     buttonLabel: "Contact via login page",

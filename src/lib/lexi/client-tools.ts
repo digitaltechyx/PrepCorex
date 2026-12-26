@@ -23,6 +23,7 @@ import type {
   LexiReportAttachment,
 } from "@/lib/lexi/types";
 import type { InventoryItem, UserProfile } from "@/types";
+import { isWhiteLabelOrganizationId } from "@/lib/organization-constants";
 
 const uidProp = {
   type: "string" as const,
@@ -882,7 +883,9 @@ export async function runLexiClientTool(
     default:
       return {
         toolResult: JSON.stringify({
-          error: `Tool "${name}" is not available in client Lexi. Ask PrepCorex admin for help if needed.`,
+          error: isWhiteLabelOrganizationId(clientProfile.organizationId)
+            ? `Tool "${name}" is not available in client Lexi. Ask the sales team for help if needed.`
+            : `Tool "${name}" is not available in client Lexi. Ask PrepCorex admin for help if needed.`,
         }),
       };
   }

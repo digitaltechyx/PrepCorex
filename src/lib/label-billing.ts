@@ -459,7 +459,7 @@ export type LabelPurchaseGateResult =
 export function canSpendLabelBilling(
   settings: LabelBillingSettings,
   amountCents: number,
-  opts?: { preferWallet?: boolean; paymentSource?: LabelPaymentSource },
+  opts?: { preferWallet?: boolean; paymentSource?: LabelPaymentSource; contactSales?: boolean },
   now = new Date()
 ): LabelPurchaseGateResult {
   const amount = Math.max(0, Math.floor(amountCents || 0));
@@ -500,7 +500,9 @@ export function canSpendLabelBilling(
       const left = labelBillingRemainingCents(settings);
       return {
         ok: false,
-        error: `Label purchase limit reached. Remaining this ${formatLabelBillingPeriod(settings.period)}: ${formatLabelBillingMoney(left)}. Contact an administrator.`,
+        error: `Label purchase limit reached. Remaining this ${formatLabelBillingPeriod(settings.period)}: ${formatLabelBillingMoney(left)}. ${
+          opts?.contactSales ? "Contact the sales team." : "Contact an administrator."
+        }`,
         code: "LIMIT_EXCEEDED",
       };
     }

@@ -9,8 +9,9 @@ import { getRequiredFeatureForPath } from "@/lib/dashboard-routes";
 import { canAccessIntegrationPath } from "@/lib/integration-permissions";
 import { isClientDelegateProfile } from "@/lib/client-delegate";
 import {
-  FEATURE_RESTRICTED_DESCRIPTION,
   FEATURE_RESTRICTED_TITLE,
+  featureRestrictedDescription,
+  whiteLabelTeamAccessDescription,
 } from "@/lib/feature-restriction";
 import { Lock } from "lucide-react";
 
@@ -19,7 +20,7 @@ import { Lock } from "lucide-react";
  */
 export function RestrictedFeatureOverlay({
   title = FEATURE_RESTRICTED_TITLE,
-  description = FEATURE_RESTRICTED_DESCRIPTION,
+  description,
   children,
 }: {
   title?: string;
@@ -28,17 +29,20 @@ export function RestrictedFeatureOverlay({
   children?: React.ReactNode;
 } = {}) {
   const { toast } = useToast();
+  const { userProfile } = useAuth();
   const pathname = usePathname();
+  const resolvedDescription =
+    description ?? featureRestrictedDescription(userProfile?.organizationId);
 
   useEffect(() => {
     toast({
       variant: "destructive",
       title,
-      description,
+      description: resolvedDescription,
     });
     // One toast per restricted path visit (not on every parent re-render).
     // eslint-disable-next-line react-hooks/exhaustive-deps -- toast intentionally once per path
-  }, [pathname, title, description]);
+  }, [pathname, title, resolvedDescription]);
 
   return (
     <div className="relative min-h-[60vh] w-full">
@@ -85,7 +89,7 @@ export function RestrictedFeatureOverlay({
               id="restricted-feature-desc"
               className="max-w-sm text-sm leading-relaxed text-muted-foreground"
             >
-              {description}
+              {resolvedDescription}
             </p>
           </div>
         </div>
@@ -117,7 +121,7 @@ export function ClientFeatureGate({ children }: { children: React.ReactNode }) {
     return (
       <RestrictedFeatureOverlay
         title="Team access is not enabled"
-        description="Ask PrepCorex admin to enable Team access for this account."
+        description={whiteLabelTeamAccessDescription(userProfile?.organizationId)}
       />
     );
   }

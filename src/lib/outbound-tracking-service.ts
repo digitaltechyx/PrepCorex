@@ -14,6 +14,15 @@ import {
   TRACKER_LABEL_PHOTOS_MAX,
 } from "@/lib/tracker-label-photos";
 import type { OutboundTrackerEntry, TrackerLabelPhoto } from "@/types";
+import { isWhiteLabelOrganizationId } from "@/lib/organization-constants";
+
+function outboundTrackerCol(organizationId?: string | null) {
+  const db = getAdminDb();
+  if (organizationId && isWhiteLabelOrganizationId(organizationId)) {
+    return db.collection("organizations").doc(organizationId).collection("outboundTracker");
+  }
+  return db.collection(OUTBOUND_TRACKING_COLLECTION);
+}
 
 function trackingNow(): Timestamp {
   return Timestamp.now();
@@ -113,12 +122,13 @@ function withoutUndefined<T extends Record<string, unknown>>(data: T): Record<st
   return out;
 }
 
-async function persistEntry(entry: OutboundTrackerEntry): Promise<void> {
-  const db = getAdminDb();
+async function persistEntry(
+  entry: OutboundTrackerEntry,
+  organizationId?: string | null
+): Promise<void> {
   const FieldValue = getAdminFieldValue();
   const { id, ...rest } = entry;
-  await db
-    .collection(OUTBOUND_TRACKING_COLLECTION)
+  await outboundTrackerCol(organizationId)
     .doc(id)
     .set(
       withoutUndefined({ ...rest, updatedAt: FieldValue.serverTimestamp() }),
@@ -126,14 +136,17 @@ async function persistEntry(entry: OutboundTrackerEntry): Promise<void> {
     );
 }
 
-export async function listOutboundTrackerEntries(limit = 500): Promise<OutboundTrackerEntry[]> {
-  const db = getAdminDb();
-  const snap = await db
-    .collection(OUTBOUND_TRACKING_COLLECTION)
+export async function listOutboundTrackerEntries(
+  limit = 500,
+  organizationId?: string | null
+): Promise<OutboundTrackerEntry[]> {
+  const snap = await outboundTrackerCol(organizationId)
     .orderBy("addedAt", "desc")
     .limit(limit)
     .get();
-  return snap.docs.map((doc) => entryFromFirestore(doc.id, doc.data()));
+  return snap.docs.map((doc: { id: string; data: () => FirebaseFirestore.DocumentData }) =>
+    entryFromFirestore(doc.id, doc.data())
+  );
 }
 
 export async function addOutboundTrackerEntry(input: {
@@ -142,13 +155,13 @@ export async function addOutboundTrackerEntry(input: {
   addedBy: string;
   addedByName?: string | null;
   addedVia?: "scan" | "manual";
+  organizationId?: string | null;
 }): Promise<OutboundTrackerEntry> {
   const tn = normalizeTrackingNumber(input.trackingNumber);
   if (!tn) throw new Error("Tracking number is required.");
 
   const id = outboundTrackerDocId(tn);
-  const db = getAdminDb();
-  const ref = db.collection(OUTBOUND_TRACKING_COLLECTION).doc(id);
+  const ref = outboundTrackerCol(input.organizationId).doc(id);
   const existing = await ref.get();
   if (existing.exists) {
     throw new Error("This tracking number is already on Outbound Tracker.");
@@ -178,28 +191,30 @@ export async function addOutboundTrackerEntry(input: {
     pendingFirstChangeDigest: false,
   };
 
-  await persistEntry(entry);
+  await persistEntry(entry, input.organizationId);
   return entry;
 }
 
-export async function refreshOutboundTrackerEntry(id: string): Promise<OutboundTrackerEntry | null> {
-  const db = getAdminDb();
-  const snap = await db.collection(OUTBOUND_TRACKING_COLLECTION).doc(id).get();
+export async function refreshOutboundTrackerEntry(
+  id: string,
+  organizationId?: string | null
+): Promise<OutboundTrackerEntry | null> {
+  const snap = await outboundTrackerCol(organizationId).doc(id).get();
   if (!snap.exists) return null;
   const entry = entryFromFirestore(snap.id, snap.data()!);
   if (entry.isClosed) return entry;
   const updated = await refreshOneEntry(entry);
-  await persistEntry(updated);
+  await persistEntry(updated, organizationId);
   return updated;
 }
 
 export async function appendOutboundTrackerLabelPhoto(input: {
   id: string;
   photo: TrackerLabelPhoto;
+  organizationId?: string | null;
 }): Promise<OutboundTrackerEntry | null> {
-  const db = getAdminDb();
   const FieldValue = getAdminFieldValue();
-  const ref = db.collection(OUTBOUND_TRACKING_COLLECTION).doc(input.id);
+  const ref = outboundTrackerCol(input.organizationId).doc(input.id);
   const snap = await ref.get();
   if (!snap.exists) return null;
 
@@ -229,19 +244,22 @@ export async function appendOutboundTrackerLabelPhoto(input: {
   return { ...entry, labelPhotos };
 }
 
-export async function deleteOutboundTrackerEntry(id: string): Promise<boolean> {
-  const db = getAdminDb();
-  const ref = db.collection(OUTBOUND_TRACKING_COLLECTION).doc(id);
+export async function deleteOutboundTrackerEntry(
+  id: string,
+  organizationId?: string | null
+): Promise<boolean> {
+  const ref = outboundTrackerCol(organizationId).doc(id);
   const snap = await ref.get();
   if (!snap.exists) return false;
   await ref.delete();
   return true;
 }
 
-export async function refreshOpenOutboundTrackerEntries(limit = 1000): Promise<number> {
-  const db = getAdminDb();
-  const snap = await db
-    .collection(OUTBOUND_TRACKING_COLLECTION)
+export async function refreshOpenOutboundTrackerEntries(
+  limit = 1000,
+  organizationId?: string | null
+): Promise<number> {
+  const snap = await outboundTrackerCol(organizationId)
     .where("isClosed", "==", false)
     .limit(limit)
     .get();
@@ -251,7 +269,7 @@ export async function refreshOpenOutboundTrackerEntries(limit = 1000): Promise<n
     const entry = entryFromFirestore(doc.id, doc.data());
     if (!isOutboundTrackingStale(entry) && entry.lastCheckedAt) continue;
     const updated = await refreshOneEntry(entry);
-    await persistEntry(updated);
+    await persistEntry(updated, organizationId);
     count += 1;
   }
   return count;
@@ -296,7 +314,7 @@ export async function collectAndMarkOutboundDigestItems(): Promise<{
         addedAt: entry.addedAt,
       });
       patch = {
-        ...patch,
+        ...(patch || {}),
         firstChangeNotifiedAt: trackingNow(),
         pendingFirstChangeDigest: false,
         pendingFirstChangeFromLabel: null,
@@ -327,7 +345,7 @@ export async function collectAndMarkOutboundDigestItems(): Promise<{
         statusLabel: entry.lastStatusLabel || entry.baselineStatusLabel || "Unknown",
         addedAt: entry.addedAt,
       });
-      patch = { ...patch, staleNotifiedAt: trackingNow() };
+      patch = { ...(patch || {}), staleNotifiedAt: trackingNow() };
     }
 
     if (patch) {

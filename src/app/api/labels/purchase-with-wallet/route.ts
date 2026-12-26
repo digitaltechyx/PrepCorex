@@ -114,7 +114,11 @@ export async function POST(request: NextRequest) {
     }
 
     await ensureLabelBillingPeriodRolled(adminDb(), userId);
-    await assertClientBuyLabelPurchaseAllowed({ clientUserId: userId, additionalCount: 1 });
+    await assertClientBuyLabelPurchaseAllowed({
+      clientUserId: userId,
+      additionalCount: 1,
+      additionalAmountCents: amount,
+    });
 
     const docRef = await adminDb().collection(`users/${userId}/labelPurchases`).add({
       userId,

@@ -237,7 +237,7 @@ export async function submitInboundBatch(input: {
       ok?: boolean;
     };
     if (!limitRes.ok || limitData.ok === false) {
-      throw new Error(limitData.error || "Inbound limit reached. Contact admin.");
+      throw new Error(limitData.error || "Inbound limit reached. Contact the sales team.");
     }
   }
 

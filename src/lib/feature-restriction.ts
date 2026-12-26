@@ -1,4 +1,5 @@
 import type { UserFeature, UserProfile } from "@/types";
+import { isWhiteLabelOrganizationId } from "@/lib/organization-constants";
 import {
   expandImpliedPackFeatures,
   isFeatureAllowedByUserPack,
@@ -9,6 +10,18 @@ import { INTEGRATION_PLATFORMS } from "@/lib/integration-permissions";
 export const FEATURE_RESTRICTED_TITLE = "Restricted";
 export const FEATURE_RESTRICTED_DESCRIPTION =
   "Please contact admin to unlock this feature for your account.";
+
+export function featureRestrictedDescription(organizationId?: string | null): string {
+  return isWhiteLabelOrganizationId(organizationId)
+    ? "Please contact the sales team to unlock this feature for your account."
+    : FEATURE_RESTRICTED_DESCRIPTION;
+}
+
+export function whiteLabelTeamAccessDescription(organizationId?: string | null): string {
+  return isWhiteLabelOrganizationId(organizationId)
+    ? "Ask the sales team to enable Team access for this account."
+    : "Ask PrepCorex admin to enable Team access for this account.";
+}
 
 /**
  * Live Super Admin pack for a white-label org (from /api/organization/current).

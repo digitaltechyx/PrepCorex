@@ -315,9 +315,9 @@ export function PartnerSetupWizard({
                 <CardHeader>
                   <CardTitle>Publish your legal documents</CardTitle>
                   <CardDescription>
-                    Clients accept <strong>your</strong> Terms of Service, Privacy Policy, and Master Service
-                    Agreement — not PrepCorex&apos;s. Upload a PDF or write them in the editor. All three are
-                    required.
+                    Your clients will accept your company’s Terms of Service, Privacy Policy, and Master
+                    Service Agreement. Add each document by uploading a PDF or writing it in the editor.
+                    Setup cannot continue until all three are published.
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-6">

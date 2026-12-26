@@ -22,7 +22,8 @@ import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { auth, db } from "@/lib/firebase";
 import { Loader2, UserPlus, Shield, Zap, MapPin, Users, Package } from "lucide-react";
-import { getDefaultFeaturesForRole } from "@/lib/permissions";
+import { getDefaultFeaturesForRole, isPartnerOrganizationOperator } from "@/lib/permissions";
+import { useAuth } from "@/hooks/use-auth";
 import { formatUserDisplayName } from "@/lib/format-user-display";
 import { DEFAULT_PRICING_PROFILE_ID } from "@/lib/pricing-profiles";
 import { buildUserUniqueFieldKeys } from "@/lib/user-unique-fields";
@@ -82,6 +83,7 @@ type LocationDoc = { id: string; name?: string; active?: boolean };
 
 export function CreateUserForm({ onSuccess, onCancel }: CreateUserFormProps) {
   const { toast } = useToast();
+  const { userProfile } = useAuth();
   const [isLoading, setIsLoading] = useState(false);
   const [subAdminManagedLocationIds, setSubAdminManagedLocationIds] = useState<string[]>([]);
   const [subAdminAssignedUserIds, setSubAdminAssignedUserIds] = useState<string[]>([]);
@@ -141,6 +143,21 @@ export function CreateUserForm({ onSuccess, onCancel }: CreateUserFormProps) {
     setIsLoading(true);
     try {
       const isOps = values.role === "warehouse_operator";
+      if (
+        values.role === "user" &&
+        isPartnerOrganizationOperator(userProfile) &&
+        auth.currentUser
+      ) {
+        const token = await auth.currentUser.getIdToken();
+        const seatRes = await fetch("/api/organization/client-seats", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const seatData = await seatRes.json().catch(() => ({}));
+        if (!seatRes.ok || seatData.ok === false) {
+          throw new Error(seatData.error || "Contact the sales team.");
+        }
+      }
       if (!isOps) {
         const uniqueCheck = await checkUserFieldsUniqueClient({
           companyName: values.companyName,
@@ -219,6 +236,19 @@ export function CreateUserForm({ onSuccess, onCancel }: CreateUserFormProps) {
       const defaultWarehouseId = await findDefaultWarehouseLocationId();
       if (defaultWarehouseId && values.role === "user") {
         profileData.locations = [defaultWarehouseId];
+      }
+      if (values.role === "user" && isPartnerOrganizationOperator(userProfile)) {
+        const orgId = String(userProfile?.organizationId || "").trim();
+        if (orgId) {
+          profileData.organizationId = orgId;
+          profileData.organizationRole = "org_client";
+          if (Array.isArray(userProfile?.organizationAllowedFeatures)) {
+            profileData.organizationAllowedFeatures = userProfile.organizationAllowedFeatures;
+          }
+          if (typeof userProfile?.organizationWarehouseOpsEnabled === "boolean") {
+            profileData.organizationWarehouseOpsEnabled = userProfile.organizationWarehouseOpsEnabled;
+          }
+        }
       }
       await setDoc(doc(db, "users", userCredential.user.uid), profileData);
 

@@ -75,6 +75,7 @@ export async function POST(request: NextRequest) {
       await assertClientBuyLabelPurchaseAllowed({
         clientUserId: uid,
         additionalCount: items.length,
+        additionalAmountCents: totalAmount,
       });
       await assertCanSpendLabelBilling(adminDb(), {
         userId: uid,

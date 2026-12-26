@@ -62,7 +62,11 @@ export async function POST(request: NextRequest) {
     }
 
     try {
-      await assertClientBuyLabelPurchaseAllowed({ clientUserId: uid, additionalCount: 1 });
+      await assertClientBuyLabelPurchaseAllowed({
+        clientUserId: uid,
+        additionalCount: 1,
+        additionalAmountCents: Math.round(Number(amount)),
+      });
       await assertCanSpendLabelBilling(adminDb(), {
         userId: uid,
         amountCents: Math.round(Number(amount)),

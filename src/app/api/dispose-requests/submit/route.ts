@@ -3,6 +3,7 @@ import { adminDb, adminFieldValue } from "@/lib/firebase-admin";
 import { assertCanManageClientUser } from "@/lib/partner-client-auth";
 import { isIntegrationInventorySource } from "@/lib/integration-inventory-sources";
 import { MASTER_ORGANIZATION_ID } from "@/lib/organization-constants";
+import { assertClientDisposeAllowed, UsageLimitError } from "@/lib/org-usage-limits-server";
 
 export const dynamic = "force-dynamic";
 
@@ -35,6 +36,15 @@ export async function POST(request: NextRequest) {
     const auth = await assertCanManageClientUser(request, userId);
     if (!auth.ok) {
       return NextResponse.json({ error: auth.error }, { status: auth.status });
+    }
+
+    try {
+      await assertClientDisposeAllowed({ clientUserId: userId, additionalCount: 1 });
+    } catch (e) {
+      if (e instanceof UsageLimitError) {
+        return NextResponse.json({ error: e.message }, { status: e.status });
+      }
+      throw e;
     }
 
     const userRef = adminDb().collection("users").doc(userId);

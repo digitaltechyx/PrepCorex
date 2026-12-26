@@ -153,6 +153,9 @@ export function getPartnerOperatorFeaturesForPack(
   if (allowed.has("lexi_assistant")) out.add("lexi_assistant");
   if (allowed.has("team_access")) out.add("team_access");
   if (allowed.has("affiliate_dashboard")) out.add("affiliate_dashboard");
+  if (allowed.has("manage_affiliate")) out.add("manage_affiliate");
+  if (allowed.has("manage_inbound_tracker")) out.add("manage_inbound_tracker");
+  if (allowed.has("manage_outbound_tracker")) out.add("manage_outbound_tracker");
 
   // Warehouse Ops floor features must land on partner `features` (role=user checks the array).
   if (pack?.warehouseOpsEnabled !== false) {

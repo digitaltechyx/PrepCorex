@@ -2,6 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { adminDb, adminFieldValue } from "@/lib/firebase-admin";
 import { assertCanManageClientUser } from "@/lib/partner-client-auth";
 import { MASTER_ORGANIZATION_ID } from "@/lib/organization-constants";
+import {
+  assertClientProductReturnAllowed,
+  UsageLimitError,
+} from "@/lib/org-usage-limits-server";
 
 export const dynamic = "force-dynamic";
 
@@ -24,6 +28,28 @@ export async function POST(request: NextRequest) {
     const auth = await assertCanManageClientUser(request, userId);
     if (!auth.ok) {
       return NextResponse.json({ error: auth.error }, { status: auth.status });
+    }
+
+    try {
+      await assertClientProductReturnAllowed({
+        clientUserId: userId,
+        additionalCount: 1,
+        returnType: String(payload.type || payload.returnType || ""),
+        lines: [
+          {
+            inventoryType: "product",
+            productSubType: String(payload.type || "") === "new" ? "new" : "restock",
+            productId: String(payload.productId || ""),
+            sku: String(payload.sku || payload.newProductSku || ""),
+            productName: String(payload.productName || payload.newProductName || ""),
+          },
+        ],
+      });
+    } catch (e) {
+      if (e instanceof UsageLimitError) {
+        return NextResponse.json({ error: e.message }, { status: e.status });
+      }
+      throw e;
     }
 
     const FieldValue = adminFieldValue();

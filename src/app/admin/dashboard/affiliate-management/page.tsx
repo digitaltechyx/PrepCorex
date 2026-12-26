@@ -5,22 +5,16 @@ import { useRouter } from "next/navigation";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Handshake, Loader2 } from "lucide-react";
 import { AffiliateManagementDashboard } from "@/components/admin/affiliate-management-dashboard";
-import { useCollection } from "@/hooks/use-collection";
+import { useManagedUsers } from "@/hooks/use-managed-users";
 import { useAuth } from "@/hooks/use-auth";
-import type { UserProfile } from "@/types";
-import {
-  hasFeature,
-  hasRole,
-  isPartnerOrganizationOperator,
-} from "@/lib/permissions";
+import { hasRole, isPartnerOrganizationOperator } from "@/lib/permissions";
 
 export default function AdminAffiliateManagementPage() {
   const { userProfile, loading } = useAuth();
   const router = useRouter();
-  const { data: users, loading: usersLoading } = useCollection<UserProfile>("users");
-  const isFullAdmin = hasRole(userProfile, "admin");
-  const isPartnerAdmin =
-    isPartnerOrganizationOperator(userProfile) && hasFeature(userProfile, "manage_users");
+  const { managedUsers: users, loading: usersLoading } = useManagedUsers();
+  const isFullAdmin = hasRole(userProfile, "admin") && !isPartnerOrganizationOperator(userProfile);
+  const isPartnerAdmin = isPartnerOrganizationOperator(userProfile);
   const canAccess = isFullAdmin || isPartnerAdmin;
 
   const scopedUsers = useMemo(() => {

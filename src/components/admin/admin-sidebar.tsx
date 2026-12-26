@@ -67,6 +67,7 @@ import {
   isPlatformStaff,
 } from "@/lib/permissions";
 import { hasWarehouseOpsAccess } from "@/lib/warehouse-ops-permissions";
+import { isWhiteLabelOrganizationId } from "@/lib/organization-constants";
 import { isFeatureInPartnerOrgPack } from "@/lib/feature-restriction";
 import { brandLogoSrc } from "@/components/logo";
 import { useOrganization } from "@/hooks/use-organization";
@@ -323,16 +324,14 @@ export function AdminSidebar() {
       url: "/admin/dashboard/inbound-tracker",
       icon: ArrowDownToLine,
       color: "text-sky-600",
-      requiredFeature: "manage_inventory_admin" as const,
-      platformStaffOnly: true as const,
+      requiredFeaturesAnyOf: ["manage_inbound_tracker", "manage_inventory_admin"] as const,
     },
     {
       title: "Outbound Tracker",
       url: "/admin/dashboard/outbound-tracker",
       icon: PackageSearch,
       color: "text-orange-600",
-      requiredFeature: "manage_inventory_admin" as const,
-      platformStaffOnly: true as const,
+      requiredFeaturesAnyOf: ["manage_outbound_tracker", "manage_inventory_admin"] as const,
     },
     {
       title: "Public trackers PIN",
@@ -432,8 +431,7 @@ export function AdminSidebar() {
       icon: Handshake,
       color: "text-purple-600",
       badge: pendingCommissionAgentsCount > 0 ? pendingCommissionAgentsCount : null,
-      requiredFeature: "manage_users" as const,
-      platformStaffOnly: true as const,
+      requiredFeaturesAnyOf: ["manage_affiliate", "manage_users"] as const,
     },
     {
       title: "Reports",
@@ -448,7 +446,6 @@ export function AdminSidebar() {
       icon: ShieldCheck,
       color: "text-slate-700",
       requiredFeature: "admin_dashboard" as const,
-      adminOnly: true,
     },
     {
       title: "Organizations",
@@ -565,13 +562,21 @@ export function AdminSidebar() {
         if (isPartnerOp && !isPlatformStaff(userProfile)) return true;
         return isPlatformStaff(userProfile) || hasWarehouseOpsAccess(userProfile);
       }
-      // Not part of white-label: trackers, affiliate management, quotes stay PrepCorex-only.
+      // Quotes, training videos, and tracker PIN stay PrepCorex-only.
       const platformStaffOnly = (item as { platformStaffOnly?: boolean }).platformStaffOnly;
       if (platformStaffOnly && isPartnerOp && !isPlatformStaff(userProfile)) return false;
 
       const adminOnly = (item as { adminOnly?: boolean }).adminOnly;
       // Platform-only surfaces stay on PrepCorex staff (not partner operators).
       if (adminOnly) return hasRole(userProfile, "admin");
+
+      if (
+        isPartnerOp &&
+        !isPlatformStaff(userProfile) &&
+        item.url === "/admin/dashboard/roles-permissions"
+      ) {
+        return true;
+      }
 
       const partnerOnly = (item as { partnerOnly?: boolean }).partnerOnly;
       // Partner owners/admins/staff always see Organization settings (SMTP, branding, Stripe).
@@ -611,7 +616,15 @@ export function AdminSidebar() {
       }
       const anyOf = (item as { requiredFeaturesAnyOf?: readonly UserFeature[] }).requiredFeaturesAnyOf;
       let allowed = true;
-      if (anyOf?.length) {
+      if (item.url === "/admin/dashboard/inbound-tracker") {
+        allowed = partnerPackAllows("manage_inbound_tracker");
+      } else if (item.url === "/admin/dashboard/outbound-tracker") {
+        allowed = partnerPackAllows("manage_outbound_tracker");
+      } else if (item.url === "/admin/dashboard/affiliate-management") {
+        allowed = partnerPackAllows("manage_affiliate");
+      } else if (item.url === "/admin/dashboard/roles-permissions") {
+        allowed = true;
+      } else if (anyOf?.length) {
         allowed = anyOf.some((f) => partnerPackAllows(f));
       } else if ((item as { requiredFeature?: UserFeature }).requiredFeature) {
         allowed = partnerPackAllows(
@@ -1675,7 +1688,10 @@ export function AdminSidebar() {
                   No Admin Features Granted
                 </p>
                 <p className="text-xs text-amber-700 dark:text-amber-300">
-                  You have sub_admin role but no admin features have been granted. Please contact an administrator to grant you access to admin features.
+                  You have sub_admin role but no admin features have been granted.{" "}
+                  {isWhiteLabelOrganizationId(userProfile?.organizationId)
+                    ? "Please contact the sales team to grant you access to admin features."
+                    : "Please contact an administrator to grant you access to admin features."}
                 </p>
               </div>
             ) : null}

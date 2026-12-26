@@ -84,9 +84,35 @@ export default function RegisterPage() {
     isMaster,
   } = useOrganization();
   const [isLoading, setIsLoading] = useState(false);
+  const [seatBlocked, setSeatBlocked] = useState(false);
+  const [seatBlockMessage, setSeatBlockMessage] = useState("Contact the sales team.");
   const [documentVersions, setDocumentVersions] = useState<
     Partial<Record<PlatformDocumentSlug, number>>
   >({});
+
+  useEffect(() => {
+    if (!organization || organization.isMaster) {
+      setSeatBlocked(false);
+      return;
+    }
+    let cancelled = false;
+    void fetch("/api/organization/client-seats", { cache: "no-store" })
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!cancelled) {
+          setSeatBlocked(!res.ok || data.allowed === false);
+          if (typeof data.error === "string" && data.error.trim()) {
+            setSeatBlockMessage(data.error);
+          }
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setSeatBlocked(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [organization]);
 
   useEffect(() => {
     let cancelled = false;
@@ -135,6 +161,13 @@ export default function RegisterPage() {
     }
     setIsLoading(true);
     try {
+      if (!organization.isMaster) {
+        const seatGate = await fetch("/api/organization/client-seats", { cache: "no-store" });
+        const seatData = await seatGate.json().catch(() => ({}));
+        if (!seatGate.ok || seatData.allowed === false) {
+          throw new Error(seatData.error || "Contact the sales team.");
+        }
+      }
       let referredByAgentId: string | null = null;
 
       if (values.referralCode && values.referralCode.trim() !== "") {
@@ -386,6 +419,11 @@ export default function RegisterPage() {
                 : `Register your company to access the ${appName} client portal`}
             </p>
           </div>
+          {seatBlocked ? (
+            <p className="rounded-lg border bg-background/80 p-4 text-center text-sm text-muted-foreground">
+              {seatBlockMessage}
+            </p>
+          ) : (
           <Form {...form}>
             <form onSubmit={form.handleSubmit(onSubmit)} className="grid gap-4">
               <FormField
@@ -530,6 +568,7 @@ export default function RegisterPage() {
               </Button>
             </form>
           </Form>
+          )}
           <div className="mt-4 text-center text-sm">
             Already have an account?{" "}
             <Link href="/login" className="underline text-primary">

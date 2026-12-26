@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
 import { hasRole } from "@/lib/permissions";
+import { isWhiteLabelOrganizationId } from "@/lib/organization-constants";
 import { useCollectionGroup } from "@/hooks/use-collection";
 import { useManagedUsers } from "@/hooks/use-managed-users";
 import { doc, updateDoc, Timestamp } from "firebase/firestore";
@@ -438,7 +439,9 @@ export default function DocumentRequestsPage() {
       if (error.code) {
         switch (error.code) {
           case 'storage/unauthorized':
-            errorMessage = "You don't have permission to upload files. Please contact an administrator.";
+            errorMessage = isWhiteLabelOrganizationId(userProfile?.organizationId)
+              ? "You don't have permission to upload files. Please contact the sales team."
+              : "You don't have permission to upload files. Please contact an administrator.";
             break;
           case 'storage/canceled':
             errorMessage = "Upload was canceled. Please try again.";
@@ -447,7 +450,9 @@ export default function DocumentRequestsPage() {
             errorMessage = "An unknown error occurred during upload. Please try again.";
             break;
           case 'storage/quota-exceeded':
-            errorMessage = "Storage quota exceeded. Please contact an administrator.";
+            errorMessage = isWhiteLabelOrganizationId(userProfile?.organizationId)
+              ? "Storage quota exceeded. Please contact the sales team."
+              : "Storage quota exceeded. Please contact an administrator.";
             break;
           case 'storage/unauthenticated':
             errorMessage = "Please log in to upload documents.";

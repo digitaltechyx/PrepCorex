@@ -42,8 +42,9 @@ import {
   type IntegrationPlatformId,
 } from "@/lib/integration-permissions";
 import { isFeatureAllowedByUserPack } from "@/lib/organization-feature-pack";
+import { isWhiteLabelOrganizationId } from "@/lib/organization-constants";
 import {
-  FEATURE_RESTRICTED_DESCRIPTION,
+  featureRestrictedDescription,
   FEATURE_RESTRICTED_TITLE,
 } from "@/lib/feature-restriction";
 
@@ -447,7 +448,7 @@ export default function IntegrationsPage() {
     toast({
       variant: "destructive",
       title: FEATURE_RESTRICTED_TITLE,
-      description: FEATURE_RESTRICTED_DESCRIPTION,
+      description: featureRestrictedDescription(userProfile?.organizationId),
     });
   };
 
@@ -1121,8 +1122,11 @@ export default function IntegrationsPage() {
             <Plug className="h-10 w-10 text-muted-foreground/50" />
             <p className="font-medium">No integrations enabled</p>
             <p className="max-w-md text-sm text-muted-foreground">
-              Your account does not have access to any integration platforms yet. Contact your admin to
-              enable Shopify, TikTok, or other channels.
+              Your account does not have access to any integration platforms yet.{" "}
+              {isWhiteLabelOrganizationId(userProfile?.organizationId)
+                ? "Contact the sales team"
+                : "Contact your admin"}{" "}
+              to enable Shopify, TikTok, or other channels.
             </p>
           </CardContent>
         </Card>

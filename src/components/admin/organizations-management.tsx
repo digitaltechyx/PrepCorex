@@ -25,6 +25,7 @@ import type {
   OrganizationModel,
   OrganizationStatus,
   OrganizationUsageLimits,
+  UsageLimitPeriod,
   UserFeature,
 } from "@/types";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -77,11 +78,57 @@ import {
   OrganizationSetupWizard,
   type OrganizationSetupPrefill,
 } from "@/components/admin/organization-setup-wizard";
+import { defaultPartnerUsageLimits } from "@/lib/org-usage-limits";
 
 function statusBadge(status: OrganizationStatus) {
   if (status === "active") return "bg-emerald-100 text-emerald-900 border-emerald-200";
   if (status === "suspended") return "bg-red-100 text-red-900 border-red-200";
   return "bg-amber-100 text-amber-900 border-amber-200";
+}
+
+function PeriodLimitFields({
+  id,
+  label,
+  value,
+  period,
+  onValue,
+  onPeriod,
+  hint,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  period: UsageLimitPeriod;
+  onValue: (value: string) => void;
+  onPeriod: (value: UsageLimitPeriod) => void;
+  hint?: string;
+}) {
+  return (
+    <div className="space-y-2">
+      <Label htmlFor={id}>{label}</Label>
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <Input
+          id={id}
+          type="number"
+          min={0}
+          value={value}
+          disabled={period === "unlimited"}
+          onChange={(e) => onValue(e.target.value)}
+        />
+        <Select value={period} onValueChange={(v) => onPeriod(v as UsageLimitPeriod)}>
+          <SelectTrigger>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="monthly">Per month</SelectItem>
+            <SelectItem value="lifetime">Lifetime</SelectItem>
+            <SelectItem value="unlimited">Unlimited</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+      {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
+    </div>
+  );
 }
 
 export function OrganizationsManagement({
@@ -125,12 +172,24 @@ export function OrganizationsManagement({
   const [packOpsEnabled, setPackOpsEnabled] = useState(false);
 
   const [limitsOrg, setLimitsOrg] = useState<Organization | null>(null);
-  const [limitMaxClients, setLimitMaxClients] = useState("");
-  const [limitInbounds, setLimitInbounds] = useState("");
-  const [limitOutbounds, setLimitOutbounds] = useState("");
-  const [limitProductSkus, setLimitProductSkus] = useState("");
-  const [limitBuyLabels, setLimitBuyLabels] = useState("");
-  const [limitStoreConnections, setLimitStoreConnections] = useState("");
+  const [limitMaxClients, setLimitMaxClients] = useState("0");
+  const [limitInbounds, setLimitInbounds] = useState("10");
+  const [limitInboundPeriod, setLimitInboundPeriod] = useState<UsageLimitPeriod>("monthly");
+  const [limitOutbounds, setLimitOutbounds] = useState("10");
+  const [limitOutboundPeriod, setLimitOutboundPeriod] = useState<UsageLimitPeriod>("monthly");
+  const [limitProductSkus, setLimitProductSkus] = useState("5");
+  const [limitDispose, setLimitDispose] = useState("10");
+  const [limitDisposePeriod, setLimitDisposePeriod] = useState<UsageLimitPeriod>("monthly");
+  const [limitQuarantine, setLimitQuarantine] = useState("10");
+  const [limitQuarantinePeriod, setLimitQuarantinePeriod] = useState<UsageLimitPeriod>("monthly");
+  const [limitReturns, setLimitReturns] = useState("10");
+  const [limitReturnsPeriod, setLimitReturnsPeriod] = useState<UsageLimitPeriod>("monthly");
+  const [limitBuyLabelsSpend, setLimitBuyLabelsSpend] = useState("");
+  const [limitBuyLabelsMarkup, setLimitBuyLabelsMarkup] = useState("");
+  const [limitStoreConnections, setLimitStoreConnections] = useState("1");
+  const [limitInboundTracker, setLimitInboundTracker] = useState("10");
+  const [limitOutboundTracker, setLimitOutboundTracker] = useState("10");
+  const [limitAffiliates, setLimitAffiliates] = useState("0");
 
   const [connectorsOrg, setConnectorsOrg] = useState<Organization | null>(null);
   const [smtpEnabled, setSmtpEnabled] = useState(false);
@@ -392,38 +451,34 @@ export function OrganizationsManagement({
     }
   }
 
+  function limitField(value: number | null | undefined, fallback: string): string {
+    return value != null && value >= 0 ? String(value) : fallback;
+  }
+
   function openLimitsEditor(org: Organization) {
-    const limits = org.usageLimits || null;
-    setLimitMaxClients(
-      limits?.maxClientUsers != null && limits.maxClientUsers >= 0
-        ? String(limits.maxClientUsers)
-        : ""
+    const limits = org.usageLimits || defaultPartnerUsageLimits();
+    setLimitMaxClients(limitField(limits.maxClientUsers, "0"));
+    setLimitInbounds(limitField(limits.maxInboundsPerUser, "10"));
+    setLimitInboundPeriod(limits.inboundLimitPeriod || "monthly");
+    setLimitOutbounds(limitField(limits.maxOutboundsPerUser, "10"));
+    setLimitOutboundPeriod(limits.outboundLimitPeriod || "monthly");
+    setLimitProductSkus(limitField(limits.maxProductSkusPerUser, "5"));
+    setLimitDispose(limitField(limits.maxDisposePerUser, "10"));
+    setLimitDisposePeriod(limits.disposeLimitPeriod || "monthly");
+    setLimitQuarantine(limitField(limits.maxQuarantinePerUser, "10"));
+    setLimitQuarantinePeriod(limits.quarantineLimitPeriod || "monthly");
+    setLimitReturns(limitField(limits.maxProductReturnsPerUser, "10"));
+    setLimitReturnsPeriod(limits.productReturnsLimitPeriod || "monthly");
+    setLimitBuyLabelsSpend(
+      limits.maxBuyLabelsSpendDollars != null ? String(limits.maxBuyLabelsSpendDollars) : ""
     );
-    setLimitInbounds(
-      limits?.maxInboundsPerUserPerMonth != null && limits.maxInboundsPerUserPerMonth >= 0
-        ? String(limits.maxInboundsPerUserPerMonth)
-        : ""
+    setLimitBuyLabelsMarkup(
+      limits.buyLabelsMarkupDollars != null ? String(limits.buyLabelsMarkupDollars) : ""
     );
-    setLimitOutbounds(
-      limits?.maxOutboundsPerUserPerMonth != null && limits.maxOutboundsPerUserPerMonth >= 0
-        ? String(limits.maxOutboundsPerUserPerMonth)
-        : ""
-    );
-    setLimitProductSkus(
-      limits?.maxProductSkusPerUser != null && limits.maxProductSkusPerUser >= 0
-        ? String(limits.maxProductSkusPerUser)
-        : ""
-    );
-    setLimitBuyLabels(
-      limits?.maxBuyLabelsPerUserPerMonth != null && limits.maxBuyLabelsPerUserPerMonth >= 0
-        ? String(limits.maxBuyLabelsPerUserPerMonth)
-        : ""
-    );
-    setLimitStoreConnections(
-      limits?.maxStoreConnectionsPerUser != null && limits.maxStoreConnectionsPerUser >= 0
-        ? String(limits.maxStoreConnectionsPerUser)
-        : ""
-    );
+    setLimitStoreConnections(limitField(limits.maxStoreConnectionsPerUser, "1"));
+    setLimitInboundTracker(limitField(limits.maxInboundTrackerEntries, "10"));
+    setLimitOutboundTracker(limitField(limits.maxOutboundTrackerEntries, "10"));
+    setLimitAffiliates(limitField(limits.maxAffiliates, "0"));
     setLimitsOrg(org);
   }
 
@@ -440,17 +495,33 @@ export function OrganizationsManagement({
     try {
       const usageLimits: OrganizationUsageLimits = {
         maxClientUsers: limitMaxClients.trim() === "" ? null : Number(limitMaxClients),
-        maxInboundsPerUserPerMonth: limitInbounds.trim() === "" ? null : Number(limitInbounds),
-        maxOutboundsPerUserPerMonth: limitOutbounds.trim() === "" ? null : Number(limitOutbounds),
+        maxInboundsPerUser: limitInbounds.trim() === "" ? null : Number(limitInbounds),
+        inboundLimitPeriod: limitInboundPeriod,
+        maxOutboundsPerUser: limitOutbounds.trim() === "" ? null : Number(limitOutbounds),
+        outboundLimitPeriod: limitOutboundPeriod,
         maxProductSkusPerUser: limitProductSkus.trim() === "" ? null : Number(limitProductSkus),
-        maxBuyLabelsPerUserPerMonth: limitBuyLabels.trim() === "" ? null : Number(limitBuyLabels),
+        maxDisposePerUser: limitDispose.trim() === "" ? null : Number(limitDispose),
+        disposeLimitPeriod: limitDisposePeriod,
+        maxQuarantinePerUser: limitQuarantine.trim() === "" ? null : Number(limitQuarantine),
+        quarantineLimitPeriod: limitQuarantinePeriod,
+        maxProductReturnsPerUser: limitReturns.trim() === "" ? null : Number(limitReturns),
+        productReturnsLimitPeriod: limitReturnsPeriod,
+        maxBuyLabelsSpendDollars:
+          limitBuyLabelsSpend.trim() === "" ? null : Number(limitBuyLabelsSpend),
+        buyLabelsMarkupDollars:
+          limitBuyLabelsMarkup.trim() === "" ? null : Number(limitBuyLabelsMarkup),
         maxStoreConnectionsPerUser:
           limitStoreConnections.trim() === "" ? null : Number(limitStoreConnections),
+        maxInboundTrackerEntries:
+          limitInboundTracker.trim() === "" ? null : Number(limitInboundTracker),
+        maxOutboundTrackerEntries:
+          limitOutboundTracker.trim() === "" ? null : Number(limitOutboundTracker),
+        maxAffiliates: limitAffiliates.trim() === "" ? null : Number(limitAffiliates),
       };
       await updateOrganization(limitsOrg.id, { usageLimits });
       toast({
         title: "Usage limits saved",
-        description: `Limits updated for ${limitsOrg.name}. Empty fields mean unlimited.`,
+        description: `Limits updated for ${limitsOrg.name}. Choose Unlimited on a period to remove that cap.`,
       });
       setLimitsOrg(null);
       await reload();
@@ -1364,13 +1435,13 @@ export function OrganizationsManagement({
           if (!open) setLimitsOrg(null);
         }}
       >
-        <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
+        <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Usage limits — {limitsOrg?.name}</DialogTitle>
             <DialogDescription>
-              Super Admin caps for this white-label partner’s end clients. Leave a field empty for
-              unlimited. Monthly caps reset on the 1st. Product and store caps stay in place until
-              you change them.
+              Default caps for this white-label partner’s end clients. Super Admin can change them
+              later. Monthly caps reset on the 1st. Buy Labels spend defaults to $100. Clear that
+              field to make Buy Labels unlimited. Markup stays optional.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-1">
@@ -1380,62 +1451,97 @@ export function OrganizationsManagement({
                 id="limit-max-clients"
                 type="number"
                 min={0}
-                placeholder="Unlimited"
                 value={limitMaxClients}
                 onChange={(e) => setLimitMaxClients(e.target.value)}
               />
               <p className="text-xs text-muted-foreground">
-                End clients only (partner owners/admins/staff not counted).
+                Default 0. End clients only. Partner owners, admins, and staff are not counted.
               </p>
             </div>
+            <PeriodLimitFields
+              id="limit-inbounds"
+              label="Max inbound per user"
+              value={limitInbounds}
+              period={limitInboundPeriod}
+              onValue={setLimitInbounds}
+              onPeriod={setLimitInboundPeriod}
+              hint="All inbound types."
+            />
+            <PeriodLimitFields
+              id="limit-outbounds"
+              label="Max outbound per user"
+              value={limitOutbounds}
+              period={limitOutboundPeriod}
+              onValue={setLimitOutbounds}
+              onPeriod={setLimitOutboundPeriod}
+            />
             <div className="space-y-2">
-              <Label htmlFor="limit-inbounds">Max inbounds per user / month</Label>
-              <Input
-                id="limit-inbounds"
-                type="number"
-                min={0}
-                placeholder="Unlimited"
-                value={limitInbounds}
-                onChange={(e) => setLimitInbounds(e.target.value)}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="limit-outbounds">Max outbounds per user / month</Label>
-              <Input
-                id="limit-outbounds"
-                type="number"
-                min={0}
-                placeholder="Unlimited"
-                value={limitOutbounds}
-                onChange={(e) => setLimitOutbounds(e.target.value)}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="limit-product-skus">Max product SKUs per user</Label>
+              <Label htmlFor="limit-product-skus">Max SKUs in stock per user</Label>
               <Input
                 id="limit-product-skus"
                 type="number"
                 min={0}
-                placeholder="Unlimited"
                 value={limitProductSkus}
                 onChange={(e) => setLimitProductSkus(e.target.value)}
               />
               <p className="text-xs text-muted-foreground">
-                After this many products, the client can restock existing SKUs only.
+                Default 5. Deleting a SKU frees a slot. A new-product return also needs a free SKU slot.
+              </p>
+            </div>
+            <PeriodLimitFields
+              id="limit-dispose"
+              label="Max dispose per user"
+              value={limitDispose}
+              period={limitDisposePeriod}
+              onValue={setLimitDispose}
+              onPeriod={setLimitDisposePeriod}
+            />
+            <PeriodLimitFields
+              id="limit-quarantine"
+              label="Max quarantine per user"
+              value={limitQuarantine}
+              period={limitQuarantinePeriod}
+              onValue={setLimitQuarantine}
+              onPeriod={setLimitQuarantinePeriod}
+            />
+            <PeriodLimitFields
+              id="limit-returns"
+              label="Max product returns per user"
+              value={limitReturns}
+              period={limitReturnsPeriod}
+              onValue={setLimitReturns}
+              onPeriod={setLimitReturnsPeriod}
+              hint="Existing-product returns use this cap. New-product returns also need a free SKU slot."
+            />
+            <div className="space-y-2">
+              <Label htmlFor="limit-buy-labels-spend">Buy Labels spend limit (USD)</Label>
+              <Input
+                id="limit-buy-labels-spend"
+                type="number"
+                min={0}
+                step="0.01"
+                placeholder="100"
+                value={limitBuyLabelsSpend}
+                onChange={(e) => setLimitBuyLabelsSpend(e.target.value)}
+              />
+              <p className="text-xs text-muted-foreground">
+                Default $100. Each client can buy labels until this amount is used. Clear the field
+                for unlimited.
               </p>
             </div>
             <div className="space-y-2">
-              <Label htmlFor="limit-buy-labels">Max Buy Labels per user / month</Label>
+              <Label htmlFor="limit-buy-labels-markup">Buy Labels markup (USD)</Label>
               <Input
-                id="limit-buy-labels"
+                id="limit-buy-labels-markup"
                 type="number"
                 min={0}
-                placeholder="Unlimited"
-                value={limitBuyLabels}
-                onChange={(e) => setLimitBuyLabels(e.target.value)}
+                step="0.01"
+                placeholder="Default markup"
+                value={limitBuyLabelsMarkup}
+                onChange={(e) => setLimitBuyLabelsMarkup(e.target.value)}
               />
               <p className="text-xs text-muted-foreground">
-                White-label clients buy labels from PrepCorex and pay PrepCorex Stripe.
+                Separate markup for this partner’s clients. Leave empty to keep the current default.
               </p>
             </div>
             <div className="space-y-2">
@@ -1444,13 +1550,46 @@ export function OrganizationsManagement({
                 id="limit-store-connections"
                 type="number"
                 min={0}
-                placeholder="Unlimited"
                 value={limitStoreConnections}
                 onChange={(e) => setLimitStoreConnections(e.target.value)}
               />
               <p className="text-xs text-muted-foreground">
-                Total connected stores and integration accounts. Reconnecting an existing store is
-                still allowed.
+                Default 1 total across assigned integrations. Four platforms and a limit of 1 means
+                one store, not one store per platform.
+              </p>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="limit-inbound-tracker">Max inbound tracker entries</Label>
+              <Input
+                id="limit-inbound-tracker"
+                type="number"
+                min={0}
+                value={limitInboundTracker}
+                onChange={(e) => setLimitInboundTracker(e.target.value)}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="limit-outbound-tracker">Max outbound tracker entries</Label>
+              <Input
+                id="limit-outbound-tracker"
+                type="number"
+                min={0}
+                value={limitOutboundTracker}
+                onChange={(e) => setLimitOutboundTracker(e.target.value)}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="limit-affiliates">Max affiliates</Label>
+              <Input
+                id="limit-affiliates"
+                type="number"
+                min={0}
+                value={limitAffiliates}
+                onChange={(e) => setLimitAffiliates(e.target.value)}
+              />
+              <p className="text-xs text-muted-foreground">
+                Default 0. Affiliate onboarding stays locked until Super Admin assigns Affiliate
+                Management and raises this limit.
               </p>
             </div>
           </div>

@@ -4,8 +4,11 @@ import { MASTER_ORGANIZATION_ID } from "@/lib/organization-constants";
 import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
 import {
   assertClientBuyLabelPurchaseAllowed,
+  assertClientDisposeAllowed,
   assertClientMonthlyUsageAllowed,
+  assertClientProductReturnAllowed,
   assertClientProductSkuAllowed,
+  assertClientQuarantineAllowed,
   assertClientStoreConnectionAllowed,
   UsageLimitError,
 } from "@/lib/org-usage-limits-server";
@@ -13,9 +16,19 @@ import type { ProductSkuLine } from "@/lib/org-usage-limits";
 
 export const dynamic = "force-dynamic";
 
+const CHECK_KINDS = new Set([
+  "inbound",
+  "outbound",
+  "buy_label",
+  "store_connection",
+  "dispose",
+  "quarantine",
+  "product_return",
+]);
+
 /**
- * Pre-flight check before client Firestore creates (inbound / outbound).
- * Body: { kind, userId?, additionalCount?, lines? }
+ * Pre-flight check before client Firestore creates (inbound / outbound / dispose / returns).
+ * Body: { kind, userId?, additionalCount?, lines?, amountCents?, returnType? }
  */
 export async function POST(request: NextRequest) {
   try {
@@ -29,16 +42,13 @@ export async function POST(request: NextRequest) {
     if (!uid) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
     const body = await request.json().catch(() => ({}));
-    const kind =
-      body.kind === "outbound" ||
-      body.kind === "inbound" ||
-      body.kind === "buy_label" ||
-      body.kind === "store_connection"
-        ? body.kind
-        : null;
+    const kind = CHECK_KINDS.has(String(body.kind || "")) ? String(body.kind) : null;
     if (!kind) {
       return NextResponse.json(
-        { error: "kind must be inbound, outbound, buy_label, or store_connection." },
+        {
+          error:
+            "kind must be inbound, outbound, buy_label, store_connection, dispose, quarantine, or product_return.",
+        },
         { status: 400 }
       );
     }
@@ -52,7 +62,6 @@ export async function POST(request: NextRequest) {
     const organizationId =
       String(target.organizationId || "").trim() || MASTER_ORGANIZATION_ID;
 
-    // Only self, or same-org partner / platform — light check (full auth on submit APIs).
     if (targetUserId !== uid) {
       const actorSnap = await adminDb().collection("users").doc(uid).get();
       const actor = actorSnap.exists ? actorSnap.data() || {} : {};
@@ -74,6 +83,7 @@ export async function POST(request: NextRequest) {
       const result = await assertClientBuyLabelPurchaseAllowed({
         clientUserId: targetUserId,
         additionalCount,
+        additionalAmountCents: Math.max(0, Math.floor(Number(body.amountCents) || 0)),
       });
       return NextResponse.json({ ok: true, ...result });
     }
@@ -86,10 +96,37 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ ok: true, ...result });
     }
 
+    if (kind === "dispose") {
+      const result = await assertClientDisposeAllowed({
+        clientUserId: targetUserId,
+        additionalCount,
+      });
+      return NextResponse.json({ ok: true, ...result });
+    }
+
+    if (kind === "quarantine") {
+      const result = await assertClientQuarantineAllowed({
+        clientUserId: targetUserId,
+        additionalCount,
+      });
+      return NextResponse.json({ ok: true, ...result });
+    }
+
+    if (kind === "product_return") {
+      const lines = Array.isArray(body.lines) ? (body.lines as ProductSkuLine[]) : [];
+      const result = await assertClientProductReturnAllowed({
+        clientUserId: targetUserId,
+        additionalCount,
+        returnType: body.returnType,
+        lines,
+      });
+      return NextResponse.json({ ok: true, ...result });
+    }
+
     const result = await assertClientMonthlyUsageAllowed({
       organizationId,
       clientUserId: targetUserId,
-      kind,
+      kind: kind === "outbound" ? "outbound" : "inbound",
       additionalCount,
     });
 

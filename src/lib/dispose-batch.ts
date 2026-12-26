@@ -9,6 +9,7 @@ import {
   type WriteBatch,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import { assertClientUsageLimit } from "@/lib/org-usage-limits-client";
 import type { DisposeBatch, DisposeBatchLine, DisposeRequest, InventoryItem } from "@/types";
 import type { DisposeBulkValidatedRow } from "@/lib/dispose-bulk-import";
 
@@ -73,6 +74,8 @@ export async function submitDisposeBatch(input: {
   if (input.lines.length === 0) {
     throw new Error("Add at least one dispose line before submitting.");
   }
+
+  await assertClientUsageLimit({ kind: "dispose", userId: input.userId, additionalCount: 1 });
 
   const batchRef = doc(collection(db, disposeBatchesPath(input.userId)));
   const batchId = batchRef.id;

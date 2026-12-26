@@ -14,6 +14,7 @@ import {
   writeBatch,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import { assertClientUsageLimit } from "@/lib/org-usage-limits-client";
 import { parseWarehouseCartonDoc, warehouseCartonDocRef } from "@/lib/warehouse-carton-firestore";
 import {
   linesToFirestorePayload,
@@ -140,6 +141,8 @@ export async function submitQuarantineRequest(input: {
   if (lotAllocations.length > 0 && qtyFromLots !== qty) {
     throw new Error("Lot quantities must add up to the request quantity.");
   }
+
+  await assertClientUsageLimit({ kind: "quarantine", userId: input.userId, additionalCount: 1 });
 
   const ref = await addDoc(collection(db, QUARANTINE_REQUESTS), {
     kind: input.kind,

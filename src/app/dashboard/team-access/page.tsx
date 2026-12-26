@@ -4,6 +4,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { ClientTeamAccessPanel } from "@/components/dashboard/client-team-access-panel";
 import { isClientDelegateProfile } from "@/lib/client-delegate";
 import { hasFeature } from "@/lib/permissions";
+import { whiteLabelTeamAccessDescription } from "@/lib/feature-restriction";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
 export default function TeamAccessPage() {
@@ -26,7 +27,9 @@ export default function TeamAccessPage() {
       <Card>
         <CardHeader>
           <CardTitle>Team access</CardTitle>
-          <CardDescription>Ask PrepCorex admin to enable Team access for this account.</CardDescription>
+          <CardDescription>
+            {whiteLabelTeamAccessDescription(userProfile?.organizationId)}
+          </CardDescription>
         </CardHeader>
         <CardContent />
       </Card>

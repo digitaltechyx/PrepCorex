@@ -144,8 +144,9 @@ export function InboundTrackerPortal({ mode = "admin" }: InboundTrackerPortalPro
 
   const isAdmin =
     hasRole(userProfile, "admin") ||
-    (isPartnerOrganizationOperator(userProfile) &&
-      hasFeature(userProfile, "manage_inventory_admin"));
+    isPartnerOrganizationOperator(userProfile) ||
+    hasFeature(userProfile, "manage_inbound_tracker") ||
+    hasFeature(userProfile, "manage_inventory_admin");
 
   const setFilter = useCallback(
     <K extends keyof InboundTrackerFilters>(key: K, value: InboundTrackerFilters[K]) => {

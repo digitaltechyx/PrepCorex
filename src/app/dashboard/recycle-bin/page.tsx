@@ -28,6 +28,7 @@ import { RotateCcw, Search, X, Calendar, Plus, Loader2, Clock, CheckCircle, XCir
 import { format } from "date-fns";
 import { useMemo, useState } from "react";
 import { canUseCsvImport } from "@/lib/csv-import-permissions";
+import { assertClientUsageLimit } from "@/lib/org-usage-limits-client";
 import { isIntegrationInventorySource } from "@/lib/integration-inventory-sources";
 
 export default function RecycleBinPage() {
@@ -194,6 +195,7 @@ export default function RecycleBinPage() {
     }
     setSubmitting(true);
     try {
+      await assertClientUsageLimit({ kind: "dispose", userId: userProfile.uid });
       const ref = collection(db, `users/${userProfile.uid}/disposeRequests`);
       await addDoc(ref, {
         productId: selectedProduct.id,

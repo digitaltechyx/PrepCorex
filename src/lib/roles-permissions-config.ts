@@ -81,8 +81,23 @@ export const ADMIN_FEATURES_CONFIG: { value: UserFeature; label: string; descrip
   },
   {
     value: "manage_users",
-    label: "Users + Affiliate Management",
-    description: "Users list, approve/edit clients, affiliate management",
+    label: "Users",
+    description: "Users list, approve/edit clients",
+  },
+  {
+    value: "manage_affiliate",
+    label: "Affiliate Management",
+    description: "Affiliate agents, onboarding, referrals, and commission tabs",
+  },
+  {
+    value: "manage_inbound_tracker",
+    label: "Inbound Tracker",
+    description: "Partner inbound parcel tracker",
+  },
+  {
+    value: "manage_outbound_tracker",
+    label: "Outbound Tracker",
+    description: "Partner outbound parcel tracker",
   },
   {
     value: "manage_notifications",

@@ -144,8 +144,9 @@ export function OutboundTrackerPortal({ mode = "admin" }: OutboundTrackerPortalP
 
   const isAdmin =
     hasRole(userProfile, "admin") ||
-    (isPartnerOrganizationOperator(userProfile) &&
-      hasFeature(userProfile, "manage_inventory_admin"));
+    isPartnerOrganizationOperator(userProfile) ||
+    hasFeature(userProfile, "manage_outbound_tracker") ||
+    hasFeature(userProfile, "manage_inventory_admin");
 
   const setFilter = useCallback(
     <K extends keyof OutboundTrackerFilters>(key: K, value: OutboundTrackerFilters[K]) => {

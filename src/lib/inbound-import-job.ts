@@ -78,7 +78,7 @@ export async function startInboundImportJob(input: StartInboundImportJobInput): 
     ok?: boolean;
   };
   if (!limitRes.ok || limitData.ok === false) {
-    throw new Error(limitData.error || "Inbound limit reached. Contact admin.");
+    throw new Error(limitData.error || "Inbound limit reached. Contact the sales team.");
   }
 
   const now = Timestamp.now();

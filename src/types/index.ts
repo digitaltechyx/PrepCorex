@@ -469,7 +469,10 @@ export type UserFeature =
   | "ops_count"
   | "ops_returns"
   | "ops_supervisor"
-  | "ops_view_expected_inbound";
+  | "ops_view_expected_inbound"
+  | "manage_inbound_tracker"
+  | "manage_outbound_tracker"
+  | "manage_affiliate";
 
 /** Membership role within a white-label organization (partner side). */
 export type OrganizationMemberRole = "org_owner" | "org_admin" | "org_staff" | "org_client";
@@ -687,23 +690,47 @@ export interface OrganizationFeaturePack {
   warehouseOpsEnabled?: boolean;
 }
 
+/** How a white-label usage cap is counted. */
+export type UsageLimitPeriod = "monthly" | "lifetime" | "unlimited";
+
 /**
  * Super Admin caps for a white-label partner’s end clients.
- * `null` / omitted / 0-or-negative treated as unlimited (except seat 0 = block new clients).
+ * Missing fields resolve to partner defaults. Period `unlimited` ignores the number.
+ * Seat / affiliate `0` blocks new accounts.
  */
 export interface OrganizationUsageLimits {
-  /** Max end-client users (role user, not partner operators). */
+  /** Max end-client users (role user, not partner operators). Default 0. */
   maxClientUsers?: number | null;
-  /** Max inbound (inventory) requests created per client user per calendar month. */
+  /** Max inbound requests per client user. Default 10. */
+  maxInboundsPerUser?: number | null;
+  inboundLimitPeriod?: UsageLimitPeriod | null;
+  /** @deprecated Use maxInboundsPerUser + inboundLimitPeriod. */
   maxInboundsPerUserPerMonth?: number | null;
-  /** Max outbound (shipment) requests created per client user per calendar month. */
+  /** Max outbound requests per client user. Default 10. */
+  maxOutboundsPerUser?: number | null;
+  outboundLimitPeriod?: UsageLimitPeriod | null;
+  /** @deprecated Use maxOutboundsPerUser + outboundLimitPeriod. */
   maxOutboundsPerUserPerMonth?: number | null;
-  /** Max distinct product SKUs a client may add. After the cap, only restock is allowed. */
+  /** Max SKUs currently in stock per client. Deleting a SKU frees a slot. Default 5. */
   maxProductSkusPerUser?: number | null;
-  /** Max Buy Labels purchases per client user per calendar month (PrepCorex Stripe). */
+  maxDisposePerUser?: number | null;
+  disposeLimitPeriod?: UsageLimitPeriod | null;
+  maxQuarantinePerUser?: number | null;
+  quarantineLimitPeriod?: UsageLimitPeriod | null;
+  maxProductReturnsPerUser?: number | null;
+  productReturnsLimitPeriod?: UsageLimitPeriod | null;
+  /** Lifetime Buy Labels spend cap in USD. Default 100. Null = unlimited. */
+  maxBuyLabelsSpendDollars?: number | null;
+  /** Partner-wide Buy Labels markup in USD. Null = existing per-client / default markup. */
+  buyLabelsMarkupDollars?: number | null;
+  /** @deprecated Monthly purchase-count cap. Dollar spend cap is the white-label control. */
   maxBuyLabelsPerUserPerMonth?: number | null;
-  /** Max connected stores / integration accounts per client user. */
+  /** Total connected stores across assigned integrations. Default 1. */
   maxStoreConnectionsPerUser?: number | null;
+  maxInboundTrackerEntries?: number | null;
+  maxOutboundTrackerEntries?: number | null;
+  /** Max commission agents for this partner. Default 0. */
+  maxAffiliates?: number | null;
 }
 
 /** Stripe Connect Express status stored on the organization. */

@@ -4,6 +4,7 @@ import type { UserProfile } from "@/types";
 import { NextRequest } from "next/server";
 import { verifyBearerToken } from "@/lib/api-admin-auth";
 import { loadClientActor } from "@/lib/client-delegate-server";
+import { isWhiteLabelOrganizationId } from "@/lib/organization-constants";
 
 function mapUserDoc(docId: string, data: FirebaseFirestore.DocumentData): UserProfile {
   const uid = String(data.uid ?? docId).trim() || docId;
@@ -51,7 +52,9 @@ export async function requireLexiClient(request: NextRequest): Promise<
     return {
       ok: false,
       status: 403,
-      error: "LEXI is not enabled for this account. Ask PrepCorex admin to enable LEXI™ Assistant.",
+      error: isWhiteLabelOrganizationId(profile.organizationId)
+        ? "LEXI is not enabled for this account. Ask the sales team to enable LEXI™ Assistant."
+        : "LEXI is not enabled for this account. Ask PrepCorex admin to enable LEXI™ Assistant.",
     };
   }
 

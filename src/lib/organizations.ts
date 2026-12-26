@@ -34,7 +34,7 @@ import type {
   UserFeature,
   UserProfile,
 } from "@/types";
-import { normalizeUsageLimits } from "@/lib/org-usage-limits";
+import { defaultPartnerUsageLimits, resolvePartnerUsageLimits } from "@/lib/org-usage-limits";
 
 export { MASTER_ORGANIZATION_ID, ORGANIZATIONS_COLLECTION } from "@/lib/organization-constants";
 
@@ -223,9 +223,12 @@ export function parseOrganization(id: string, data: DocumentData | undefined | n
     domainVerified: Boolean(data.domainVerified),
     branding,
     featurePack,
-    usageLimits: normalizeUsageLimits(
-      (data.usageLimits as OrganizationUsageLimits | null | undefined) || null
-    ),
+    usageLimits:
+      Boolean(data.isMaster) || id === MASTER_ORGANIZATION_ID
+        ? null
+        : resolvePartnerUsageLimits(
+            (data.usageLimits as OrganizationUsageLimits | null | undefined) || null
+          ),
     stripeConnect,
     connectors,
     ownerEmail: asString(data.ownerEmail) || null,
@@ -366,6 +369,7 @@ export async function createOrganization(input: {
     featurePack: defaultPartnerFeaturePack({
       warehouseOpsEnabled: Boolean(input.warehouseOpsEnabled),
     }),
+    usageLimits: defaultPartnerUsageLimits(),
     ownerEmail: asString(input.ownerEmail).toLowerCase() || null,
     ownerUserId: null,
     notes: asString(input.notes) || null,
@@ -427,7 +431,7 @@ export async function updateOrganization(
   }
   if (patch.featurePack !== undefined) updates.featurePack = patch.featurePack;
   if (patch.usageLimits !== undefined) {
-    updates.usageLimits = normalizeUsageLimits(patch.usageLimits);
+    updates.usageLimits = resolvePartnerUsageLimits(patch.usageLimits);
   }
 
   await updateDoc(doc(db, ORGANIZATIONS_COLLECTION, id), updates);

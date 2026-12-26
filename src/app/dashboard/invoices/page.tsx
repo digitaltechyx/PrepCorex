@@ -12,6 +12,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Receipt, DollarSign, Info, Tag } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { mergeDiscountTrailEntries, sumDiscountTrailAmount } from "@/lib/discount-trail";
+import { isWhiteLabelOrganizationId } from "@/lib/organization-constants";
 
 export default function InvoicesPage() {
   const { userProfile } = useAuth();
@@ -149,7 +150,9 @@ export default function InvoicesPage() {
             Until then, please disregard any related options or actions on this page.
           </p>
           <p>
-            If you have questions or notice anything unexpected, please contact Administration.
+            {isWhiteLabelOrganizationId(userProfile?.organizationId)
+              ? "If you have questions or notice anything unexpected, please contact the sales team."
+              : "If you have questions or notice anything unexpected, please contact Administration."}
           </p>
         </AlertDescription>
       </Alert>

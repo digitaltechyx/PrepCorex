@@ -72,7 +72,7 @@ async function assertOutboundUsageLimit(clientUserId: string): Promise<void> {
   });
   const data = (await res.json().catch(() => ({}))) as { error?: string; ok?: boolean };
   if (!res.ok || data.ok === false) {
-    throw new Error(data.error || "Outbound limit reached. Contact admin.");
+    throw new Error(data.error || "Outbound limit reached. Contact the sales team.");
   }
 }
 

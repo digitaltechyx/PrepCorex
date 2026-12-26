@@ -9,6 +9,7 @@ import { Clock, Mail, Phone, User, LogOut } from "lucide-react";
 import { Loader2 } from "lucide-react";
 import { isEmailVerificationSatisfied } from "@/lib/email-verification";
 import { userRequiresEmailVerification } from "@/lib/email-verification";
+import { isWhiteLabelOrganizationId } from "@/lib/organization-constants";
 
 export default function PendingApprovalPage() {
   const { user, userProfile, loading, signOut } = useAuth();
@@ -120,7 +121,9 @@ export default function PendingApprovalPage() {
           {/* Contact Info */}
           <div className="text-center pt-4 border-t">
             <p className="text-xs text-muted-foreground">
-              Need help? Contact your administrator.
+              {isWhiteLabelOrganizationId(userProfile?.organizationId)
+                ? "Need help? Contact the sales team."
+                : "Need help? Contact your administrator."}
             </p>
           </div>
         </CardContent>
