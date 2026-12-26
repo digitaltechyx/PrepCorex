@@ -2,6 +2,11 @@ import { Timestamp } from "firebase-admin/firestore";
 import { adminDb } from "@/lib/firebase-admin";
 import { resolveLexiClient, resolveLexiClientForInbound } from "@/lib/lexi/access";
 import { addInboundTracking } from "@/lib/inbound-tracking-service";
+import { fetchOrganizationIdForUserAdmin } from "@/lib/organization-tenancy-server";
+import {
+  assertClientMonthlyUsageAllowed,
+  assertClientProductSkuAllowed,
+} from "@/lib/org-usage-limits-server";
 import type {
   LexiInboundApprovePayload,
   LexiInboundCreatePayload,
@@ -110,6 +115,25 @@ export async function lexiCreateInboundRequest(
       throw new Error(`Restock requires a product on line ${index + 1}.`);
     }
   }
+
+  const organizationId = await fetchOrganizationIdForUserAdmin(client.uid);
+  await assertClientMonthlyUsageAllowed({
+    organizationId,
+    clientUserId: client.uid,
+    kind: "inbound",
+    additionalCount: lines.length,
+  });
+  await assertClientProductSkuAllowed({
+    organizationId,
+    clientUserId: client.uid,
+    lines: lines.map((line) => ({
+      inventoryType: "product",
+      productSubType: line.productSubType,
+      productId: line.productId,
+      sku: line.sku,
+      productName: line.productName,
+    })),
+  });
 
   const trackingNumber = payload.trackingNumber?.trim() || "";
   const carrier = payload.carrier?.trim() || undefined;

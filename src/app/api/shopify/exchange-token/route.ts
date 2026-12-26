@@ -8,6 +8,10 @@ import {
   exchangeShopifyAuthorizationCode,
   shopifyTokenFieldsFromResponse,
 } from "@/lib/shopify-access-token";
+import {
+  assertClientStoreConnectionAllowed,
+  UsageLimitError,
+} from "@/lib/org-usage-limits-server";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -151,6 +155,7 @@ export async function POST(request: NextRequest) {
     if (!snapshot.empty) {
       await snapshot.docs[0].ref.update(docData);
     } else {
+      await assertClientStoreConnectionAllowed({ clientUserId: uid });
       await col.add(docData);
     }
 
@@ -245,6 +250,9 @@ export async function POST(request: NextRequest) {
     response.cookies.set("shopify_install_shop", "", { maxAge: 0, path: "/" });
     return response;
   } catch (err: unknown) {
+    if (err instanceof UsageLimitError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
     console.error("[Shopify exchange-token]", err);
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Server error" },

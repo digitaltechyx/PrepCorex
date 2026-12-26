@@ -2,6 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { adminAuth, adminDb } from "@/lib/firebase-admin";
 import { getRequestHost, resolveEbayRuName } from "@/lib/ebay-oauth";
 import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
+import {
+  assertClientStoreConnectionAllowed,
+  UsageLimitError,
+} from "@/lib/org-usage-limits-server";
 
 export const dynamic = "force-dynamic";
 
@@ -121,10 +125,12 @@ export async function POST(request: NextRequest) {
     };
 
     if (addNew) {
+      await assertClientStoreConnectionAllowed({ clientUserId: uid });
       await col.add(docData);
     } else if (!snapshot.empty) {
       await snapshot.docs[0].ref.update(docData);
     } else {
+      await assertClientStoreConnectionAllowed({ clientUserId: uid });
       await col.add(docData);
     }
 
@@ -133,6 +139,9 @@ export async function POST(request: NextRequest) {
       environment: isSandbox ? "sandbox" : "production",
     });
   } catch (err: unknown) {
+    if (err instanceof UsageLimitError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
     console.error("[ebay exchange-token]", err);
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Token exchange failed" },

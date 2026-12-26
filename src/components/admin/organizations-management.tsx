@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useSearchParams } from "next/navigation";
 import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/hooks/use-toast";
 import { hasRole } from "@/lib/permissions";
@@ -63,7 +62,6 @@ import {
   RefreshCw,
   UserPlus,
   Package,
-  CreditCard,
   Cable,
   Users,
   ScrollText,
@@ -86,12 +84,10 @@ function statusBadge(status: OrganizationStatus) {
 export function OrganizationsManagement() {
   const { user, userProfile } = useAuth();
   const { toast } = useToast();
-  const searchParams = useSearchParams();
   const isAdmin = hasRole(userProfile, "admin");
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [stripeBusyOrgId, setStripeBusyOrgId] = useState<string | null>(null);
   const [orgs, setOrgs] = useState<Organization[]>([]);
 
   const [wizardOpen, setWizardOpen] = useState(false);
@@ -122,6 +118,9 @@ export function OrganizationsManagement() {
   const [limitMaxClients, setLimitMaxClients] = useState("");
   const [limitInbounds, setLimitInbounds] = useState("");
   const [limitOutbounds, setLimitOutbounds] = useState("");
+  const [limitProductSkus, setLimitProductSkus] = useState("");
+  const [limitBuyLabels, setLimitBuyLabels] = useState("");
+  const [limitStoreConnections, setLimitStoreConnections] = useState("");
 
   const [connectorsOrg, setConnectorsOrg] = useState<Organization | null>(null);
   const [smtpEnabled, setSmtpEnabled] = useState(false);
@@ -164,99 +163,6 @@ export function OrganizationsManagement() {
   useEffect(() => {
     void reload();
   }, [reload]);
-
-  // After Stripe Connect onboarding return/refresh, sync account status once.
-  useEffect(() => {
-    const flag = searchParams.get("stripeConnect");
-    const orgId = searchParams.get("orgId");
-    if (!user || !flag || !orgId || !isAdmin) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const token = await user.getIdToken();
-        const res = await fetch(
-          `/api/organizations/${encodeURIComponent(orgId)}/stripe-connect/status`,
-          { headers: { Authorization: `Bearer ${token}` } }
-        );
-        const data = await res.json().catch(() => ({}));
-        if (cancelled) return;
-        if (!res.ok) throw new Error(data.error || "Could not refresh Stripe status");
-        toast({
-          title: "Stripe Connect updated",
-          description: `Status: ${data.stripeConnect?.status || "unknown"}`,
-        });
-        await reload();
-      } catch (e) {
-        if (!cancelled) {
-          toast({
-            variant: "destructive",
-            title: "Stripe Connect sync failed",
-            description: e instanceof Error ? e.message : "Please try again.",
-          });
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [searchParams, user, isAdmin, toast, reload]);
-
-  async function handleStripeConnect(orgId: string) {
-    if (!user || stripeBusyOrgId) return;
-    setStripeBusyOrgId(orgId);
-    try {
-      const token = await user.getIdToken();
-      const res = await fetch(
-        `/api/organizations/${encodeURIComponent(orgId)}/stripe-connect/start`,
-        {
-          method: "POST",
-          headers: { Authorization: `Bearer ${token}` },
-        }
-      );
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "Could not start Stripe Connect");
-      if (typeof data.url === "string" && data.url) {
-        window.location.href = data.url;
-        return;
-      }
-      throw new Error("No Stripe onboarding URL returned.");
-    } catch (e) {
-      toast({
-        variant: "destructive",
-        title: "Stripe Connect failed",
-        description: e instanceof Error ? e.message : "Please try again.",
-      });
-    } finally {
-      setStripeBusyOrgId(null);
-    }
-  }
-
-  async function handleStripeRefresh(orgId: string) {
-    if (!user || stripeBusyOrgId) return;
-    setStripeBusyOrgId(orgId);
-    try {
-      const token = await user.getIdToken();
-      const res = await fetch(
-        `/api/organizations/${encodeURIComponent(orgId)}/stripe-connect/status`,
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "Could not refresh Stripe status");
-      toast({
-        title: "Stripe status refreshed",
-        description: `Status: ${data.stripeConnect?.status || "unknown"}`,
-      });
-      await reload();
-    } catch (e) {
-      toast({
-        variant: "destructive",
-        title: "Refresh failed",
-        description: e instanceof Error ? e.message : "Please try again.",
-      });
-    } finally {
-      setStripeBusyOrgId(null);
-    }
-  }
 
   if (!isAdmin) {
     return (
@@ -482,6 +388,21 @@ export function OrganizationsManagement() {
         ? String(limits.maxOutboundsPerUserPerMonth)
         : ""
     );
+    setLimitProductSkus(
+      limits?.maxProductSkusPerUser != null && limits.maxProductSkusPerUser >= 0
+        ? String(limits.maxProductSkusPerUser)
+        : ""
+    );
+    setLimitBuyLabels(
+      limits?.maxBuyLabelsPerUserPerMonth != null && limits.maxBuyLabelsPerUserPerMonth >= 0
+        ? String(limits.maxBuyLabelsPerUserPerMonth)
+        : ""
+    );
+    setLimitStoreConnections(
+      limits?.maxStoreConnectionsPerUser != null && limits.maxStoreConnectionsPerUser >= 0
+        ? String(limits.maxStoreConnectionsPerUser)
+        : ""
+    );
     setLimitsOrg(org);
   }
 
@@ -500,6 +421,10 @@ export function OrganizationsManagement() {
         maxClientUsers: limitMaxClients.trim() === "" ? null : Number(limitMaxClients),
         maxInboundsPerUserPerMonth: limitInbounds.trim() === "" ? null : Number(limitInbounds),
         maxOutboundsPerUserPerMonth: limitOutbounds.trim() === "" ? null : Number(limitOutbounds),
+        maxProductSkusPerUser: limitProductSkus.trim() === "" ? null : Number(limitProductSkus),
+        maxBuyLabelsPerUserPerMonth: limitBuyLabels.trim() === "" ? null : Number(limitBuyLabels),
+        maxStoreConnectionsPerUser:
+          limitStoreConnections.trim() === "" ? null : Number(limitStoreConnections),
       };
       await updateOrganization(limitsOrg.id, { usageLimits });
       toast({
@@ -875,11 +800,14 @@ export function OrganizationsManagement() {
                         ) : (
                           <div className="space-y-1">
                             <Badge variant="outline" className="text-[10px] capitalize">
-                              {org.stripeConnect?.status || "not_connected"}
+                              {org.connectors?.stripe?.connected ? "connected" : "not connected"}
                             </Badge>
-                            {org.stripeConnect?.accountId ? (
-                              <div className="font-mono text-[10px] text-muted-foreground truncate max-w-[9rem]">
-                                {org.stripeConnect.accountId}
+                            {org.connectors?.stripe?.connected ? (
+                              <div className="text-[10px] text-muted-foreground truncate max-w-[9rem]">
+                                {org.connectors.stripe.mode || "keys saved"}
+                                {org.connectors.stripe.accountName
+                                  ? ` · ${org.connectors.stripe.accountName}`
+                                  : ""}
                               </div>
                             ) : null}
                           </div>
@@ -951,23 +879,6 @@ export function OrganizationsManagement() {
                                     <Cable className="h-4 w-4 mr-2" />
                                     Connectors
                                   </DropdownMenuItem>
-                                  <DropdownMenuItem
-                                    disabled={stripeBusyOrgId === org.id}
-                                    onClick={() => void handleStripeConnect(org.id)}
-                                  >
-                                    <CreditCard className="h-4 w-4 mr-2" />
-                                    {org.stripeConnect?.accountId
-                                      ? "Continue Stripe"
-                                      : "Connect Stripe"}
-                                  </DropdownMenuItem>
-                                  {org.stripeConnect?.accountId ? (
-                                    <DropdownMenuItem
-                                      disabled={stripeBusyOrgId === org.id}
-                                      onClick={() => void handleStripeRefresh(org.id)}
-                                    >
-                                      Refresh Stripe
-                                    </DropdownMenuItem>
-                                  ) : null}
                                   {org.model === "agency" ? (
                                     <DropdownMenuItem onClick={() => void openAgencyStaff(org)}>
                                       <Users className="h-4 w-4 mr-2" />
@@ -1428,12 +1339,13 @@ export function OrganizationsManagement() {
           if (!open) setLimitsOrg(null);
         }}
       >
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Usage limits — {limitsOrg?.name}</DialogTitle>
             <DialogDescription>
               Super Admin caps for this white-label partner’s end clients. Leave a field empty for
-              unlimited. Calendar month reset (1st of each month).
+              unlimited. Monthly caps reset on the 1st. Product and store caps stay in place until
+              you change them.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-1">
@@ -1472,6 +1384,49 @@ export function OrganizationsManagement() {
                 value={limitOutbounds}
                 onChange={(e) => setLimitOutbounds(e.target.value)}
               />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="limit-product-skus">Max product SKUs per user</Label>
+              <Input
+                id="limit-product-skus"
+                type="number"
+                min={0}
+                placeholder="Unlimited"
+                value={limitProductSkus}
+                onChange={(e) => setLimitProductSkus(e.target.value)}
+              />
+              <p className="text-xs text-muted-foreground">
+                After this many products, the client can restock existing SKUs only.
+              </p>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="limit-buy-labels">Max Buy Labels per user / month</Label>
+              <Input
+                id="limit-buy-labels"
+                type="number"
+                min={0}
+                placeholder="Unlimited"
+                value={limitBuyLabels}
+                onChange={(e) => setLimitBuyLabels(e.target.value)}
+              />
+              <p className="text-xs text-muted-foreground">
+                White-label clients buy labels from PrepCorex and pay PrepCorex Stripe.
+              </p>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="limit-store-connections">Max store connections per user</Label>
+              <Input
+                id="limit-store-connections"
+                type="number"
+                min={0}
+                placeholder="Unlimited"
+                value={limitStoreConnections}
+                onChange={(e) => setLimitStoreConnections(e.target.value)}
+              />
+              <p className="text-xs text-muted-foreground">
+                Total connected stores and integration accounts. Reconnecting an existing store is
+                still allowed.
+              </p>
             </div>
           </div>
           <DialogFooter>
@@ -1580,6 +1535,8 @@ export function OrganizationsManagement() {
             <DialogDescription>
               Partner SMTP for outbound email. Warehouse camera and proof uploads use Firebase
               Storage automatically (no Drive setup). SMTP passwords are encrypted server-side.
+              Partners connect their own Stripe from Organization settings. Buy Labels still charge
+              PrepCorex Stripe.
             </DialogDescription>
           </DialogHeader>
           {connectorsOrg ? (

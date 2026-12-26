@@ -5,6 +5,7 @@ import { isAdminLikeUserDoc, isPartnerOrgOperatorDoc } from "@/lib/api-admin-aut
 import { MASTER_ORGANIZATION_ID } from "@/lib/organization-constants";
 import {
   assertClientMonthlyUsageAllowed,
+  assertClientProductSkuAllowed,
   UsageLimitError,
 } from "@/lib/org-usage-limits-server";
 
@@ -87,6 +88,19 @@ export async function POST(request: NextRequest) {
         clientUserId: userId,
         kind: "inbound",
         actor,
+      });
+      await assertClientProductSkuAllowed({
+        organizationId,
+        clientUserId: userId,
+        lines: [
+          {
+            inventoryType,
+            productSubType: line.productSubType,
+            productId: line.productId,
+            sku: line.sku,
+            productName,
+          },
+        ],
       });
     } catch (e) {
       if (e instanceof UsageLimitError) {

@@ -14,6 +14,10 @@ import {
 import type { LabelPurchase } from "@/types";
 import { normalizeBuyLabelNote } from "@/lib/buy-label-note";
 import { verifyClientDataBearerToken } from "@/lib/client-delegate-server";
+import {
+  assertClientBuyLabelPurchaseAllowed,
+  UsageLimitError,
+} from "@/lib/org-usage-limits-server";
 
 type BulkItem = {
   fromAddress: LabelPurchase["fromAddress"];
@@ -68,12 +72,19 @@ export async function POST(request: NextRequest) {
     }
 
     try {
+      await assertClientBuyLabelPurchaseAllowed({
+        clientUserId: uid,
+        additionalCount: items.length,
+      });
       await assertCanSpendLabelBilling(adminDb(), {
         userId: uid,
         amountCents: totalAmount,
         preferWallet: false,
       });
     } catch (gateErr: unknown) {
+      if (gateErr instanceof UsageLimitError) {
+        return NextResponse.json({ error: gateErr.message }, { status: gateErr.status });
+      }
       const code = (gateErr as { code?: string })?.code;
       const status =
         code === "LIMIT_EXCEEDED" || code === "WRONG_MODE" || code === "WALLET_INSUFFICIENT"

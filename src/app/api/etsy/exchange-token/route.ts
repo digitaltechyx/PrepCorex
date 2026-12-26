@@ -7,6 +7,10 @@ import {
 import { etsyApiRequest, type EtsyShop, type EtsyUserMe } from "@/lib/etsy-api";
 import { getEtsyAppCredentials, getEtsyRedirectUri } from "@/lib/etsy-oauth";
 import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
+import {
+  assertClientStoreConnectionAllowed,
+  UsageLimitError,
+} from "@/lib/org-usage-limits-server";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -164,6 +168,14 @@ export async function POST(request: NextRequest) {
     await snapshot.docs[0].ref.update(docData);
     connectionId = snapshot.docs[0].id;
   } else {
+    try {
+      await assertClientStoreConnectionAllowed({ clientUserId: uid });
+    } catch (err: unknown) {
+      if (err instanceof UsageLimitError) {
+        return NextResponse.json({ error: err.message }, { status: err.status });
+      }
+      throw err;
+    }
     const added = await col.add(docData);
     connectionId = added.id;
   }

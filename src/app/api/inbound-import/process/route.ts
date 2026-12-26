@@ -1,6 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminDb, getAdminFieldValue } from "@/lib/firebase-admin";
 import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
+import { fetchOrganizationIdForUserAdmin } from "@/lib/organization-tenancy-server";
+import {
+  assertClientMonthlyUsageAllowed,
+  assertClientProductSkuAllowed,
+  UsageLimitError,
+} from "@/lib/org-usage-limits-server";
+import type { ProductSkuLine } from "@/lib/org-usage-limits";
 
 export const runtime = "nodejs";
 
@@ -150,6 +157,35 @@ export async function POST(req: NextRequest) {
   }
 
   try {
+    const allChunksSnap = await jobRef.collection("chunks").get();
+    const importLines: ProductSkuLine[] = [];
+    for (const chunkDoc of allChunksSnap.docs) {
+      const chunkLines = Array.isArray(chunkDoc.data()?.lines) ? chunkDoc.data().lines : [];
+      for (const line of chunkLines) {
+        importLines.push({
+          inventoryType: line?.inventoryType,
+          productSubType: line?.productSubType,
+          productId: line?.productId,
+          sku: line?.sku,
+          productName: line?.productName,
+        });
+      }
+    }
+    if (importLines.length > 0) {
+      const organizationId = await fetchOrganizationIdForUserAdmin(String(userId));
+      await assertClientMonthlyUsageAllowed({
+        organizationId,
+        clientUserId: String(userId),
+        kind: "inbound",
+        additionalCount: importLines.length,
+      });
+      await assertClientProductSkuAllowed({
+        organizationId,
+        clientUserId: String(userId),
+        lines: importLines,
+      });
+    }
+
     const chunksSnap = await jobRef
       .collection("chunks")
       .where("status", "==", "pending")
@@ -259,6 +295,9 @@ export async function POST(req: NextRequest) {
       completedAt: now,
       lastProgressAt: now,
     });
+    if (error instanceof UsageLimitError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
     return NextResponse.json({ error: error?.message || "Import processing failed." }, { status: 500 });
   }
 }

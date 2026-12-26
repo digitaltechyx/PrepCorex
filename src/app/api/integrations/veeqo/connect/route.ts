@@ -3,6 +3,7 @@ import { adminAuth, adminDb, adminFieldValue } from "@/lib/firebase-admin";
 import { veeqoValidateCredentials } from "@/lib/veeqo-api";
 import { syncVeeqoOrdersForConnection } from "@/lib/veeqo-sync";
 import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
+import { assertClientStoreConnectionAllowed } from "@/lib/org-usage-limits-server";
 
 export const dynamic = "force-dynamic";
 
@@ -51,6 +52,7 @@ export async function POST(request: NextRequest) {
         { merge: true }
       );
     } else {
+      await assertClientStoreConnectionAllowed({ clientUserId: uid });
       const docRef = await col.add({
         apiKey,
         accountLabel,
@@ -81,7 +83,7 @@ export async function POST(request: NextRequest) {
       {
         error: error instanceof Error ? error.message : "Failed to connect Veeqo",
       },
-      { status: status === 401 ? 401 : 500 }
+      { status: status === 401 || status === 403 ? status : 500 }
     );
   }
 }

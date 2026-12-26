@@ -54,6 +54,33 @@ function stripUndefinedForFirestore<T>(value: T): T {
 }
 
 export async function startInboundImportJob(input: StartInboundImportJobInput): Promise<string> {
+  const limitRes = await fetch("/api/usage-limits/check", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${input.idToken}`,
+    },
+    body: JSON.stringify({
+      kind: "inbound",
+      userId: input.userId,
+      additionalCount: input.lines.length,
+      lines: input.lines.map((line) => ({
+        inventoryType: line.inventoryType,
+        productSubType: line.productSubType,
+        productId: line.productId,
+        sku: line.sku,
+        productName: line.productName,
+      })),
+    }),
+  });
+  const limitData = (await limitRes.json().catch(() => ({}))) as {
+    error?: string;
+    ok?: boolean;
+  };
+  if (!limitRes.ok || limitData.ok === false) {
+    throw new Error(limitData.error || "Inbound limit reached. Contact admin.");
+  }
+
   const now = Timestamp.now();
   const jobRef = doc(collection(db, inboundImportJobsPath(input.userId)));
   const batchId = doc(collection(db, inboundBatchesPath(input.userId))).id;

@@ -1,17 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
-import { adminAuth, adminDb } from "@/lib/firebase-admin";
+import { adminDb } from "@/lib/firebase-admin";
 import { MASTER_ORGANIZATION_ID } from "@/lib/organization-constants";
 import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
 import {
+  assertClientBuyLabelPurchaseAllowed,
   assertClientMonthlyUsageAllowed,
+  assertClientProductSkuAllowed,
+  assertClientStoreConnectionAllowed,
   UsageLimitError,
 } from "@/lib/org-usage-limits-server";
+import type { ProductSkuLine } from "@/lib/org-usage-limits";
 
 export const dynamic = "force-dynamic";
 
 /**
  * Pre-flight check before client Firestore creates (inbound / outbound).
- * Body: { kind: "inbound" | "outbound", userId?: string }
+ * Body: { kind, userId?, additionalCount?, lines? }
  */
 export async function POST(request: NextRequest) {
   try {
@@ -25,9 +29,18 @@ export async function POST(request: NextRequest) {
     if (!uid) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
     const body = await request.json().catch(() => ({}));
-    const kind = body.kind === "outbound" ? "outbound" : body.kind === "inbound" ? "inbound" : null;
+    const kind =
+      body.kind === "outbound" ||
+      body.kind === "inbound" ||
+      body.kind === "buy_label" ||
+      body.kind === "store_connection"
+        ? body.kind
+        : null;
     if (!kind) {
-      return NextResponse.json({ error: "kind must be inbound or outbound." }, { status: 400 });
+      return NextResponse.json(
+        { error: "kind must be inbound, outbound, buy_label, or store_connection." },
+        { status: 400 }
+      );
     }
 
     const targetUserId = String(body.userId || uid).trim() || uid;
@@ -56,12 +69,39 @@ export async function POST(request: NextRequest) {
     }
 
     const additionalCount = Math.max(1, Math.floor(Number(body.additionalCount) || 1));
+
+    if (kind === "buy_label") {
+      const result = await assertClientBuyLabelPurchaseAllowed({
+        clientUserId: targetUserId,
+        additionalCount,
+      });
+      return NextResponse.json({ ok: true, ...result });
+    }
+
+    if (kind === "store_connection") {
+      const result = await assertClientStoreConnectionAllowed({
+        clientUserId: targetUserId,
+        additionalCount,
+      });
+      return NextResponse.json({ ok: true, ...result });
+    }
+
     const result = await assertClientMonthlyUsageAllowed({
       organizationId,
       clientUserId: targetUserId,
       kind,
       additionalCount,
     });
+
+    if (kind === "inbound") {
+      const lines = Array.isArray(body.lines) ? (body.lines as ProductSkuLine[]) : [];
+      await assertClientProductSkuAllowed({
+        organizationId,
+        clientUserId: targetUserId,
+        lines,
+      });
+    }
+
     return NextResponse.json({ ok: true, ...result });
   } catch (e) {
     if (e instanceof UsageLimitError) {

@@ -9,6 +9,10 @@ import {
   isAmazonSpApiSandbox,
   refreshAmazonAccessToken,
 } from "@/lib/amazon-sp-api";
+import {
+  assertClientStoreConnectionAllowed,
+  UsageLimitError,
+} from "@/lib/org-usage-limits-server";
 
 export const dynamic = "force-dynamic";
 
@@ -114,12 +118,14 @@ export async function POST(request: NextRequest) {
 
     let connectionId: string;
     if (addNew) {
+      await assertClientStoreConnectionAllowed({ clientUserId: uid });
       const ref = await col.add(docData);
       connectionId = ref.id;
     } else if (!snapshot.empty) {
       await snapshot.docs[0]!.ref.update(docData);
       connectionId = snapshot.docs[0]!.id;
     } else {
+      await assertClientStoreConnectionAllowed({ clientUserId: uid });
       const ref = await col.add(docData);
       connectionId = ref.id;
     }
@@ -133,6 +139,9 @@ export async function POST(request: NextRequest) {
       marketplaces: profile.marketplaces,
     });
   } catch (err: unknown) {
+    if (err instanceof UsageLimitError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
     console.error("[amazon connect-refresh-token]", err);
     return NextResponse.json(
       {

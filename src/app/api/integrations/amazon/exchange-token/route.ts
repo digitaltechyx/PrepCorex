@@ -9,6 +9,10 @@ import {
   isAmazonSpApiSandbox,
   refreshAmazonConnectionMarketplaces,
 } from "@/lib/amazon-sp-api";
+import {
+  assertClientStoreConnectionAllowed,
+  UsageLimitError,
+} from "@/lib/org-usage-limits-server";
 
 export const dynamic = "force-dynamic";
 
@@ -109,6 +113,9 @@ export async function POST(request: NextRequest) {
       lastVerifiedAt: { seconds: Math.floor(now.getTime() / 1000), nanoseconds: 0 },
     };
 
+    if (shouldAdd || snapshot.empty) {
+      await assertClientStoreConnectionAllowed({ clientUserId: uid });
+    }
     await connectionRef.set(docData, { merge: true });
 
     const res = NextResponse.json({
@@ -120,6 +127,9 @@ export async function POST(request: NextRequest) {
     res.cookies.set("amazon_oauth_nonce", "", { httpOnly: true, path: "/", maxAge: 0 });
     return res;
   } catch (err: unknown) {
+    if (err instanceof UsageLimitError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
     console.error("[amazon exchange-token]", err);
     return NextResponse.json(
       {

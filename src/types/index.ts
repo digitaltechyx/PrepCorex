@@ -698,6 +698,12 @@ export interface OrganizationUsageLimits {
   maxInboundsPerUserPerMonth?: number | null;
   /** Max outbound (shipment) requests created per client user per calendar month. */
   maxOutboundsPerUserPerMonth?: number | null;
+  /** Max distinct product SKUs a client may add. After the cap, only restock is allowed. */
+  maxProductSkusPerUser?: number | null;
+  /** Max Buy Labels purchases per client user per calendar month (PrepCorex Stripe). */
+  maxBuyLabelsPerUserPerMonth?: number | null;
+  /** Max connected stores / integration accounts per client user. */
+  maxStoreConnectionsPerUser?: number | null;
 }
 
 /** Stripe Connect Express status stored on the organization. */
@@ -744,9 +750,22 @@ export interface OrganizationGoogleDriveConnector {
   disabled?: boolean;
 }
 
+/** Public partner Stripe API-key connector view (secret key never returned). */
+export interface OrganizationStripeApiConnector {
+  connected: boolean;
+  publishableKey?: string | null;
+  hasSecretKey?: boolean;
+  mode?: "test" | "live" | null;
+  accountName?: string | null;
+  connectedAt?: { seconds: number; nanoseconds: number } | string | Date | null;
+  connectedBy?: string | null;
+  lastVerifiedAt?: { seconds: number; nanoseconds: number } | string | Date | null;
+}
+
 export interface OrganizationConnectors {
   smtp?: OrganizationSmtpConnector | null;
   googleDrive?: OrganizationGoogleDriveConnector | null;
+  stripe?: OrganizationStripeApiConnector | null;
 }
 
 /** Top-level Firestore `organizations/{organizationId}` document. */
@@ -762,9 +781,9 @@ export interface Organization {
   featurePack?: OrganizationFeaturePack | null;
   /** Super Admin–set usage caps for this white-label partner’s clients. */
   usageLimits?: OrganizationUsageLimits | null;
-  /** Partner Stripe Connect (invoice + Buy Labels card charges). */
+  /** Legacy partner Stripe Connect account. Buy Labels stay on PrepCorex Stripe. */
   stripeConnect?: OrganizationStripeConnect | null;
-  /** Partner SMTP / Google Drive connectors (Phase 6). Secrets encrypted server-side. */
+  /** Partner SMTP / Google Drive / Stripe API-key connectors. Secrets encrypted server-side. */
   connectors?: OrganizationConnectors | null;
   /** Set when the partner owner/admin finishes the first-login setup wizard. */
   partnerSetupCompletedAt?: { seconds: number; nanoseconds: number } | string | Date | null;

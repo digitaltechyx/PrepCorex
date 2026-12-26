@@ -14,6 +14,10 @@ import {
 } from "@/lib/shipbest-purchase";
 import { verifyClientDataBearerToken } from "@/lib/client-delegate-server";
 import {
+  assertClientBuyLabelPurchaseAllowed,
+  UsageLimitError,
+} from "@/lib/org-usage-limits-server";
+import {
   normalizeBuyLabelNote,
   shipbestRemarkFromLabelNote,
   shippoExtraFromLabelNote,
@@ -110,6 +114,7 @@ export async function POST(request: NextRequest) {
     }
 
     await ensureLabelBillingPeriodRolled(adminDb(), userId);
+    await assertClientBuyLabelPurchaseAllowed({ clientUserId: userId, additionalCount: 1 });
 
     const docRef = await adminDb().collection(`users/${userId}/labelPurchases`).add({
       userId,
@@ -236,6 +241,9 @@ export async function POST(request: NextRequest) {
     }
   } catch (error: unknown) {
     console.error("[labels/purchase-with-wallet]", error);
+    if (error instanceof UsageLimitError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
     const code = (error as { code?: string })?.code;
     const status =
       code === "LIMIT_EXCEEDED" ||

@@ -223,6 +223,13 @@ export async function submitInboundBatch(input: {
         kind: "inbound",
         userId: input.userId,
         additionalCount: input.lines.length,
+        lines: input.lines.map((line) => ({
+          inventoryType: line.inventoryType,
+          productSubType: line.productSubType,
+          productId: line.productId,
+          sku: line.sku,
+          productName: line.productName,
+        })),
       }),
     });
     const limitData = (await limitRes.json().catch(() => ({}))) as {
