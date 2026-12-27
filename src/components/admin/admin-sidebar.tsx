@@ -192,7 +192,7 @@ export function AdminSidebar() {
   const { userProfile } = useAuth();
   const { appName, logoUrl, organization, isMaster } = useOrganization();
   const sidebarLogoSrc = logoUrl || (isMaster ? brandLogoSrc : "");
-  const sidebarLogoAlt = appName || "PrepCorex";
+  const sidebarLogoAlt = appName || (isMaster ? "PrepCorex" : "App");
   const isPartnerOp = isPartnerOrganizationOperator(userProfile);
   const partnerPackFeatures =
     isPartnerOp && organization && !isMaster && !organization.isMaster

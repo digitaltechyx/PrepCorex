@@ -48,47 +48,68 @@ async function blobToDataUrl(blob: Blob): Promise<string | null> {
   });
 }
 
-/** Load PrepCorex logo as PNG data URL for the statement PDF header. */
-export async function loadPrepcorexLogoDataUrl(): Promise<string | null> {
+async function rasterizeImageSrc(src: string): Promise<string | null> {
+  if (typeof document === "undefined") return null;
+  return await new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      try {
+        const w = Math.max(1, img.naturalWidth || 836);
+        const h = Math.max(1, img.naturalHeight || 200);
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          resolve(null);
+          return;
+        }
+        ctx.clearRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL("image/png"));
+      } catch {
+        resolve(null);
+      }
+    };
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+/** Load a logo URL as a PNG data URL for the statement PDF header. */
+export async function loadBrandLogoDataUrl(src: string): Promise<string | null> {
+  const href = String(src || "").trim();
+  if (!href) return null;
   try {
     if (typeof document !== "undefined") {
-      const svgRes = await fetch(PREPCOREX_STATEMENT_LOGO_SRC);
-      if (svgRes.ok) {
-        const svgText = await svgRes.text();
-        const svgBlob = new Blob([svgText], { type: "image/svg+xml;charset=utf-8" });
-        const objectUrl = URL.createObjectURL(svgBlob);
+      const res = await fetch(href);
+      if (res.ok) {
+        const type = String(res.headers.get("content-type") || "").toLowerCase();
+        const looksSvg = type.includes("svg") || href.toLowerCase().includes(".svg");
+        const blob = looksSvg
+          ? new Blob([await res.text()], { type: "image/svg+xml;charset=utf-8" })
+          : await res.blob();
+        const objectUrl = URL.createObjectURL(blob);
         try {
-          const dataUrl = await new Promise<string | null>((resolve) => {
-            const img = new Image();
-            img.onload = () => {
-              try {
-                const w = Math.max(1, img.naturalWidth || 836);
-                const h = Math.max(1, img.naturalHeight || 200);
-                const canvas = document.createElement("canvas");
-                canvas.width = w;
-                canvas.height = h;
-                const ctx = canvas.getContext("2d");
-                if (!ctx) {
-                  resolve(null);
-                  return;
-                }
-                ctx.clearRect(0, 0, w, h);
-                ctx.drawImage(img, 0, 0, w, h);
-                resolve(canvas.toDataURL("image/png"));
-              } catch {
-                resolve(null);
-              }
-            };
-            img.onerror = () => resolve(null);
-            img.src = objectUrl;
-          });
+          const dataUrl = await rasterizeImageSrc(objectUrl);
           if (dataUrl) return dataUrl;
         } finally {
           URL.revokeObjectURL(objectUrl);
         }
       }
     }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
+/** Load PrepCorex logo as PNG data URL for the statement PDF header. */
+export async function loadPrepcorexLogoDataUrl(): Promise<string | null> {
+  const svg = await loadBrandLogoDataUrl(PREPCOREX_STATEMENT_LOGO_SRC);
+  if (svg) return svg;
+  try {
     const pngRes = await fetch(PREPCOREX_STATEMENT_LOGO_PNG_FALLBACK);
     if (!pngRes.ok) return null;
     return blobToDataUrl(await pngRes.blob());
@@ -278,8 +299,11 @@ export function buildBuyLabelCardStatementPdf(input: {
   startDate?: string;
   endDate?: string;
   rows: BuyLabelCardStatementRow[];
-  /** data:image/png;base64,… PrepCorex logo */
+  /** data:image/png;base64,… account logo */
   logoDataUrl?: string | null;
+  /** Header/footer name. PrepCorex on master; partner app name on white-label hosts. */
+  brandName?: string | null;
+  supportEmail?: string | null;
 }): Uint8Array {
   const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
   const pageW = doc.internal.pageSize.getWidth();
@@ -333,27 +357,32 @@ export function buildBuyLabelCardStatementPdf(input: {
 
   const logoH = 12;
   const logoW = 48;
+  const brandName = String(input.brandName || "").trim() || "Account";
+  let headerTextX = margin;
   if (input.logoDataUrl) {
     try {
       const fmt = input.logoDataUrl.includes("image/jpeg") ? "JPEG" : "PNG";
       doc.addImage(input.logoDataUrl, fmt, margin, 6, logoW, logoH);
+      headerTextX = margin + logoW + 4;
     } catch {
       doc.setFont("helvetica", "bold");
       doc.setFontSize(14);
       doc.setTextColor(...PCX.ink);
-      doc.text("PrepCorex", margin, 14);
+      doc.text(brandName, margin, 14);
+      headerTextX = margin + Math.min(48, Math.max(28, brandName.length * 2.4));
     }
   } else {
     doc.setFont("helvetica", "bold");
     doc.setFontSize(14);
     doc.setTextColor(...PCX.ink);
-    doc.text("PrepCorex", margin, 14);
+    doc.text(brandName, margin, 14);
+    headerTextX = margin + Math.min(48, Math.max(28, brandName.length * 2.4));
   }
 
   doc.setFont("helvetica", "normal");
   doc.setFontSize(9);
   doc.setTextColor(...PCX.ink);
-  doc.text("Buy Labels  ·  Card Payment Statement", margin + (input.logoDataUrl ? logoW + 4 : 42), 12);
+  doc.text("Buy Labels  ·  Card Payment Statement", headerTextX, 12);
   doc.setTextColor(...PCX.ink);
   doc.setFontSize(10);
   doc.setFont("helvetica", "bold");
@@ -546,7 +575,13 @@ export function buildBuyLabelCardStatementPdf(input: {
   doc.setFont("helvetica", "normal");
   doc.setFontSize(7);
   doc.setTextColor(...PCX.muted);
-  doc.text("PrepCorex  ·  support@prepcorex.com", pageW - margin, y, { align: "right" });
+  const footerSupport = String(input.supportEmail || "").trim();
+  doc.text(
+    footerSupport ? `${brandName}  ·  ${footerSupport}` : brandName,
+    pageW - margin,
+    y,
+    { align: "right" }
+  );
 
   return new Uint8Array(doc.output("arraybuffer"));
 }

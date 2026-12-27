@@ -1,5 +1,7 @@
 import jsPDF from "jspdf";
 import { quotationInvoiceLogoSrc } from "@/lib/quotation-invoice-logo";
+import { isMasterAppHost } from "@/lib/organization-host";
+import { resolvePartnerLogoUrl } from "@/lib/organization-branding";
 
 interface QuoteInvoiceParty {
   name: string;
@@ -49,28 +51,53 @@ export interface QuoteInvoiceData {
   lineTable?: "simple" | "detail";
 }
 
-function logoFormatForPdf(src: string): "PNG" | "JPEG" {
-  const path = decodeURIComponent(src.split("?")[0] || "");
-  const lower = path.toLowerCase();
-  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "JPEG";
-  return "PNG";
-}
-
-const loadLogo = async (src: string): Promise<HTMLImageElement | null> => {
+/** White-label invoices use the partner logo only. Missing partner logo draws nothing. */
+async function resolveInvoiceLogoSrc(): Promise<string | null> {
+  if (typeof window === "undefined") return null;
+  if (isMasterAppHost(window.location.hostname)) return quotationInvoiceLogoSrc;
   try {
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.src = src;
-    await new Promise((resolve) => {
-      img.onload = () => resolve(null);
-      img.onerror = () => resolve(null);
-      setTimeout(() => resolve(null), 1200);
-    });
-    return img;
+    const res = await fetch("/api/organization/current", { cache: "no-store" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.organization) return null;
+    if (data.organization.isMaster) return quotationInvoiceLogoSrc;
+    return resolvePartnerLogoUrl(data.organization.branding);
   } catch {
     return null;
   }
-};
+}
+
+async function rasterizeLogoSrc(src: string): Promise<{ dataUrl: string; width: number; height: number } | null> {
+  try {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    const loaded = await new Promise<boolean>((resolve) => {
+      let done = false;
+      const finish = (ok: boolean) => {
+        if (done) return;
+        done = true;
+        resolve(ok);
+      };
+      img.onload = () => finish(true);
+      img.onerror = () => finish(false);
+      img.src = src;
+      setTimeout(() => finish(img.naturalWidth > 0), 4000);
+    });
+    if (!loaded || img.naturalWidth <= 0 || img.naturalHeight <= 0) return null;
+    const canvas = document.createElement("canvas");
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.drawImage(img, 0, 0);
+    return {
+      dataUrl: canvas.toDataURL("image/png"),
+      width: img.naturalWidth,
+      height: img.naturalHeight,
+    };
+  } catch {
+    return null;
+  }
+}
 
 export async function generateQuoteInvoicePdfBlob(data: QuoteInvoiceData): Promise<Blob> {
   if (!data.invoiceNumber || !data.invoiceDate || data.items.length === 0) {
@@ -85,20 +112,52 @@ export async function generateQuoteInvoicePdfBlob(data: QuoteInvoiceData): Promi
   const contentMaxY = pageHeight - bottomMargin;
   let y = margin;
 
-  const logo = await loadLogo(quotationInvoiceLogoSrc);
+  const logoSrc = await resolveInvoiceLogoSrc();
+  const logo = logoSrc ? await rasterizeLogoSrc(logoSrc) : null;
   let logoHeight = 0;
-  if (logo && logo.naturalWidth > 0 && logo.naturalHeight > 0) {
+  if (logo && logo.width > 0 && logo.height > 0) {
     const maxW = 48;
     const maxH = 14;
-    const ratio = logo.naturalWidth / logo.naturalHeight;
+    const ratio = logo.width / logo.height;
     let logoW = maxW;
     let logoH = logoW / ratio;
     if (logoH > maxH) {
       logoH = maxH;
       logoW = logoH * ratio;
     }
-    doc.addImage(logo, logoFormatForPdf(quotationInvoiceLogoSrc), margin, y, logoW, logoH);
-    logoHeight = logoH;
+    try {
+      doc.addImage(logo.dataUrl, "PNG", margin, y, logoW, logoH);
+      logoHeight = logoH;
+    } catch {
+      logoHeight = 0;
+    }
+  } else if (logoSrc && typeof Image !== "undefined") {
+    try {
+      const img = new Image();
+      img.src = logoSrc;
+      await new Promise<void>((resolve) => {
+        img.onload = () => resolve();
+        img.onerror = () => resolve();
+        setTimeout(() => resolve(), 4000);
+      });
+      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+        const maxW = 48;
+        const maxH = 14;
+        const ratio = img.naturalWidth / img.naturalHeight;
+        let logoW = maxW;
+        let logoH = logoW / ratio;
+        if (logoH > maxH) {
+          logoH = maxH;
+          logoW = logoH * ratio;
+        }
+        const lower = logoSrc.toLowerCase();
+        const format = lower.includes(".jpg") || lower.includes(".jpeg") ? "JPEG" : "PNG";
+        doc.addImage(img, format, margin, y, logoW, logoH);
+        logoHeight = logoH;
+      }
+    } catch {
+      logoHeight = 0;
+    }
   }
 
   doc.setFont("helvetica", "bold");

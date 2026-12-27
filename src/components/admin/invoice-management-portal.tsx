@@ -19,6 +19,7 @@ import { useToast } from "@/hooks/use-toast";
 import { readFetchError } from "@/lib/invoice-utils";
 import { cn } from "@/lib/utils";
 import { generateQuoteInvoicePdfBlob } from "@/lib/quote-invoice-generator";
+import { BrandedDocumentLogo } from "@/components/branded-document-logo";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -2798,11 +2799,7 @@ Prep Services FBA Team`;
                 <div className="space-y-4">
                   <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                     <div className="flex justify-center sm:justify-start">
-                      <img
-                        src="/quote-logo.png"
-                        alt="Prep Services FBA"
-                        className="h-20 w-auto object-contain"
-                      />
+                      <BrandedDocumentLogo className="h-20 w-auto object-contain" />
                     </div>
                     <div className="text-sm text-muted-foreground space-y-2 sm:text-right">
                       <h2 className="text-center sm:text-right text-2xl font-bold tracking-wide text-amber-800">INVOICE</h2>

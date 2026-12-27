@@ -1,4 +1,5 @@
 import type { OrganizationBranding } from "@/types";
+import { isMasterAppHost } from "@/lib/organization-host";
 
 /** Partner branding upload limits (client + server share these). */
 export type OrgBrandingAssetKind = "logo" | "favicon";
@@ -108,23 +109,68 @@ export function normalizeBrandingAssetUrl(value: string | null | undefined): str
   return null;
 }
 
-/** Prefer explicit favicon; fall back to logo so partner tabs are not PrepCorex. */
+function isAppFaviconIcoUrl(raw: string): boolean {
+  if (raw === "/favicon.ico" || raw.startsWith("/favicon.ico?")) return true;
+  if (!raw.includes("favicon.ico")) return false;
+  try {
+    const parsed = new URL(raw, "https://prepcorex.com");
+    const path = parsed.pathname.toLowerCase();
+    if (path !== "/favicon.ico") return false;
+    if (!/^https?:/i.test(raw)) return true;
+    return isMasterAppHost(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** True when a URL is a PrepCorex logo, favicon, or invoice mark. */
+export function isPrepcorexBrandAssetUrl(url: string | null | undefined): boolean {
+  const raw = String(url || "").trim().toLowerCase();
+  if (!raw) return false;
+  return (
+    isAppFaviconIcoUrl(raw) ||
+    raw.includes("pcx%20testing") ||
+    raw.includes("pcx testing") ||
+    raw.includes("prepcorex-logo") ||
+    raw.includes("prepcorex-partners-logo") ||
+    raw.includes("quote-logo.png") ||
+    raw.includes("main%20full%20color") ||
+    raw.includes("main full color")
+  );
+}
+
+/**
+ * Partner favicon: uploaded favicon, otherwise the partner's own logo.
+ * Never returns a PrepCorex asset.
+ */
 export function resolveFaviconUrl(
   branding: OrganizationBranding | null | undefined
 ): string | null {
-  return (
-    normalizeBrandingAssetUrl(branding?.faviconUrl) ||
-    normalizeBrandingAssetUrl(branding?.logoUrl) ||
-    null
-  );
+  const favicon = normalizeBrandingAssetUrl(branding?.faviconUrl);
+  if (favicon && !isPrepcorexBrandAssetUrl(favicon)) return favicon;
+  const logo = normalizeBrandingAssetUrl(branding?.logoUrl);
+  if (logo && !isPrepcorexBrandAssetUrl(logo)) return logo;
+  return null;
+}
+
+/** Partner logo only. PrepCorex fallback URLs are ignored. */
+export function resolvePartnerLogoUrl(
+  branding: OrganizationBranding | null | undefined
+): string | null {
+  const logo = normalizeBrandingAssetUrl(branding?.logoUrl);
+  if (!logo || isPrepcorexBrandAssetUrl(logo)) return null;
+  return logo;
+}
+
+function isPrepcorexIconHref(href: string): boolean {
+  const raw = href.trim().toLowerCase();
+  return isPrepcorexBrandAssetUrl(raw) || raw.includes("/api/branding/favicon");
 }
 
 /** Update every browser icon link so Next.js metadata icons do not keep PrepCorex. */
 export function applyDocumentFavicon(url: string | null | undefined): void {
   if (typeof document === "undefined") return;
   const href = normalizeBrandingAssetUrl(url);
-  if (!href) return;
-
   const selectors = [
     "link[rel='icon']",
     "link[rel='shortcut icon']",
@@ -132,10 +178,20 @@ export function applyDocumentFavicon(url: string | null | undefined): void {
     "link[rel='apple-touch-icon']",
   ];
   const existing = document.querySelectorAll(selectors.join(","));
+
+  if (!href || isPrepcorexBrandAssetUrl(href)) {
+    existing.forEach((node) => {
+      const el = node as HTMLLinkElement;
+      const current = el.getAttribute("href") || el.href || "";
+      if (!current || isPrepcorexIconHref(current)) el.remove();
+    });
+    return;
+  }
+
   existing.forEach((node) => {
     const el = node as HTMLLinkElement;
     // Drop Next's baked-in /favicon.ico hint so the partner URL wins.
-    if ((el.getAttribute("href") || "").includes("favicon.ico")) {
+    if (isPrepcorexIconHref(el.getAttribute("href") || el.href || "")) {
       el.remove();
       return;
     }

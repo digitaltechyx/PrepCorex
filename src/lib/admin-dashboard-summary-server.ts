@@ -104,45 +104,27 @@ async function pendingDocs(
   }
 }
 
-/** Inbound lines on the Notifications Pending tab, including pending_approval and dock receive. */
+/** Inbound lines on the Notifications Pending tab: pending and pending approval only. */
 async function pendingInventoryDocs(allowedUserIds: Set<string>): Promise<QueryDoc[]> {
   const db = adminDb();
   const byId = new Map<string, QueryDoc>();
-  const addDocs = (
-    docs: Array<{ id: string; ref: { path: string }; data: () => Record<string, unknown> }>
-  ) => {
-    for (const d of docs) {
-      if (!allowedUserIds.has(uidFromDocPath(d.ref.path))) continue;
-      byId.set(d.ref.path, {
-        id: d.id,
-        ref: { path: d.ref.path },
-        data: () => d.data() as Record<string, unknown>,
-      });
-    }
-  };
 
   try {
     const snap = await db
       .collectionGroup("inventoryRequests")
       .where("status", "in", [...INVENTORY_PENDING_STATUS_QUERY])
       .get();
-    addDocs(
-      snap.docs.filter((d: { data: () => Record<string, unknown> }) =>
-        isPendingInventoryNotificationStatus(d.data().status)
-      )
-    );
+    for (const d of snap.docs) {
+      if (!allowedUserIds.has(uidFromDocPath(d.ref.path))) continue;
+      if (!isPendingInventoryNotificationStatus(d.data().status)) continue;
+      byId.set(d.ref.path, {
+        id: d.id,
+        ref: { path: d.ref.path },
+        data: () => d.data() as Record<string, unknown>,
+      });
+    }
   } catch (e) {
     console.warn("[dashboard-summary] inventory pending query failed:", e);
-  }
-
-  try {
-    const openSnap = await db
-      .collectionGroup("inventoryRequests")
-      .where("fulfillmentStatus", "==", "open")
-      .get();
-    addDocs(openSnap.docs);
-  } catch (e) {
-    console.warn("[dashboard-summary] inventory open-receive query failed:", e);
   }
 
   return [...byId.values()];
@@ -182,7 +164,7 @@ async function scopedDocs(
     try {
       const snap = await db
         .collection(collectionId)
-        .where("status", "in", ["pending", "Pending", "partial", "Partial"])
+        .where("status", "in", ["pending", "Pending"])
         .get();
       return mapScopedDocs(snap.docs, allowedUserIds, opts);
     } catch (e) {
@@ -194,7 +176,7 @@ async function scopedDocs(
   try {
     const snap = await db
       .collectionGroup(collectionId)
-      .where("status", "in", ["pending", "Pending", "partial", "Partial"])
+      .where("status", "in", ["pending", "Pending"])
       .get();
     return mapScopedDocs(snap.docs, allowedUserIds);
   } catch (e) {
@@ -205,7 +187,7 @@ async function scopedDocs(
 
 /**
  * Pending-only count for Notifications types (Pending tab).
- * Each inbound line is its own row. Dispose batches stay one row, including partial.
+ * Each inbound line is its own row. Dispose batches stay one row while pending.
  */
 export async function countPendingRequests(allowedUserIds: Set<string>): Promise<number> {
   const [

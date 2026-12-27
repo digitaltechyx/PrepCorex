@@ -4,7 +4,10 @@ import {
   ORGANIZATIONS_COLLECTION,
 } from "@/lib/organization-constants";
 import { isMasterAppHost, normalizeAppHost } from "@/lib/organization-host";
-import { normalizeBrandingAssetUrl } from "@/lib/organization-branding";
+import {
+  isPrepcorexBrandAssetUrl,
+  normalizeBrandingAssetUrl,
+} from "@/lib/organization-branding";
 import type { OrganizationBranding, OrganizationModel, OrganizationStatus, UserFeature } from "@/types";
 
 /** Safe org snapshot for public / client branding (no secrets). */
@@ -65,6 +68,11 @@ function mapDoc(
   const brandingRaw = data.branding && typeof data.branding === "object" ? data.branding : null;
   const pack = data.featurePack && typeof data.featurePack === "object" ? data.featurePack : null;
   const allowedRaw = Array.isArray(pack?.allowedFeatures) ? pack.allowedFeatures : [];
+  const isMaster = Boolean(data.isMaster) || id === MASTER_ORGANIZATION_ID;
+  const logoUrl = normalizeBrandingAssetUrl(brandingRaw?.logoUrl ? String(brandingRaw.logoUrl) : null);
+  const faviconUrl = normalizeBrandingAssetUrl(
+    brandingRaw?.faviconUrl ? String(brandingRaw.faviconUrl) : null
+  );
   return {
     id,
     name: String(data.name || id),
@@ -75,12 +83,12 @@ function mapDoc(
         : "draft",
     primaryDomain: data.primaryDomain ? String(data.primaryDomain) : null,
     domainVerified: Boolean(data.domainVerified),
-    isMaster: Boolean(data.isMaster) || id === MASTER_ORGANIZATION_ID,
+    isMaster,
     branding: brandingRaw
       ? {
           appName: brandingRaw.appName ? String(brandingRaw.appName) : null,
-          logoUrl: normalizeBrandingAssetUrl(brandingRaw.logoUrl ? String(brandingRaw.logoUrl) : null),
-          faviconUrl: normalizeBrandingAssetUrl(brandingRaw.faviconUrl ? String(brandingRaw.faviconUrl) : null),
+          logoUrl: isMaster || !isPrepcorexBrandAssetUrl(logoUrl) ? logoUrl : null,
+          faviconUrl: isMaster || !isPrepcorexBrandAssetUrl(faviconUrl) ? faviconUrl : null,
           primaryColor: brandingRaw.primaryColor ? String(brandingRaw.primaryColor) : null,
           emailFromName: brandingRaw.emailFromName ? String(brandingRaw.emailFromName) : null,
           loginTagline: brandingRaw.loginTagline ? String(brandingRaw.loginTagline) : null,

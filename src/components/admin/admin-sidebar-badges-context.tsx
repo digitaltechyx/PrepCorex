@@ -4,7 +4,7 @@ import React, { createContext, useContext } from "react";
 import { useAuth } from "@/hooks/use-auth";
 import { useManagedUsers } from "@/hooks/use-managed-users";
 import { useAdminSidebarBadges } from "@/hooks/use-admin-sidebar-badges";
-import { isPartnerOrganizationOperator } from "@/lib/permissions";
+import { isPartnerOrganizationOperator, isPlatformStaff } from "@/lib/permissions";
 
 type AdminSidebarBadgesValue = ReturnType<typeof useAdminSidebarBadges>;
 
@@ -23,7 +23,10 @@ export function AdminSidebarBadgesProvider({
 }) {
   const { userProfile } = useAuth();
   const { managedUsers } = useManagedUsers();
-  const isPartnerOperator = isPartnerOrganizationOperator(userProfile);
+  // Platform admins can still have organizationRole stamped on their profile.
+  // They must keep the platform pending count, not the partner badge path.
+  const isPartnerOperator =
+    isPartnerOrganizationOperator(userProfile) && !isPlatformStaff(userProfile);
   const badges = useAdminSidebarBadges(managedUsers, Boolean(userProfile?.uid), {
     organizationId: isPartnerOperator ? userProfile?.organizationId : null,
   });

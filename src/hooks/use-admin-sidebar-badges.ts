@@ -26,6 +26,8 @@ import {
 } from "@/lib/marketplace-pending-orders";
 
 function ownerUid(doc: QueryDocumentSnapshot): string | null {
+  const parts = doc.ref.path.split("/");
+  if (parts[0] === "users" && parts[1]) return parts[1];
   return doc.ref.parent.parent?.id ?? null;
 }
 
@@ -163,6 +165,9 @@ export function useAdminSidebarBadges(
     apiFee: [] as QueryDocumentSnapshot[],
   });
   const recomputePendingRequestsCountRef = useRef<() => void>(() => {});
+  /** Platform staff: one Admin SDK pending count so the card does not wait on client listeners. */
+  const serverPendingStateRef = useRef<"idle" | "ok" | "failed">("idle");
+  const pendingFailedKeysRef = useRef(new Set<string>());
 
   /** Tear down expensive collectionGroup listeners while the admin tab is in the background. */
   const [tabVisible, setTabVisible] = useState(() =>
@@ -206,6 +211,61 @@ export function useAdminSidebarBadges(
       pendingCommissionAgentsCount,
     ]
   );
+
+  // Platform staff: load the shared pending count once from Admin SDK.
+  // Client collectionGroup listeners can fail or finish late, which left the
+  // dashboard card and Notifications badge at 0 until the Notifications page loaded.
+  // Cost: one pending-count read when the admin shell is visible. Not a timer.
+  useEffect(() => {
+    if (!enabled || !tabVisible || partnerOrgId) return;
+
+    let cancelled = false;
+    serverPendingStateRef.current = "idle";
+
+    const loadServerPendingCount = async () => {
+      try {
+        const { auth } = await import("@/lib/firebase");
+        const user = auth.currentUser;
+        if (!user) {
+          serverPendingStateRef.current = "failed";
+          recomputePendingRequestsCountRef.current();
+          return;
+        }
+        const token = await user.getIdToken();
+        const res = await fetch(`/api/admin/pending-requests-count?t=${Date.now()}`, {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: "no-store",
+        });
+        if (cancelled) return;
+        if (!res.ok) {
+          serverPendingStateRef.current = "failed";
+          recomputePendingRequestsCountRef.current();
+          return;
+        }
+        const data = (await res.json()) as { pendingRequestsCount?: number };
+        if (cancelled) return;
+        const nextPending = Number(data.pendingRequestsCount) || 0;
+        serverPendingStateRef.current = "ok";
+        setPendingRequestsCount(nextPending);
+        setPendingRequestsCountReady(true);
+        try {
+          sessionStorage.setItem("admin-pending-requests-count", String(nextPending));
+        } catch {
+          /* ignore quota / private mode */
+        }
+      } catch (e) {
+        if (cancelled) return;
+        serverPendingStateRef.current = "failed";
+        console.warn("[AdminSidebarBadges] pending count request failed", e);
+        recomputePendingRequestsCountRef.current();
+      }
+    };
+
+    void loadServerPendingCount();
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled, tabVisible, partnerOrgId]);
 
   // White-label partners: client collectionGroup listeners fail or return empty when
   // request docs lack organizationId. Use Admin SDK badge API instead (tab-visible poll).
@@ -281,12 +341,12 @@ export function useAdminSidebarBadges(
     if (!enabled || !tabVisible || partnerOrgId) return;
 
     let cancelled = false;
+    pendingFailedKeysRef.current = new Set();
 
     const pendingReadyRef = { current: new Set<string>() };
     const PENDING_LISTENER_KEYS = [
       "ship",
       "inv",
-      "invOpen",
       "ret",
       "dispose",
       "del",
@@ -302,6 +362,11 @@ export function useAdminSidebarBadges(
       // Avoid wiping the badge to 0 before managed users finish loading.
       if (managedUidSetRef.current.size === 0) return;
       if (pendingReadyRef.current.size < PENDING_LISTENER_KEYS.length) return;
+      // A failed listener used to mark the count ready and publish 0.
+      // Keep the Admin SDK count when a required pending listener failed.
+      if (pendingFailedKeysRef.current.size > 0 && serverPendingStateRef.current !== "failed") {
+        return;
+      }
       const nextPending = countPendingNotificationDocs(
         managedUidSetRef.current,
         pendingDocsRef.current
@@ -328,11 +393,6 @@ export function useAdminSidebarBadges(
       ...orgEq,
       where("status", "in", [...INVENTORY_PENDING_STATUS_QUERY])
     );
-    const inventoryOpenQ = query(
-      collectionGroup(db, "inventoryRequests"),
-      ...orgEq,
-      where("fulfillmentStatus", "==", "open")
-    );
     const returnsQ = query(
       collectionGroup(db, "productReturns"),
       ...orgEq,
@@ -358,16 +418,15 @@ export function useAdminSidebarBadges(
       ...orgEq,
       where("status", "in", ["pending", "Pending"])
     );
-    const actionableBatchStatuses = ["pending", "Pending", "partial", "Partial"];
     const inboundBatchesQ = query(
       collectionGroup(db, "inboundBatches"),
       ...orgEq,
-      where("status", "in", actionableBatchStatuses)
+      where("status", "in", ["pending", "Pending", "partial", "Partial"])
     );
     const disposeBatchesQ = query(
       collectionGroup(db, "disposeBatches"),
       ...orgEq,
-      where("status", "in", actionableBatchStatuses)
+      where("status", "in", ["pending", "Pending"])
     );
     const walletTopupQ = query(
       collectionGroup(db, LABEL_WALLET_TOPUP_COLLECTION),
@@ -447,6 +506,11 @@ export function useAdminSidebarBadges(
     };
 
     const markPendingReady = (key: string) => {
+      pendingFailedKeysRef.current.delete(key);
+      pendingReadyRef.current.add(key);
+    };
+    const markPendingFailed = (key: string) => {
+      pendingFailedKeysRef.current.add(key);
       pendingReadyRef.current.add(key);
     };
 
@@ -460,7 +524,7 @@ export function useAdminSidebarBadges(
         recomputePendingRequestsCount();
       },
       (err) => {
-        markPendingReady("ship");
+        markPendingFailed("ship");
         onListenerError("shipmentRequests")(err);
         recomputePendingRequestsCount();
       }
@@ -469,41 +533,14 @@ export function useAdminSidebarBadges(
       inventoryQ,
       (snap) => {
         if (cancelled) return;
-        const openDocs = pendingDocsRef.current.inv.filter(
-          (docSnap) => String(docSnap.data().fulfillmentStatus || "").trim().toLowerCase() === "open"
-        );
-        const merged = new Map(snap.docs.map((docSnap) => [docSnap.ref.path, docSnap]));
-        for (const docSnap of openDocs) merged.set(docSnap.ref.path, docSnap);
-        pendingDocsRef.current.inv = [...merged.values()];
+        pendingDocsRef.current.inv = snap.docs;
         setInventoryPendingCount(snap.size);
         markPendingReady("inv");
         recomputePendingRequestsCount();
       },
       (err) => {
-        markPendingReady("inv");
+        markPendingFailed("inv");
         onListenerError("inventoryRequests")(err);
-        recomputePendingRequestsCount();
-      }
-    );
-    const unsubInvOpen = onSnapshot(
-      inventoryOpenQ,
-      (snap) => {
-        if (cancelled) return;
-        const pendingDocs = pendingDocsRef.current.inv.filter((docSnap) => {
-          const status = String(docSnap.data().status || "")
-            .trim()
-            .toLowerCase();
-          return status === "pending" || status === "pending_approval";
-        });
-        const merged = new Map(pendingDocs.map((docSnap) => [docSnap.ref.path, docSnap]));
-        for (const docSnap of snap.docs) merged.set(docSnap.ref.path, docSnap);
-        pendingDocsRef.current.inv = [...merged.values()];
-        markPendingReady("invOpen");
-        recomputePendingRequestsCount();
-      },
-      (err) => {
-        markPendingReady("invOpen");
-        onListenerError("inventoryRequestsOpen")(err);
         recomputePendingRequestsCount();
       }
     );
@@ -517,7 +554,7 @@ export function useAdminSidebarBadges(
         recomputePendingRequestsCount();
       },
       (err) => {
-        markPendingReady("ret");
+        markPendingFailed("ret");
         onListenerError("productReturns")(err);
         recomputePendingRequestsCount();
       }
@@ -532,7 +569,7 @@ export function useAdminSidebarBadges(
         recomputePendingRequestsCount();
       },
       (err) => {
-        markPendingReady("dispose");
+        markPendingFailed("dispose");
         onListenerError("disposeRequests")(err);
         recomputePendingRequestsCount();
       }
@@ -547,7 +584,7 @@ export function useAdminSidebarBadges(
         recomputePendingRequestsCount();
       },
       (err) => {
-        markPendingReady("del");
+        markPendingFailed("del");
         onListenerError("deleteRequests")(err);
         recomputePendingRequestsCount();
       }
@@ -562,7 +599,7 @@ export function useAdminSidebarBadges(
         recomputePendingRequestsCount();
       },
       (err) => {
-        markPendingReady("quarantine");
+        markPendingFailed("quarantine");
         onListenerError("quarantineRequests")(err);
         recomputePendingRequestsCount();
       }
@@ -577,7 +614,7 @@ export function useAdminSidebarBadges(
         recomputePendingRequestsCount();
       },
       (err) => {
-        markPendingReady("labelRefund");
+        markPendingFailed("labelRefund");
         onListenerError("labelRefundRequests")(err);
         recomputePendingRequestsCount();
       }
@@ -600,7 +637,7 @@ export function useAdminSidebarBadges(
         recomputePendingRequestsCount();
       },
       (err) => {
-        markPendingReady("disposeBatches");
+        markPendingFailed("disposeBatches");
         onListenerError("disposeBatches")(err);
         recomputePendingRequestsCount();
       }
@@ -614,7 +651,7 @@ export function useAdminSidebarBadges(
         recomputePendingRequestsCount();
       },
       (err) => {
-        markPendingReady("wallet");
+        markPendingFailed("wallet");
         onListenerError(LABEL_WALLET_TOPUP_COLLECTION)(err);
         recomputePendingRequestsCount();
       }
@@ -628,7 +665,7 @@ export function useAdminSidebarBadges(
         recomputePendingRequestsCount();
       },
       (err) => {
-        markPendingReady("apiFee");
+        markPendingFailed("apiFee");
         onListenerError(LABEL_API_FEE_PAYMENT_COLLECTION)(err);
         recomputePendingRequestsCount();
       }
@@ -714,7 +751,6 @@ export function useAdminSidebarBadges(
       cancelled = true;
       unsub1();
       unsub2();
-      unsubInvOpen();
       unsub3();
       unsub4();
       unsub5();

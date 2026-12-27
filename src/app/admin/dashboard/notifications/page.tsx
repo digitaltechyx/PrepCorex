@@ -185,8 +185,8 @@ function notificationTabStatus(row: NotificationRow): string {
   if (row.type === "inventory_request") {
     // Partial receive workflow still open.
     if (row.isInboundPartialReceive) return "partial";
-    // Approved, waiting on dock receive — keep under Pending so partners see actionable work.
-    if (row.inboundDisplayStatus === "pending_receive") return "pending";
+    // Approved inbound waiting on dock receive belongs with approved requests.
+    if (row.inboundDisplayStatus === "pending_receive") return "approved";
     // Normal/partial receive finished (or legacy complete).
     if (row.inboundDisplayStatus === "complete") return "closed";
     if (row.inboundDisplayStatus === "pending") return "pending";
@@ -194,8 +194,6 @@ function notificationTabStatus(row: NotificationRow): string {
     if (row.inboundDisplayStatus === "cancelled") return "cancelled";
   }
   const status = normStatus(row.status);
-  // Dispose batches still use pending → partial → completed.
-  if (row.type === "dispose_request" && status === "partial") return "pending";
   if (row.type === "dispose_request" && status === "completed") return "closed";
   if (row.type === "shipment_request" && row.outboundPartialOpen && status === "confirmed") {
     return "partial";
@@ -714,7 +712,6 @@ export default function AdminNotificationsPage() {
           const [
             shipSnap,
             invPendingSnap,
-            invOpenSnap,
             retSnap,
             disposeSnap,
             disposeBatchSnap,
@@ -728,20 +725,9 @@ export default function AdminNotificationsPage() {
             getDocs(
               query(collectionGroup(db, "inventoryRequests"), where("status", "in", inventoryPendingStatus))
             ),
-            getDocs(query(collectionGroup(db, "inventoryRequests"), where("fulfillmentStatus", "==", "open"))),
             getDocs(query(collectionGroup(db, "productReturns"), where("status", "in", pendingStatus))),
-            getDocs(
-              query(
-                collectionGroup(db, "disposeRequests"),
-                where("status", "in", ["pending", "Pending", "partial", "Partial"])
-              )
-            ),
-            getDocs(
-              query(
-                collectionGroup(db, "disposeBatches"),
-                where("status", "in", ["pending", "Pending", "partial", "Partial"])
-              )
-            ),
+            getDocs(query(collectionGroup(db, "disposeRequests"), where("status", "in", pendingStatus))),
+            getDocs(query(collectionGroup(db, "disposeBatches"), where("status", "in", pendingStatus))),
             getDocs(query(collectionGroup(db, "deleteRequests"), where("status", "in", pendingStatus))),
             getDocs(query(collection(db, QUARANTINE_REQUESTS), where("status", "in", pendingStatus))),
             getDocs(
@@ -779,12 +765,8 @@ export default function AdminNotificationsPage() {
               .filter((row) => managed.has(row.userId))
           );
 
-          const inventoryDocs = new Map<string, (typeof invPendingSnap.docs)[number]>();
-          for (const d of [...invPendingSnap.docs, ...invOpenSnap.docs]) {
-            inventoryDocs.set(d.ref.path, d);
-          }
           setInventoryRequests(
-            [...inventoryDocs.values()]
+            invPendingSnap.docs
               .map((d) => {
                 const userId = d.ref.path.split("/")[1];
                 const data = d.data() as InventoryRequest & {

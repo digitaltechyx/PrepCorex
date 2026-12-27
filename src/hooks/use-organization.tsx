@@ -13,10 +13,12 @@ import type { OrganizationBranding, UserFeature } from "@/types";
 import {
   applyDocumentFavicon,
   applyOrganizationTheme,
-  normalizeBrandingAssetUrl,
   resolveAppDisplayName,
   resolveFaviconUrl,
+  normalizeBrandingAssetUrl,
+  resolvePartnerLogoUrl,
 } from "@/lib/organization-branding";
+import { isMasterAppHost } from "@/lib/organization-host";
 
 export type ClientOrganization = {
   id: string;
@@ -89,15 +91,25 @@ export function OrganizationProvider({ children }: { children: ReactNode }) {
         setOrganization(null);
         setUnresolved(true);
         setUnresolvedReason(String(data.reason || "unknown_host"));
+      } else if (typeof window !== "undefined" && !isMasterAppHost(window.location.hostname)) {
+        setOrganization(null);
+        setUnresolved(true);
+        setUnresolvedReason("unavailable");
       } else {
         setOrganization(MASTER_FALLBACK);
         setUnresolved(false);
         setUnresolvedReason(null);
       }
     } catch {
-      setOrganization(MASTER_FALLBACK);
-      setUnresolved(false);
-      setUnresolvedReason(null);
+      if (typeof window !== "undefined" && !isMasterAppHost(window.location.hostname)) {
+        setOrganization(null);
+        setUnresolved(true);
+        setUnresolvedReason("unavailable");
+      } else {
+        setOrganization(MASTER_FALLBACK);
+        setUnresolved(false);
+        setUnresolvedReason(null);
+      }
     } finally {
       setLoading(false);
     }
@@ -121,6 +133,12 @@ export function OrganizationProvider({ children }: { children: ReactNode }) {
     }
   }, [organization]);
 
+  useEffect(() => {
+    if (organization || loading) return;
+    if (typeof window === "undefined" || isMasterAppHost(window.location.hostname)) return;
+    applyDocumentFavicon(null);
+  }, [organization, loading]);
+
   const value = useMemo<OrganizationContextValue>(() => {
     const org = organization;
     return {
@@ -128,11 +146,23 @@ export function OrganizationProvider({ children }: { children: ReactNode }) {
       loading,
       unresolved,
       unresolvedReason,
-      appName: resolveAppDisplayName(org?.branding, org?.name),
-      logoUrl: normalizeBrandingAssetUrl(org?.branding?.logoUrl),
+      appName: org
+        ? resolveAppDisplayName(
+            org.branding,
+            org.isMaster ? org.name : org.branding?.appName || org.name
+          )
+        : "",
+      logoUrl: org?.isMaster
+        ? normalizeBrandingAssetUrl(org.branding?.logoUrl)
+        : resolvePartnerLogoUrl(org?.branding),
       loginTagline: org?.branding?.loginTagline || null,
       supportEmail: org?.branding?.supportEmail || null,
-      isMaster: org?.isMaster !== false && !unresolved,
+      // Partner hosts never count as PrepCorex. Master hosts keep PrepCorex while branding loads.
+      isMaster: org
+        ? Boolean(org.isMaster) && !unresolved
+        : loading &&
+          typeof window !== "undefined" &&
+          isMasterAppHost(window.location.hostname),
       refresh,
     };
   }, [organization, loading, unresolved, unresolvedReason, refresh]);
@@ -145,16 +175,18 @@ export function OrganizationProvider({ children }: { children: ReactNode }) {
 export function useOrganization(): OrganizationContextValue {
   const ctx = useContext(OrganizationContext);
   if (!ctx) {
+    const masterHost =
+      typeof window === "undefined" || isMasterAppHost(window.location.hostname);
     return {
-      organization: MASTER_FALLBACK,
+      organization: masterHost ? MASTER_FALLBACK : null,
       loading: false,
-      unresolved: false,
-      unresolvedReason: null,
-      appName: "PrepCorex",
+      unresolved: !masterHost,
+      unresolvedReason: masterHost ? null : "unavailable",
+      appName: masterHost ? "PrepCorex" : "",
       logoUrl: null,
       loginTagline: null,
       supportEmail: null,
-      isMaster: true,
+      isMaster: masterHost,
       refresh: async () => undefined,
     };
   }

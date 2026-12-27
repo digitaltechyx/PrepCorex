@@ -22,9 +22,15 @@ export async function GET(request: NextRequest) {
       if (partnerIcon) {
         return NextResponse.redirect(new URL(partnerIcon, request.url), 307);
       }
+      // Partner host with no uploaded favicon or logo: do not serve PrepCorex.
+      return new NextResponse(null, { status: 404 });
+    }
+    if (!resolved.ok) {
+      return new NextResponse(null, { status: 404 });
     }
   } catch (e) {
     console.error("[api/branding/favicon] resolve failed", e);
+    return new NextResponse(null, { status: 404 });
   }
 
   return NextResponse.redirect(new URL(PREPCOREX_ICON, request.url), 307);

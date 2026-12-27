@@ -30,9 +30,11 @@ import {
 import {
   buildBuyLabelCardStatementPdf,
   downloadBuyLabelCardStatementPdf,
+  loadBrandLogoDataUrl,
   loadPrepcorexLogoDataUrl,
   selectBuyLabelCardCharges,
 } from "@/lib/buy-label-card-statement";
+import { useOrganization } from "@/hooks/use-organization";
 import { LabelRefundRequestDialog } from "@/components/labels/label-refund-request-dialog";
 import {
   Dialog,
@@ -309,6 +311,7 @@ export function PurchasedLabelsPanel({
   const outerGap = compactLayout ? "space-y-3 sm:space-y-6" : "space-y-6";
   const cardPad = compactLayout ? "p-3 sm:p-6" : undefined;
   const { user, userProfile } = useAuth();
+  const { isMaster, logoUrl, appName, supportEmail } = useOrganization();
   const { toast } = useToast();
   const [statementBusy, setStatementBusy] = useState(false);
   const [statementOpen, setStatementOpen] = useState(false);
@@ -547,7 +550,12 @@ export function PurchasedLabelsPanel({
         userProfile?.email ||
         "Client account";
       const email = accountEmail || userProfile?.email || undefined;
-      const logoDataUrl = await loadPrepcorexLogoDataUrl();
+      const brandName = isMaster ? "PrepCorex" : String(appName || "").trim() || "Account";
+      const logoDataUrl = isMaster
+        ? await loadPrepcorexLogoDataUrl()
+        : logoUrl
+          ? await loadBrandLogoDataUrl(logoUrl)
+          : null;
       const bytes = buildBuyLabelCardStatementPdf({
         accountName: name,
         accountEmail: email,
@@ -555,11 +563,17 @@ export function PurchasedLabelsPanel({
         endDate: statementTo,
         rows,
         logoDataUrl,
+        brandName,
+        supportEmail: isMaster ? "support@prepcorex.com" : supportEmail,
       });
       const stamp = format(new Date(), "yyyy-MM-dd");
+      const fileSlug = brandName
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "") || "account";
       downloadBuyLabelCardStatementPdf(
         bytes,
-        `prepcorex-buy-labels-card-statement-${stamp}.pdf`
+        `${fileSlug}-buy-labels-card-statement-${stamp}.pdf`
       );
       toast({
         title: "Card statement downloaded",

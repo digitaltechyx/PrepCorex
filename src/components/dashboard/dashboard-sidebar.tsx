@@ -121,7 +121,7 @@ export function DashboardSidebar() {
   const { userProfile } = useAuth();
   const { appName, logoUrl, isMaster } = useOrganization();
   const sidebarLogoSrc = logoUrl || (isMaster ? brandLogoSrc : "");
-  const sidebarLogoAlt = appName || "PrepCorex";
+  const sidebarLogoAlt = appName || (isMaster ? "PrepCorex" : "App");
   const { setOpenMobile, isMobile } = useSidebar();
   const { managedUsers } = useManagedUsers();
   const {

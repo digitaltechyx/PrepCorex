@@ -35,12 +35,6 @@ export const INVENTORY_PENDING_STATUS_QUERY = [
   "pending approval",
 ] as const;
 
-/** Inbound/dispose batch parents stay actionable while pending or partial. */
-export function isActionableBatchStatus(status: unknown): boolean {
-  const s = normStatus(status);
-  return s === "pending" || s === "partial";
-}
-
 export type PendingNotificationCountItem = {
   id: string;
   uid: string;
@@ -53,17 +47,9 @@ export type PendingNotificationCountItem = {
   inboundWorkflowVersion?: unknown;
 };
 
-/** Pending tab: new inbound, plus approved inbound still waiting on dock receive. */
+/** Pending tab covers inbound requests that are still pending approval. */
 export function isPendingInventoryNotificationItem(item: PendingNotificationCountItem): boolean {
-  if (isPendingInventoryNotificationStatus(item.status)) return true;
-  const status = String(item.status ?? "")
-    .trim()
-    .toLowerCase();
-  if (status !== "approved") return false;
-  if (String(item.fulfillmentStatus ?? "").trim().toLowerCase() !== "open") return false;
-  // Partial-receive inbound stays on the Partial tab.
-  if (String(item.inboundReceiveMode ?? "").trim().toLowerCase() === "partial") return false;
-  return true;
+  return isPendingInventoryNotificationStatus(item.status);
 }
 
 export type PendingNotificationCountBags = {
@@ -82,9 +68,9 @@ export type PendingNotificationCountBags = {
 
 /**
  * Count rows that belong on Notifications → Pending (managed users only).
+ * Only requests whose status is still pending.
  * Each inbound request is its own row, including lines inside a multi-line batch.
  * Dispose lines that belong to a batch are replaced by that batch row.
- * A partial dispose batch stays on Pending.
  */
 export function countPendingNotificationItems(
   managedUids: Set<string>,
@@ -102,20 +88,24 @@ export function countPendingNotificationItems(
     }
   };
 
-  addOwned(bags.ship);
-  addOwned(bags.ret);
-  addOwned(bags.del);
-  addOwned(bags.labelRefund);
-  addOwned(bags.wallet);
-  addOwned(bags.apiFee);
+  const notPending = (d: PendingNotificationCountItem) => !isPendingRequestStatus(d.status);
+  addOwned(bags.ship, notPending);
+  addOwned(bags.ret, notPending);
+  addOwned(bags.del, notPending);
+  addOwned(bags.labelRefund, notPending);
+  addOwned(bags.wallet, notPending);
+  addOwned(bags.apiFee, notPending);
   addOwned(bags.inv, (d) => !isPendingInventoryNotificationItem(d));
   // Any dispose line with batchId is represented by the dispose batch row.
-  addOwned(bags.dispose, (d) => Boolean(String(d.batchId || "").trim()));
-  addOwned(bags.quarantine);
+  addOwned(
+    bags.dispose,
+    (d) => notPending(d) || Boolean(String(d.batchId || "").trim())
+  );
+  addOwned(bags.quarantine, notPending);
 
   for (const d of bags.disposeBatches) {
     if (!managedUids.has(d.uid)) continue;
-    if (!isActionableBatchStatus(d.status)) continue;
+    if (!isPendingRequestStatus(d.status)) continue;
     count += 1;
   }
 

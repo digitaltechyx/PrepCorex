@@ -11,6 +11,7 @@ import {
   resolveAppDisplayName,
   resolveFaviconUrl,
 } from "@/lib/organization-branding";
+import { isMasterAppHost } from "@/lib/organization-host";
 import {
   readAppHostFromHeaders,
   resolveOrganizationForHost,
@@ -41,19 +42,41 @@ export async function generateMetadata(): Promise<Metadata> {
         description:
           String(org.branding?.loginTagline || "").trim() ||
           `${title} inventory management`,
-        icons: {
-          // Prefer logo/favicon URL; fall back to host-aware API (not app/favicon.ico route —
-          // a route folder there breaks Next.js metadata builds on Vercel).
-          icon: [{ url: favicon || "/api/branding/favicon" }],
-          apple: favicon || "/api/branding/favicon",
-          shortcut: favicon || "/api/branding/favicon",
-        },
+        icons: favicon
+          ? {
+              icon: [{ url: favicon }],
+              apple: favicon,
+              shortcut: favicon,
+            }
+          : { icon: [] },
         // Avoid serving the PrepCorex webmanifest name/icons on partner hosts.
+        manifest: undefined,
+      };
+    }
+    if (!resolved.ok || !isMasterAppHost(host)) {
+      return {
+        title: "Portal",
+        description: "Inventory management",
+        icons: { icon: [] },
         manifest: undefined,
       };
     }
   } catch (e) {
     console.error("[layout] generateMetadata org resolve failed", e);
+    try {
+      const headerList = await headers();
+      const host = readAppHostFromHeaders(headerList);
+      if (!isMasterAppHost(host)) {
+        return {
+          title: "Portal",
+          description: "Inventory management",
+          icons: { icon: [] },
+          manifest: undefined,
+        };
+      }
+    } catch {
+      /* master metadata below */
+    }
   }
 
   return {
