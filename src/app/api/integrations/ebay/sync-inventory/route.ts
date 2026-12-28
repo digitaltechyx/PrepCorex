@@ -3,6 +3,7 @@ import { adminAuth, adminDb } from "@/lib/firebase-admin";
 import { getValidEbayToken, getEbayApiBaseUrl } from "@/lib/ebay-api";
 import { XMLParser } from "fast-xml-parser";
 import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
+import { canCallerAccessMarketplaceUser } from "@/lib/marketplace-user-access";
 
 export const dynamic = "force-dynamic";
 
@@ -43,7 +44,7 @@ export async function POST(request: NextRequest) {
   const listingId = (body.listingId as string)?.trim() || undefined;
   const newQuantity = typeof body.newQuantity === "number" ? Math.max(0, Math.floor(body.newQuantity)) : undefined;
 
-  if (userId !== callerUid && !isAdmin) {
+  if (!(await canCallerAccessMarketplaceUser(callerUid, userId))) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
   if (!connectionId || newQuantity === undefined) {

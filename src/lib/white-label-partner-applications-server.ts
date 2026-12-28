@@ -182,7 +182,7 @@ export async function submitWhiteLabelApplication(
   const state = requireText(input.state, "State or province");
   const zipCode = requireText(input.zipCode, "ZIP / postal code", 2);
   const country = requireText(input.country, "Country");
-  const businessTaxId = requireText(input.businessTaxId, "Business tax ID (EIN Number)", 3);
+  const businessTaxId = requireText(input.businessTaxId, "Business Tax ID", 3);
   const requestedDomain = normalizePartnerDomain(String(input.requestedDomain || ""));
   if (!isValidPartnerDomain(requestedDomain)) {
     throw new Error(`Enter a valid requested domain, such as ${PARTNER_DOMAIN_EXAMPLE}.`);

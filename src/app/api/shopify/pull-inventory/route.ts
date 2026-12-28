@@ -7,6 +7,7 @@ import {
 } from "@/lib/shopify-inventory-pull";
 import { isShopifyStaffCaller } from "@/lib/shopify-inventory-sync";
 import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
+import { canCallerAccessMarketplaceUser } from "@/lib/marketplace-user-access";
 
 export const dynamic = "force-dynamic";
 
@@ -50,7 +51,7 @@ export async function POST(request: NextRequest) {
   const body = await request.json().catch(() => ({}));
   const targetUserId =
     typeof body.userId === "string" && body.userId.trim() ? body.userId.trim() : callerUid;
-  if (targetUserId !== callerUid && !isStaff) {
+  if (!(await canCallerAccessMarketplaceUser(callerUid, targetUserId))) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 

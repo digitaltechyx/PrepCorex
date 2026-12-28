@@ -4,6 +4,7 @@ import { useEffect, useState, useMemo } from "react";
 import type { ShipmentRequest, UserProfile, InventoryItem, InventoryTransfer, UserPricing, UserBoxForwardingPricing, UserPalletForwardingPricing, UserAdditionalServicesPricing, WarehouseDoc } from "@/types";
 import { formatShipmentPreferenceLabel } from "@/types";
 import { useCollection } from "@/hooks/use-collection";
+import { useOrgScopedLocations, useOrgScopedWarehouses } from "@/hooks/use-org-scoped-warehouses";
 import { useAuth } from "@/hooks/use-auth";
 import { useUserPricingCollections } from "@/hooks/use-user-pricing-collections";
 import { calculatePrepUnitPrice } from "@/lib/pricing-utils";
@@ -254,7 +255,7 @@ export function ShipmentRequestsManagement({
     isValidUserId ? `users/${userId}/inventory` : ""
   );
   const inventory = inventoryProp ?? loadedInventory;
-  const { data: locationDocs = [] } = useCollection<LocationDoc>("locations");
+  const { data: locationDocs = [] } = useOrgScopedLocations<LocationDoc>();
   const { data: inventoryTransfers = [] } = useCollection<InventoryTransfer>(
     isValidUserId ? `users/${userId}/inventoryTransfers` : ""
   );
@@ -1638,7 +1639,7 @@ function ReviewShipmentDialog({
 }) {
   const { toast } = useToast();
   const { user } = useAuth();
-  const { data: warehouses } = useCollection<WarehouseDoc>("warehouses");
+  const { data: warehouses } = useOrgScopedWarehouses<WarehouseDoc>();
   const correctWarehouseId = useMemo(() => {
     const fromRequest = String((request as ShipmentRequest & { warehouseId?: string }).warehouseId ?? "").trim();
     if (fromRequest) return fromRequest;

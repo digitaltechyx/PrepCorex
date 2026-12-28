@@ -7,6 +7,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { WhatsAppFloatingButton } from "@/components/whatsapp-floating-button";
 import { ViewAsClientProviders } from "@/components/admin/view-as-client-providers";
 import { PartnerHardNavigation } from "@/components/partner-hard-navigation";
+import { OrganizationUnavailableGate } from "@/components/organization-unavailable-gate";
 import {
   resolveAppDisplayName,
   resolveFaviconUrl,
@@ -112,7 +113,7 @@ export default function RootLayout({
           <OrganizationProvider>
             <ViewAsClientProviders>
               <PartnerHardNavigation />
-              {children}
+              <OrganizationUnavailableGate>{children}</OrganizationUnavailableGate>
               <Toaster />
               <WhatsAppFloatingButton />
             </ViewAsClientProviders>

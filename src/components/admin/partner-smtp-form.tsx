@@ -247,7 +247,7 @@ export function PartnerSmtpForm({
         <div className="space-y-1.5">
           <Label htmlFor="smtp-user">Username</Label>
           <Input id="smtp-user" value={smtpUser} onChange={(e) => setSmtpUser(e.target.value)} autoComplete="off" />
-          <p className="text-xs text-muted-foreground">Usually the full mailbox email address.</p>
+          <p className="text-xs text-muted-foreground">Enter your full business email address.</p>
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="smtp-password">

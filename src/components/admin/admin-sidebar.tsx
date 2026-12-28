@@ -68,7 +68,11 @@ import {
 } from "@/lib/permissions";
 import { hasWarehouseOpsAccess } from "@/lib/warehouse-ops-permissions";
 import { isWhiteLabelOrganizationId } from "@/lib/organization-constants";
-import { isFeatureInPartnerOrgPack } from "@/lib/feature-restriction";
+import {
+  isFeatureInPartnerOrgPack,
+  isPartnerFullOperationsPath,
+  partnerFullOperationsAllowed,
+} from "@/lib/feature-restriction";
 import { brandLogoSrc } from "@/components/logo";
 import { useOrganization } from "@/hooks/use-organization";
 
@@ -202,6 +206,11 @@ export function AdminSidebar() {
     partnerPackFeatures == null
       ? hasFeature(userProfile, feature)
       : isFeatureInPartnerOrgPack(partnerPackFeatures, feature);
+  const partnerFullOperationsOn =
+    !isPartnerOp ||
+    isMaster ||
+    Boolean(organization?.isMaster) ||
+    partnerFullOperationsAllowed(organization?.warehouseOpsEnabled);
   const { setOpenMobile, isMobile } = useSidebar();
   const [navSearch, setNavSearch] = useState("");
   const [operationsMenuOpen, setOperationsMenuOpen] = useState(() => isOperationsChildPath(pathname));
@@ -611,7 +620,9 @@ export function AdminSidebar() {
       if ((item as { warehouseOpsEntry?: boolean }).warehouseOpsEntry) {
         return {
           ...item,
-          restricted: !(isPlatformStaff(userProfile) || hasWarehouseOpsAccess(userProfile)),
+          restricted:
+            !partnerFullOperationsOn ||
+            !(isPlatformStaff(userProfile) || hasWarehouseOpsAccess(userProfile)),
         };
       }
       const anyOf = (item as { requiredFeaturesAnyOf?: readonly UserFeature[] }).requiredFeaturesAnyOf;
@@ -631,11 +642,13 @@ export function AdminSidebar() {
           (item as { requiredFeature: UserFeature }).requiredFeature
         );
       }
+      const operationsLocked =
+        !partnerFullOperationsOn && isPartnerFullOperationsPath(item.url);
       return {
         ...item,
-        restricted: !allowed,
+        restricted: operationsLocked || !allowed,
         // Hide count badges on locked items so they do not look actionable.
-        badge: !allowed ? null : item.badge,
+        badge: operationsLocked || !allowed ? null : item.badge,
       };
     });
 
@@ -656,9 +669,9 @@ export function AdminSidebar() {
     [operationsNestedItems]
   );
   const operationsMenuHref =
-    operationsNestedItems.find((item) => item.url === "/warehouse-ops")?.url ??
-    operationsNestedItems[0]?.url ??
-    "/warehouse-ops";
+    operationsNestedItems.find((item) => item.url !== "/warehouse-ops" && !item.restricted)?.url ??
+    operationsNestedItems.find((item) => item.url !== "/warehouse-ops")?.url ??
+    (hasWarehouseOpsAccess(userProfile) ? "/warehouse-ops" : "/admin/dashboard");
 
   const usersAccessNestedItems = useMemo(
     () =>

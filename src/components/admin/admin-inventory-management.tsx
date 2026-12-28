@@ -74,6 +74,7 @@ import { isIntegrationInventorySource } from "@/lib/integration-inventory-source
 import { useAuth } from "@/hooks/use-auth";
 import { applyClientInvoiceLifecycleFields } from "@/lib/client-invoice-lifecycle";
 import { useCollection } from "@/hooks/use-collection";
+import { useOrgScopedLocations } from "@/hooks/use-org-scoped-warehouses";
 import {
   draftFromMeasurementSource,
   EMPTY_UNIT_MEASUREMENTS,
@@ -635,7 +636,7 @@ export function AdminInventoryManagement({
   const { data: editLogs, loading: editLogsLoading } = useCollection<EditLog>(
     selectedUser ? `users/${selectedUser.uid}/editLogs` : ""
   );
-  const { data: locationDocs } = useCollection<InventoryLocationDoc>("locations");
+  const { data: locationDocs } = useOrgScopedLocations<InventoryLocationDoc>();
   const { data: inventoryTransfers } = useCollection<InventoryTransfer>(
     selectedUser ? `users/${selectedUser.uid}/inventoryTransfers` : ""
   );

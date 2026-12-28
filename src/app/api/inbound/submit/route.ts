@@ -78,6 +78,9 @@ export async function POST(request: NextRequest) {
       auth.organizationId ||
       String(target.organizationId || "").trim() ||
       MASTER_ORGANIZATION_ID;
+    const usesWarehouseOps =
+      organizationId === MASTER_ORGANIZATION_ID ||
+      target.organizationWarehouseOpsEnabled === true;
 
     const actorSnap = await adminDb().collection("users").doc(auth.uid).get();
     const actor = actorSnap.exists ? actorSnap.data() || {} : {};
@@ -141,13 +144,16 @@ export async function POST(request: NextRequest) {
         : "admin_submit";
       payload.receivingDate = FieldValue.serverTimestamp();
       payload.receivedQuantity = quantity;
-      if (inventoryType === "product") {
+      if (inventoryType === "product" && usesWarehouseOps) {
         // Same as admin approve → warehouse receive + putaway next.
         payload.inboundReceiveMode = "normal";
         payload.fulfillmentStatus = "open";
         payload.warehouseGoodReceivedQty = 0;
         payload.warehouseDamagedReceivedQty = 0;
         payload.inboundWorkflowVersion = 2;
+      } else if (inventoryType === "product") {
+        payload.fulfillmentStatus = "closed";
+        payload.inboundWorkflowVersion = 1;
       }
     }
 
@@ -185,36 +191,58 @@ export async function POST(request: NextRequest) {
     const batch = adminDb().batch();
     batch.set(requestRef, payload);
 
-    // Non-product inbound stocks immediately on operator approve (same as admin dashboard).
-    if (autoApprove && inventoryType !== "product") {
-      const inventoryRef = userRef.collection("inventory").doc();
-      const inventoryPayload: Record<string, unknown> = {
-        productName,
-        quantity,
-        requestedQuantity,
-        receivedQuantity: quantity,
-        sourceRequestId: requestRef.id,
-        dateAdded: FieldValue.serverTimestamp(),
-        receivingDate: FieldValue.serverTimestamp(),
-        status: "In Stock",
-        inventoryType,
-        organizationId,
-        requestedBy: auth.uid,
-        approvedBy: auth.uid,
-        approvedAt: FieldValue.serverTimestamp(),
-        remarks: line.remarks ? String(line.remarks) : "",
-      };
-      if (Array.isArray(line.imageUrls) && line.imageUrls.length > 0) {
-        inventoryPayload.imageUrls = line.imageUrls.map(String);
-      } else if (line.imageUrl) {
-        inventoryPayload.imageUrls = [String(line.imageUrl)];
+    // Non-product inbound, or partner inbound with Warehouse Ops off, stocks immediately.
+    if (autoApprove && (inventoryType !== "product" || !usesWarehouseOps)) {
+      const restockProductId = String(line.productId || "").trim();
+      const isRestock =
+        String(line.productSubType || "").trim() === "restock" && Boolean(restockProductId);
+      let restockedExisting = false;
+      if (isRestock) {
+        const productRef = userRef.collection("inventory").doc(restockProductId);
+        const productSnap = await productRef.get();
+        if (productSnap.exists) {
+          const current = Number(productSnap.data()?.quantity || 0);
+          batch.update(productRef, {
+            quantity: current + quantity,
+            receivedQuantity: quantity,
+            receivingDate: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+            sourceRequestId: requestRef.id,
+            status: "In Stock",
+          });
+          restockedExisting = true;
+        }
       }
-      if (line.sku) inventoryPayload.sku = String(line.sku);
-      if (line.containerSize) inventoryPayload.containerSize = String(line.containerSize);
-      if (line.retailIdentifier) {
-        inventoryPayload.retailIdentifier = String(line.retailIdentifier);
+      if (!restockedExisting) {
+        const inventoryRef = userRef.collection("inventory").doc();
+        const inventoryPayload: Record<string, unknown> = {
+          productName,
+          quantity,
+          requestedQuantity,
+          receivedQuantity: quantity,
+          sourceRequestId: requestRef.id,
+          dateAdded: FieldValue.serverTimestamp(),
+          receivingDate: FieldValue.serverTimestamp(),
+          status: "In Stock",
+          inventoryType,
+          organizationId,
+          requestedBy: auth.uid,
+          approvedBy: auth.uid,
+          approvedAt: FieldValue.serverTimestamp(),
+          remarks: line.remarks ? String(line.remarks) : "",
+        };
+        if (Array.isArray(line.imageUrls) && line.imageUrls.length > 0) {
+          inventoryPayload.imageUrls = line.imageUrls.map(String);
+        } else if (line.imageUrl) {
+          inventoryPayload.imageUrls = [String(line.imageUrl)];
+        }
+        if (line.sku) inventoryPayload.sku = String(line.sku);
+        if (line.containerSize) inventoryPayload.containerSize = String(line.containerSize);
+        if (line.retailIdentifier) {
+          inventoryPayload.retailIdentifier = String(line.retailIdentifier);
+        }
+        batch.set(inventoryRef, inventoryPayload);
       }
-      batch.set(inventoryRef, inventoryPayload);
     }
 
     await batch.commit();

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { adminAuth, adminDb } from "@/lib/firebase-admin";
 import { syncVeeqoOrdersForConnection } from "@/lib/veeqo-sync";
 import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
+import { canCallerAccessMarketplaceUser } from "@/lib/marketplace-user-access";
 
 export const dynamic = "force-dynamic";
 
@@ -56,7 +57,7 @@ export async function GET(request: NextRequest) {
   try {
     const { callerUid, isAdmin } = await resolveCaller(request);
     const uid = request.nextUrl.searchParams.get("userId")?.trim() || callerUid;
-    if (uid !== callerUid && !isAdmin) {
+    if (!(await canCallerAccessMarketplaceUser(callerUid, uid))) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
@@ -100,7 +101,7 @@ export async function POST(request: NextRequest) {
     const body = await request.json().catch(() => ({}));
     const uid =
       String(body.userId || request.nextUrl.searchParams.get("userId") || "").trim() || callerUid;
-    if (uid !== callerUid && !isAdmin) {
+    if (!(await canCallerAccessMarketplaceUser(callerUid, uid))) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 

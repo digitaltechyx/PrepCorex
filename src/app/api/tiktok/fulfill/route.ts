@@ -17,6 +17,10 @@ import {
 } from "@/lib/tiktok-fulfillment";
 import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
 import {
+  canCallerAccessMarketplaceUser,
+  canCallerManageMarketplaceOrders,
+} from "@/lib/marketplace-user-access";
+import {
   getValidTikTokAccessToken,
   TikTokReconnectRequired,
 } from "@/lib/tiktok-access-token";
@@ -95,24 +99,15 @@ export async function POST(request: NextRequest) {
   }
 
   let callerUid: string;
-  let isAdmin = false;
   try {
     const decoded = await verifyClientDataIdToken(token);
     callerUid = decoded.uid;
     if (!callerUid) throw new Error("No uid");
-    const userDoc = await adminDb().collection("users").doc(callerUid).get();
-    const data = userDoc.data();
-    const role = data?.role as string;
-    const roles = data?.roles as string[] | undefined;
-    isAdmin =
-      role === "admin" ||
-      role === "sub_admin" ||
-      (Array.isArray(roles) && (roles.includes("admin") || roles.includes("sub_admin")));
   } catch {
     return NextResponse.json({ error: "Invalid or expired token" }, { status: 401 });
   }
 
-  if (!isAdmin) {
+  if (!(await canCallerManageMarketplaceOrders(callerUid))) {
     return NextResponse.json(
       { error: "Only admins can mark TikTok orders as shipped." },
       { status: 403 }
@@ -140,7 +135,7 @@ export async function POST(request: NextRequest) {
       { status: 400 }
     );
   }
-  if (userId !== callerUid && !isAdmin) {
+  if (!(await canCallerAccessMarketplaceUser(callerUid, userId))) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 

@@ -15,6 +15,8 @@ import {
   FEATURE_RESTRICTED_TITLE,
   featureRestrictedDescription,
   isFeatureInPartnerOrgPack,
+  isPartnerFullOperationsPath,
+  partnerFullOperationsAllowed,
 } from "@/lib/feature-restriction";
 
 /**
@@ -48,6 +50,14 @@ export function AdminFeatureGate({ children }: { children: React.ReactNode }) {
   );
 
   // Partners: Super Admin feature pack is the live source of truth.
+  if (isPartner && !isMaster) {
+    if (
+      isPartnerFullOperationsPath(pathname) &&
+      !partnerFullOperationsAllowed(organization?.warehouseOpsEnabled)
+    ) {
+      return restricted;
+    }
+  }
   if (isPartner && organization && !isMaster && !organization.isMaster) {
     const packAllows = (feature: import("@/types").UserFeature) =>
       isFeatureInPartnerOrgPack(organization.allowedFeatures, feature);

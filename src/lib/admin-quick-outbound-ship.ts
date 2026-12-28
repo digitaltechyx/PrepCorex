@@ -8,7 +8,6 @@ import {
   collection,
   doc,
   getDoc,
-  getDocs,
   updateDoc,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
@@ -19,15 +18,15 @@ import {
 } from "@/lib/admin-warehouse-override";
 import { resolvePrepOutboundShipmentsForConfirm } from "@/lib/prep-outbound";
 import { isDefaultNj2Warehouse } from "@/lib/warehouse-display";
-import type { WarehouseDoc } from "@/types";
+import { loadScopedWarehousesForCurrentUser } from "@/lib/org-warehouse-scope-client";
+import { clientUsesWarehouseOps } from "@/lib/org-warehouse-scope";
+import type { UserProfile, WarehouseDoc } from "@/types";
 
 export async function loadAdminQuickShipWarehouse(
   preferredWarehouseId?: string | null
 ): Promise<WarehouseDoc> {
-  const snap = await getDocs(collection(db, "warehouses"));
-  const active = snap.docs
-    .map((d) => ({ id: d.id, ...d.data() } as WarehouseDoc))
-    .filter((w) => w.active !== false);
+  const scoped = await loadScopedWarehousesForCurrentUser();
+  const active = scoped.filter((w) => w.active !== false);
   if (preferredWarehouseId) {
     const preferred = active.find((w) => w.id === preferredWarehouseId);
     if (preferred) return preferred;
@@ -97,25 +96,35 @@ async function fulfillAndDispatchOne(input: {
   trackingNumber?: string | null;
 }): Promise<"bins" | "inventory"> {
   let mode: "bins" | "inventory" = "bins";
-  try {
-    await adminAutoPickAndPackOutbound({
-      warehouse: input.warehouse,
-      clientUserId: input.clientUserId,
-      shipmentRequestId: input.requestId,
-      operatorId: input.adminUid,
-    });
-  } catch {
+  if (!String(input.warehouse.id || "").trim()) {
     mode = "inventory";
     await adminShipOutboundFromInventoryOnly({
-      warehouseId: input.warehouse.id,
+      warehouseId: null,
       clientUserId: input.clientUserId,
       shipmentRequestId: input.requestId,
       operatorId: input.adminUid,
     });
+  } else {
+    try {
+      await adminAutoPickAndPackOutbound({
+        warehouse: input.warehouse,
+        clientUserId: input.clientUserId,
+        shipmentRequestId: input.requestId,
+        operatorId: input.adminUid,
+      });
+    } catch {
+      mode = "inventory";
+      await adminShipOutboundFromInventoryOnly({
+        warehouseId: input.warehouse.id,
+        clientUserId: input.clientUserId,
+        shipmentRequestId: input.requestId,
+        operatorId: input.adminUid,
+      });
+    }
   }
 
   await adminDispatchOutboundWithTracking({
-    warehouseId: input.warehouse.id,
+    warehouseId: input.warehouse.id || null,
     clientUserId: input.clientUserId,
     shipmentRequestId: input.requestId,
     trackingNumber: input.trackingNumber ?? undefined,
@@ -144,7 +153,12 @@ export async function adminQuickOutboundShipAfterCreate(input: {
   const ids = input.requestIds.map((id) => id.trim()).filter(Boolean);
   if (ids.length === 0) throw new Error("No outbound requests were created.");
 
-  const warehouse = await loadAdminQuickShipWarehouse(input.warehouseId);
+  const clientSnap = await getDoc(doc(db, "users", input.clientUserId));
+  const clientProfile = (clientSnap.data() || {}) as UserProfile;
+  const usesWarehouseOps = clientUsesWarehouseOps(clientProfile);
+  const warehouse = usesWarehouseOps
+    ? await loadAdminQuickShipWarehouse(input.warehouseId)
+    : ({ id: "", name: "inventory", code: "INV", active: true } as WarehouseDoc);
   const shipped: string[] = [];
   const errors: Array<{ requestId: string; error: string }> = [];
   const fulfillmentModes: Array<"bins" | "inventory"> = [];

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { adminAuth, adminDb } from "@/lib/firebase-admin";
 import { getValidEbayToken, getEbayApiBaseUrl } from "@/lib/ebay-api";
 import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
+import { canCallerAccessMarketplaceUser } from "@/lib/marketplace-user-access";
 
 export const dynamic = "force-dynamic";
 
@@ -41,8 +42,8 @@ export async function POST(request: NextRequest) {
   const body = await request.json().catch(() => ({}));
   const bodyUserId = typeof body.userId === "string" ? body.userId.trim() : undefined;
   const bodyConnectionId = typeof body.connectionId === "string" ? body.connectionId.trim() : undefined;
-  const uid = bodyUserId && isAdmin ? bodyUserId : callerUid;
-  if (uid !== callerUid && !isAdmin) {
+  const uid = bodyUserId || callerUid;
+  if (!(await canCallerAccessMarketplaceUser(callerUid, uid))) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 

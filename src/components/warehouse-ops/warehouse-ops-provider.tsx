@@ -1,7 +1,7 @@
 "use client";
 
 import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
-import { useCollection } from "@/hooks/use-collection";
+import { useOrgScopedWarehouses } from "@/hooks/use-org-scoped-warehouses";
 import { useAuth } from "@/hooks/use-auth";
 import type { WarehouseDoc } from "@/types";
 import { filterWarehousesForOpsUser } from "@/lib/warehouse-ops-permissions";
@@ -19,7 +19,7 @@ const WarehouseOpsContext = createContext<WarehouseOpsContextValue | undefined>(
 
 export function WarehouseOpsProvider({ children }: { children: React.ReactNode }) {
   const { userProfile } = useAuth();
-  const { data: allWarehouses, loading } = useCollection<WarehouseDoc>("warehouses");
+  const { data: allWarehouses, loading } = useOrgScopedWarehouses<WarehouseDoc>();
   const warehouses = useMemo(
     () => filterWarehousesForOpsUser(userProfile, allWarehouses),
     [userProfile, allWarehouses]

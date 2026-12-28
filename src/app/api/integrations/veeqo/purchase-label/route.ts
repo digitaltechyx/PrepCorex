@@ -7,6 +7,7 @@ import {
 } from "@/lib/veeqo-api";
 import { syncVeeqoOrdersForConnection } from "@/lib/veeqo-sync";
 import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
+import { canCallerAccessMarketplaceUser } from "@/lib/marketplace-user-access";
 
 export const dynamic = "force-dynamic";
 
@@ -47,7 +48,7 @@ export async function POST(request: NextRequest) {
     const { callerUid, isAdmin } = await resolveCaller(request);
     const body = await request.json();
     const uid = String(body.userId || "").trim() || callerUid;
-    if (uid !== callerUid && !isAdmin) {
+    if (!(await canCallerAccessMarketplaceUser(callerUid, uid))) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 

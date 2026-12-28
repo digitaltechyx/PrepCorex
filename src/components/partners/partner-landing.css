@@ -778,6 +778,24 @@
   font-weight: 600;
 }
 
+.wl-help {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-left: 6px;
+  border: 1px solid var(--wl-line);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--wl-navy);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: help;
+  vertical-align: middle;
+}
+
 .wl-field input,
 .wl-field textarea,
 .wl-field select {

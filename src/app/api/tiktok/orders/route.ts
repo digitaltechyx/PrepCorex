@@ -10,6 +10,7 @@ import {
   mergeTikTokOrderDetail,
   normalizeTikTokOrder,
 } from "@/lib/tiktok-order-normalize";
+import { canCallerAccessMarketplaceUser } from "@/lib/marketplace-user-access";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -90,7 +91,7 @@ export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const userId = searchParams.get("userId")?.trim() || callerUid;
   const connectionId = searchParams.get("connectionId")?.trim() || "";
-  if (userId !== callerUid && !isAdmin) {
+  if (!(await canCallerAccessMarketplaceUser(callerUid, userId))) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 

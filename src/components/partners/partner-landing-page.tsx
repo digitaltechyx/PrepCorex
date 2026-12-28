@@ -397,7 +397,7 @@ export function PartnerLandingPage() {
                   <Field name="businessName" label="Business Name *" value={form.businessName} onChange={(v) => patch({ businessName: v })} />
                   <Field
                     name="businessTaxId"
-                    label="Business Tax ID (EIN Number) *"
+                    label="Business Tax ID *"
                     value={form.businessTaxId}
                     onChange={(v) => patch({ businessTaxId: v })}
                     placeholder="XX-XXXXXXX"
@@ -448,7 +448,22 @@ export function PartnerLandingPage() {
               {step === 2 && (
                 <div className="wl-fields">
                   <div className="wl-field full">
-                    <label htmlFor="requested-domain">Requested Partner Domain *</label>
+                    <label htmlFor="requested-domain">
+                      Requested Partner Domain *
+                      <button
+                        type="button"
+                        className="wl-help"
+                        title="Enter the domain where your clients will open your branded portal, for example partners.yourbrand.com. Do not include https://."
+                        aria-label="Requested Partner Domain help"
+                        onClick={() =>
+                          window.alert(
+                            "Enter the domain where your clients will open your branded portal, for example partners.yourbrand.com. Do not include https://."
+                          )
+                        }
+                      >
+                        ?
+                      </button>
+                    </label>
                     <input
                       id="requested-domain"
                       name="requestedDomain"
@@ -461,7 +476,7 @@ export function PartnerLandingPage() {
                   </div>
                   <Field
                     name="brandName"
-                    label="Brand Name Clients Will See"
+                    label="App Name Your Clients Will See"
                     value={form.brandName}
                     onChange={(v) => patch({ brandName: v })}
                     placeholder={form.businessName || "Your Brand"}
@@ -563,7 +578,7 @@ export function PartnerLandingPage() {
                     I confirm I have authority to legally bind this business.
                   </label>
                   <div className="wl-field" style={{ marginTop: 12 }}>
-                    <label htmlFor="signature-name">Sign with Your Legal Name *</label>
+                    <label htmlFor="signature-name">Print Your Legal Name *</label>
                     <input
                       id="signature-name"
                       name="signatureName"

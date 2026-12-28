@@ -6,6 +6,7 @@ import {
   getValidTikTokAccessToken,
   TikTokReconnectRequired,
 } from "@/lib/tiktok-access-token";
+import { canCallerAccessMarketplaceUser } from "@/lib/marketplace-user-access";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -72,7 +73,7 @@ export async function POST(request: NextRequest) {
       { status: 400 }
     );
   }
-  if (userId !== callerUid && !isAdmin) {
+  if (!(await canCallerAccessMarketplaceUser(callerUid, userId))) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 

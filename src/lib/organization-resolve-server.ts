@@ -35,7 +35,8 @@ export type OrganizationResolveResult =
   | { ok: true; organization: ResolvedOrganization }
   | { ok: false; host: string; reason: OrganizationResolveFailureReason };
 
-const CACHE_TTL_MS = 5 * 60 * 1000;
+/** Short TTL so Activate / Inactive takes effect without a long stale host cache. */
+const CACHE_TTL_MS = 60 * 1000;
 const hostCache = new Map<string, { at: number; value: OrganizationResolveResult }>();
 
 function masterResolved(host: string): ResolvedOrganization {
@@ -117,9 +118,9 @@ function cacheSet(host: string, value: OrganizationResolveResult) {
 
 /**
  * Resolve organization from request host.
- * Fail-closed for unknown / suspended / unverified partner domains (no PrepCorex fallback).
- * Draft orgs remain resolvable so PrepCorex can sandbox before go-live.
- * Cached 5 minutes per host to avoid Firestore reads on every page/API hit.
+ * Fail-closed for unknown / draft / suspended / unverified partner domains (no PrepCorex fallback).
+ * Draft (inactive) and suspended orgs cannot serve member accounts.
+ * Cached 60 seconds per host so Activate / Inactive applies without a long stale cache.
  */
 export async function resolveOrganizationForHost(
   rawHost: string | null | undefined
@@ -163,7 +164,7 @@ export async function resolveOrganizationForHost(
 
     const organization = mapDoc(doc.id, doc.data(), host);
 
-    if (organization.status === "suspended") {
+    if (organization.status === "suspended" || organization.status === "draft") {
       const failure: OrganizationResolveResult = {
         ok: false,
         host,
@@ -173,7 +174,7 @@ export async function resolveOrganizationForHost(
       return failure;
     }
 
-    // Active partners must verify DNS. Draft stays open for sandbox testing.
+    // Active partners must verify DNS before the partner domain serves the app.
     if (organization.status === "active" && !organization.domainVerified) {
       const failure: OrganizationResolveResult = {
         ok: false,

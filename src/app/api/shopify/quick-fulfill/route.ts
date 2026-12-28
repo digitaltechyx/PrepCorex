@@ -5,6 +5,10 @@ import { shopifyAdminRestUrl } from "@/lib/shopify-api";
 import { getShopifyAccessTokenForUserShop } from "@/lib/shopify-access-token";
 import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
 import {
+  canCallerAccessMarketplaceUser,
+  canCallerManageMarketplaceOrders,
+} from "@/lib/marketplace-user-access";
+import {
   executeShopifyQuickFulfill,
   type QuickFulfillLineInput,
   type ShopifyQuickFulfillOrderLineSnapshot,
@@ -44,13 +48,7 @@ export async function POST(request: NextRequest) {
     if (!callerUid) throw new Error("No uid");
     const userDoc = await adminDb().collection("users").doc(callerUid).get();
     const data = userDoc.data();
-    const role = data?.role as string;
-    const roles = data?.roles as string[] | undefined;
-    const isAdmin =
-      role === "admin" ||
-      role === "sub_admin" ||
-      (Array.isArray(roles) && (roles.includes("admin") || roles.includes("sub_admin")));
-    if (!isAdmin) {
+    if (!(await canCallerManageMarketplaceOrders(callerUid))) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
     callerName = String(data?.name || data?.email || "Admin");
@@ -60,6 +58,9 @@ export async function POST(request: NextRequest) {
 
   const body = await request.json().catch(() => ({}));
   const userId = String(body.userId || "").trim();
+  if (userId && !(await canCallerAccessMarketplaceUser(callerUid, userId))) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
   const shop = String(body.shop || "").trim();
   const orderId = String(body.orderId || "").trim();
   const orderName =

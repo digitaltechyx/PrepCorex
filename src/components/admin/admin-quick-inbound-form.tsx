@@ -15,7 +15,11 @@ import {
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
-import { useCollection } from "@/hooks/use-collection";
+import { useOrgScopedWarehouses } from "@/hooks/use-org-scoped-warehouses";
+import { doc, getDoc } from "firebase/firestore";
+import { db } from "@/lib/firebase";
+import { clientUsesWarehouseOps } from "@/lib/org-warehouse-scope";
+import type { UserProfile } from "@/types";
 import { AddInventoryRequestForm } from "@/components/dashboard/add-inventory-request-form";
 import {
   PutawayDestinationFields,
@@ -50,7 +54,19 @@ type Props = {
 export function AdminQuickInboundForm({ userId, userName }: Props) {
   const { user, userProfile } = useAuth();
   const { toast } = useToast();
-  const { data: warehouses } = useCollection<WarehouseDoc>("warehouses");
+  const { data: warehouses } = useOrgScopedWarehouses<WarehouseDoc>();
+  const [usesWarehouseOps, setUsesWarehouseOps] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getDoc(doc(db, "users", userId)).then((snap) => {
+      if (cancelled) return;
+      setUsesWarehouseOps(clientUsesWarehouseOps((snap.data() || {}) as UserProfile));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
 
   const activeWarehouses = useMemo(
     () => warehouses.filter((w) => w.active !== false),
@@ -249,7 +265,7 @@ export function AdminQuickInboundForm({ userId, userName }: Props) {
     }
   };
 
-  const putawaySection: ReactNode = (
+  const putawaySection: ReactNode = usesWarehouseOps ? (
     <div className="min-w-0 space-y-3 overflow-hidden rounded-lg border border-indigo-300/60 bg-indigo-50/50 p-3 dark:bg-indigo-950/20 sm:p-4">
       <div className="flex min-w-0 items-center gap-2 text-sm font-semibold text-indigo-900 dark:text-indigo-100">
         <Warehouse className="h-4 w-4 shrink-0" />
@@ -410,7 +426,7 @@ export function AdminQuickInboundForm({ userId, userName }: Props) {
         </div>
       </div>
     </div>
-  );
+  ) : null;
 
   return (
     <AddInventoryRequestForm
@@ -420,6 +436,7 @@ export function AdminQuickInboundForm({ userId, userName }: Props) {
       submitMode="adminQuickStock"
       extraBeforeSubmit={putawaySection}
       validateBeforeSubmit={() => {
+        if (!usesWarehouseOps) return null;
         if (!warehouseId) return "Select a warehouse for putaway.";
         if (destinationsLoading) return "Putaway destinations are still loading.";
         if (!destinationReady) {
@@ -493,22 +510,24 @@ export function AdminQuickInboundForm({ userId, userName }: Props) {
           }
         }
 
-        const selectedWarehouse = activeWarehouses.find((w) => w.id === warehouseId);
-        try {
-          await downloadReceiveLabels({
-            warehouseCode:
-              selectedWarehouse?.code || selectedWarehouse?.name || warehouseId,
-            cartons: results.flatMap((r) => r.cartons),
-            pallets: results.flatMap((r) => r.pallets),
-          });
-        } catch (labelError: unknown) {
-          toast({
-            title: "Stock added — labels need reprint",
-            description:
-              labelError instanceof Error
-                ? labelError.message
-                : "Use warehouse receive log to reprint labels.",
-          });
+        if (usesWarehouseOps) {
+          const selectedWarehouse = activeWarehouses.find((w) => w.id === warehouseId);
+          try {
+            await downloadReceiveLabels({
+              warehouseCode:
+                selectedWarehouse?.code || selectedWarehouse?.name || warehouseId,
+              cartons: results.flatMap((r) => r.cartons),
+              pallets: results.flatMap((r) => r.pallets),
+            });
+          } catch (labelError: unknown) {
+            toast({
+              title: "Stock added — labels need reprint",
+              description:
+                labelError instanceof Error
+                  ? labelError.message
+                  : "Use warehouse receive log to reprint labels.",
+            });
+          }
         }
 
         if (errors.length > 0) {
@@ -517,6 +536,11 @@ export function AdminQuickInboundForm({ userId, userName }: Props) {
           };
         }
 
+        if (!usesWarehouseOps) {
+          return {
+            successDescription: `Added ${units} unit(s) to ${userName}'s inventory.`,
+          };
+        }
         const dest = results[0]?.putawayDestination || "warehouse";
         return {
           successDescription: `Added ${units} unit(s) to ${userName}'s inventory and put away at ${dest}.`,

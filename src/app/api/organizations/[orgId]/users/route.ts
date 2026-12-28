@@ -53,9 +53,17 @@ async function generateClientIdAdmin(): Promise<string> {
   });
 }
 
-async function findDefaultWarehouseIdAdmin(): Promise<string | null> {
+async function findDefaultWarehouseIdAdmin(
+  organizationId: string,
+  warehouseOpsEnabled: boolean
+): Promise<string | null> {
+  if (!warehouseOpsEnabled) return null;
   try {
-    const snap = await adminDb().collection("locations").limit(200).get();
+    const snap = await adminDb()
+      .collection("locations")
+      .where("organizationId", "==", organizationId)
+      .limit(200)
+      .get();
     const rows = snap.docs.map((d) => {
       const data = d.data() || {};
       return {
@@ -68,8 +76,7 @@ async function findDefaultWarehouseIdAdmin(): Promise<string | null> {
     const active = rows.filter((r) => r.active);
     const flagged = active.find((r) => r.isDefaultInbound);
     if (flagged) return flagged.id;
-    const nj02 = active.find((r) => /nj-?0?2/i.test(r.name));
-    return nj02?.id || active[0]?.id || null;
+    return active[0]?.id || null;
   } catch {
     return null;
   }
@@ -196,7 +203,10 @@ export async function POST(
       phone: phone || "N/A",
     });
 
-    const defaultWarehouseId = await findDefaultWarehouseIdAdmin();
+    const defaultWarehouseId = await findDefaultWarehouseIdAdmin(
+      organizationId,
+      Boolean(org.featurePack?.warehouseOpsEnabled)
+    );
     const clientId = await generateClientIdAdmin();
 
     const profile: Record<string, unknown> = {

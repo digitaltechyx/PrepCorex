@@ -6,6 +6,7 @@ import {
   isShopifyStaffCaller,
   setShopifyInventoryAvailable,
 } from "@/lib/shopify-inventory-sync";
+import { canCallerAccessMarketplaceUser } from "@/lib/marketplace-user-access";
 
 export const dynamic = "force-dynamic";
 
@@ -51,7 +52,7 @@ export async function POST(request: NextRequest) {
       { status: 400 }
     );
   }
-  if (userId !== callerUid && !isStaff) {
+  if (!(await canCallerAccessMarketplaceUser(callerUid, userId))) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 

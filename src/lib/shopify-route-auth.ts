@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminDb } from "@/lib/firebase-admin";
 import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
+import { canCallerAccessMarketplaceUser } from "@/lib/marketplace-user-access";
 
 export type ShopifyRouteAuth = {
   callerUid: string;
@@ -32,7 +33,7 @@ export async function authorizeShopifyUserRoute(
       role === "admin" ||
       role === "sub_admin" ||
       (Array.isArray(roles) && (roles.includes("admin") || roles.includes("sub_admin")));
-    if (userId !== callerUid && !isAdmin) {
+    if (!(await canCallerAccessMarketplaceUser(callerUid, userId))) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
     return { callerUid, isAdmin };

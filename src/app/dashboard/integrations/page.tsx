@@ -37,15 +37,12 @@ import { PlatformBrandLogo } from "@/components/integrations/platform-brand-logo
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
   canConnectIntegrationPlatform,
-  canSeeIntegrationPlatformCard,
-  INTEGRATION_PLATFORMS,
   type IntegrationPlatformId,
 } from "@/lib/integration-permissions";
-import { isFeatureAllowedByUserPack } from "@/lib/organization-feature-pack";
 import { isWhiteLabelOrganizationId } from "@/lib/organization-constants";
 import {
-  featureRestrictedDescription,
   FEATURE_RESTRICTED_TITLE,
+  integrationRestrictedDescription,
 } from "@/lib/feature-restriction";
 
 type ShopifySelectedVariant = { variantId: string; productId: string; title: string; sku?: string };
@@ -254,11 +251,6 @@ const PLATFORMS: PlatformDef[] = [
   },
 ];
 
-const LIVE_INTEGRATION_IDS = new Set(INTEGRATION_PLATFORMS.map((p) => p.id));
-
-function isLiveIntegrationPlatform(id: string): id is IntegrationPlatformId {
-  return LIVE_INTEGRATION_IDS.has(id as IntegrationPlatformId);
-}
 const CATEGORY_OPTIONS: { id: "all" | PlatformCategory; label: string }[] = [
   { id: "all", label: "All categories" },
   { id: "marketplace", label: "Marketplaces" },
@@ -429,26 +421,15 @@ export default function IntegrationsPage() {
   ].filter(Boolean).length;
 
   const grantedPlatforms = useMemo(() => {
-    return PLATFORMS.filter((p) => {
-      if (p.status === "coming_soon") return false;
-      if (!isLiveIntegrationPlatform(p.id)) return false;
-      // Keep pack-sold platforms visible even when the admin has not granted connect yet.
-      if (canSeeIntegrationPlatformCard(userProfile, p.id)) return true;
-      const cfg = INTEGRATION_PLATFORMS.find((x) => x.id === p.id);
-      if (!cfg) return false;
-      return (
-        isFeatureAllowedByUserPack(userProfile, "integrations") ||
-        isFeatureAllowedByUserPack(userProfile, cfg.integrationFeature) ||
-        isFeatureAllowedByUserPack(userProfile, cfg.ordersFeature)
-      );
-    });
-  }, [userProfile]);
+    // Show every integration card. Connect/use stays limited to assigned platforms.
+    return PLATFORMS;
+  }, []);
 
   const notifyPlatformRestricted = () => {
     toast({
       variant: "destructive",
       title: FEATURE_RESTRICTED_TITLE,
-      description: featureRestrictedDescription(userProfile?.organizationId),
+      description: integrationRestrictedDescription(userProfile?.organizationId),
     });
   };
 

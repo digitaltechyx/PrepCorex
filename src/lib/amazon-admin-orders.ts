@@ -19,8 +19,25 @@ type OwnerProfile = {
   email?: string | null;
 };
 
-async function listAmazonOwnerIds(db: Firestore, userId?: string): Promise<string[]> {
-  if (userId && userId !== "all") return [userId];
+async function listAmazonOwnerIds(
+  db: Firestore,
+  userId?: string,
+  allowedOwnerIds?: string[]
+): Promise<string[]> {
+  if (userId && userId !== "all") {
+    if (allowedOwnerIds && !allowedOwnerIds.includes(userId)) return [];
+    return [userId];
+  }
+  if (allowedOwnerIds) {
+    const ids: string[] = [];
+    await Promise.all(
+      allowedOwnerIds.map(async (uid) => {
+        const snap = await db.collection("users").doc(uid).collection("amazonConnections").limit(1).get();
+        if (!snap.empty) ids.push(uid);
+      })
+    );
+    return ids;
+  }
   const snap = await db.collectionGroup("amazonConnections").get();
   const ids = new Set<string>();
   for (const doc of snap.docs) {
@@ -59,22 +76,35 @@ function attachOwner(order: AmazonNormalizedOrder, owner: OwnerProfile): AdminAm
 
 export async function loadAdminAmazonOrdersFromCache(
   db: Firestore,
-  options?: { userId?: string; limit?: number }
+  options?: { userId?: string; limit?: number; allowedOwnerIds?: string[] }
 ): Promise<AdminAmazonOrder[]> {
   const limit = options?.limit ?? 500;
-  const ownerIds = await listAmazonOwnerIds(db, options?.userId);
+  const ownerIds = await listAmazonOwnerIds(db, options?.userId, options?.allowedOwnerIds);
   if (ownerIds.length === 0) return [];
 
   const profiles = await loadOwnerProfiles(db, ownerIds);
-  const snap = await db.collectionGroup("amazonOrders").limit(limit).get();
-
   const orders: AdminAmazonOrder[] = [];
-  for (const doc of snap.docs) {
-    const uid = doc.ref.parent.parent?.id;
-    if (!uid || !ownerIds.includes(uid)) continue;
-    const owner = profiles.get(uid);
-    if (!owner) continue;
-    orders.push(attachOwner(amazonOrderFromFirestore(doc.id, doc.data()), owner));
+
+  if (options?.allowedOwnerIds) {
+    await Promise.all(
+      ownerIds.map(async (uid) => {
+        const owner = profiles.get(uid);
+        if (!owner) return;
+        const snap = await db.collection("users").doc(uid).collection("amazonOrders").limit(limit).get();
+        for (const doc of snap.docs) {
+          orders.push(attachOwner(amazonOrderFromFirestore(doc.id, doc.data()), owner));
+        }
+      })
+    );
+  } else {
+    const snap = await db.collectionGroup("amazonOrders").limit(limit).get();
+    for (const doc of snap.docs) {
+      const uid = doc.ref.parent.parent?.id;
+      if (!uid || !ownerIds.includes(uid)) continue;
+      const owner = profiles.get(uid);
+      if (!owner) continue;
+      orders.push(attachOwner(amazonOrderFromFirestore(doc.id, doc.data()), owner));
+    }
   }
 
   orders.sort((a, b) => {
@@ -88,9 +118,9 @@ export async function loadAdminAmazonOrdersFromCache(
 
 export async function syncAdminAmazonOrdersLive(
   db: Firestore,
-  options?: { userId?: string }
+  options?: { userId?: string; allowedOwnerIds?: string[] }
 ): Promise<{ orders: AdminAmazonOrder[]; syncedUsers: number; errors: string[] }> {
-  const ownerIds = await listAmazonOwnerIds(db, options?.userId);
+  const ownerIds = await listAmazonOwnerIds(db, options?.userId, options?.allowedOwnerIds);
   if (ownerIds.length === 0) {
     return { orders: [], syncedUsers: 0, errors: [] };
   }

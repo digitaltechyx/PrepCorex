@@ -2,6 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { adminAuth, adminDb } from "@/lib/firebase-admin";
 import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
 import {
+  canCallerAccessMarketplaceUser,
+  canCallerManageMarketplaceOrders,
+} from "@/lib/marketplace-user-access";
+import {
   executeAmazonQuickFulfill,
   type AmazonQuickFulfillLineInput,
 } from "@/lib/amazon-quick-fulfill";
@@ -18,19 +22,15 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
+  let callerUid = "";
   let callerName = "Admin";
   try {
     const decoded = await verifyClientDataIdToken(token);
     if (!decoded.uid) throw new Error("No uid");
+    callerUid = decoded.uid;
     const userDoc = await adminDb().collection("users").doc(decoded.uid).get();
     const data = userDoc.data();
-    const role = data?.role as string;
-    const roles = data?.roles as string[] | undefined;
-    const isAdmin =
-      role === "admin" ||
-      role === "sub_admin" ||
-      (Array.isArray(roles) && (roles.includes("admin") || roles.includes("sub_admin")));
-    if (!isAdmin) {
+    if (!(await canCallerManageMarketplaceOrders(decoded.uid))) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
     callerName = String(data?.name || data?.email || "Admin");
@@ -40,6 +40,9 @@ export async function POST(request: NextRequest) {
 
   const body = await request.json().catch(() => ({}));
   const userId = String(body.userId || "").trim();
+  if (userId && !(await canCallerAccessMarketplaceUser(callerUid, userId))) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
   const connectionId = String(body.connectionId || "").trim();
   const amazonOrderId = String(body.amazonOrderId || body.orderId || "").trim();
   const marketplaceId = String(body.marketplaceId || "").trim();

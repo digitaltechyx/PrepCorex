@@ -44,6 +44,15 @@ import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { useCollection } from "@/hooks/use-collection";
+import { useAuth } from "@/hooks/use-auth";
+import { useOrganization } from "@/hooks/use-organization";
+import {
+  useOrgScopedLocations,
+  useOrgScopedWarehouses,
+} from "@/hooks/use-org-scoped-warehouses";
+import { isWhiteLabelOrganizationId } from "@/lib/organization-constants";
+import { viewerOrganizationId } from "@/lib/org-warehouse-scope";
+import { setDefaultInboundLocation } from "@/lib/default-warehouse";
 import { Loader2, MapPin, Pencil, Plus, Printer, Trash2, Warehouse } from "lucide-react";
 import type { Location, WarehouseAreaDoc, WarehouseBinDoc, WarehouseDoc } from "@/types";
 import {
@@ -95,8 +104,11 @@ import { WarehouseAddAreasDialog } from "@/components/admin/warehouse-add-areas-
 
 export function WarehouseManagement() {
   const { toast } = useToast();
-  const { data: warehouses, loading: whLoading } = useCollection<WarehouseDoc>("warehouses");
-  const { data: locations } = useCollection<Location>("locations");
+  const { userProfile } = useAuth();
+  const { organization } = useOrganization();
+  const viewerOrgId = viewerOrganizationId(userProfile, organization?.id);
+  const { data: warehouses, loading: whLoading } = useOrgScopedWarehouses<WarehouseDoc>();
+  const { data: locations } = useOrgScopedLocations<Location>();
 
   const [selectedId, setSelectedId] = useState("");
   const [selectedOrphanId, setSelectedOrphanId] = useState<string | null>(null);
@@ -719,7 +731,8 @@ export function WarehouseManagement() {
     }
     setSaving(true);
     try {
-      const { warehouseId } = await createWarehouseWithLocation({
+      const partnerOrg = isWhiteLabelOrganizationId(viewerOrgId);
+      const { warehouseId, locationId } = await createWarehouseWithLocation({
         code,
         name: newName.trim() || addr.name,
         locationName: addr.name,
@@ -729,7 +742,15 @@ export function WarehouseManagement() {
         street2: addr.street2,
         city: addr.city,
         zip: addr.zip,
+        organizationId: viewerOrgId,
+        isDefaultInbound: partnerOrg && !locations.some((loc) => loc.isDefaultInbound === true),
       });
+      if (partnerOrg && locationId && !locations.some((loc) => loc.isDefaultInbound === true)) {
+        await setDefaultInboundLocation(locationId, {
+          organizationId: viewerOrgId,
+          warehouseOpsEnabled: true,
+        });
+      }
       toast({
         title: "Warehouse created",
         description: "Location and warehouse are linked. Add areas to design the layout.",

@@ -13,14 +13,11 @@ import type {
 import { auth } from "@/lib/firebase";
 import { isDefaultNj2Warehouse } from "@/lib/warehouse-display";
 import type { WarehouseDoc } from "@/types";
-import { collection, getDocs } from "firebase/firestore";
-import { db } from "@/lib/firebase";
+import { loadScopedWarehousesForCurrentUser } from "@/lib/org-warehouse-scope-client";
 
 async function loadDefaultWarehouse(): Promise<WarehouseDoc> {
-  const snap = await getDocs(collection(db, "warehouses"));
-  const active = snap.docs
-    .map((d) => ({ id: d.id, ...d.data() } as WarehouseDoc))
-    .filter((w) => w.active !== false);
+  const scoped = await loadScopedWarehousesForCurrentUser();
+  const active = scoped.filter((w) => w.active !== false);
   const warehouse = active.find((w) => isDefaultNj2Warehouse(w.name)) ?? active[0];
   if (!warehouse) throw new Error("No active warehouse found.");
   return warehouse;

@@ -35,6 +35,34 @@ service cloud.firestore {
       return currentUserDoc().data.organizationId;
     }
 
+    function isPartnerOrgMember() {
+      return signedIn() &&
+        currentUserDoc().exists &&
+        currentUserDoc().data.organizationId is string &&
+        currentUserDoc().data.organizationId.size() > 0 &&
+        currentUserDoc().data.organizationId != 'prepcorex';
+    }
+
+    function warehouseRecordOrgId(data) {
+      return data.organizationId is string && data.organizationId.size() > 0
+        ? data.organizationId
+        : 'prepcorex';
+    }
+
+    function partnerOwnsWarehouseRecord(data) {
+      return isPartnerOrgOperator() && warehouseRecordOrgId(data) == partnerOrgId();
+    }
+
+    function parentWarehouseData(warehouseId) {
+      return get(/databases/$(database)/documents/warehouses/$(warehouseId)).data;
+    }
+
+    function partnerOwnsParentWarehouse(warehouseId) {
+      return isPartnerOrgOperator() &&
+        exists(/databases/$(database)/documents/warehouses/$(warehouseId)) &&
+        warehouseRecordOrgId(parentWarehouseData(warehouseId)) == partnerOrgId();
+    }
+
     function userDocBelongsToPartnerOrg(userId) {
       return exists(/databases/$(database)/documents/users/$(userId)) &&
         get(/databases/$(database)/documents/users/$(userId)).data.organizationId == partnerOrgId();
@@ -221,9 +249,11 @@ service cloud.firestore {
 
       allow delete: if isAdminOrSubAdmin();
 
-      allow list: if request.auth == null;
-
-      allow list: if signedIn();
+      allow list: if isAdminOrSubAdmin();
+      allow list: if isWarehouseOperator();
+      allow list: if isPartnerOrgOperator() && resource.data.organizationId == partnerOrgId();
+      // PrepCorex signed-in list stays available; partners are constrained above.
+      allow list: if signedIn() && !isPartnerOrgOperator();
     }
 
     match /users/{userId}/inventoryRequests/{requestId} {
@@ -473,8 +503,13 @@ service cloud.firestore {
     }
 
     match /locations/{locationId} {
-      allow read: if signedIn();
+      allow read: if signedIn() && !isPartnerOrgMember();
+      allow read: if isPartnerOrgMember() &&
+        resource.data.organizationId == currentUserDoc().data.organizationId;
       allow write: if isAdminOrSubAdmin();
+      allow create: if partnerOwnsWarehouseRecord(request.resource.data);
+      allow update, delete: if partnerOwnsWarehouseRecord(resource.data) &&
+        request.resource.data.organizationId == resource.data.organizationId;
     }
 
     match /rolesPermissionsAudit/{logId} {
@@ -509,38 +544,57 @@ service cloud.firestore {
     }
 
     match /warehouses/{warehouseId} {
-      allow read: if signedIn();
+      allow read: if signedIn() && !isPartnerOrgMember();
+      allow read: if isPartnerOrgMember() &&
+        resource.data.organizationId == currentUserDoc().data.organizationId;
       allow write: if isAdminOrSubAdmin();
+      allow create: if partnerOwnsWarehouseRecord(request.resource.data);
+      allow update, delete: if partnerOwnsWarehouseRecord(resource.data) &&
+        request.resource.data.organizationId == resource.data.organizationId;
       match /bins/{binId} {
-        allow read: if signedIn();
-        allow write: if isAdminOrSubAdmin();
+        allow read: if signedIn() && !isPartnerOrgMember();
+        allow read: if partnerOwnsParentWarehouse(warehouseId) ||
+          (isPartnerOrgMember() &&
+            warehouseRecordOrgId(parentWarehouseData(warehouseId)) == currentUserDoc().data.organizationId);
+        allow write: if isAdminOrSubAdmin() || partnerOwnsParentWarehouse(warehouseId);
       }
       match /areas/{areaId} {
-        allow read: if signedIn();
-        allow write: if isAdminOrSubAdmin();
+        allow read: if signedIn() && !isPartnerOrgMember();
+        allow read: if partnerOwnsParentWarehouse(warehouseId) ||
+          (isPartnerOrgMember() &&
+            warehouseRecordOrgId(parentWarehouseData(warehouseId)) == currentUserDoc().data.organizationId);
+        allow write: if isAdminOrSubAdmin() || partnerOwnsParentWarehouse(warehouseId);
       }
       match /cartons/{cartonId} {
-        allow read: if signedIn();
-        allow write: if isAdminOrSubAdmin() || isWarehouseOperator();
+        allow read: if signedIn() && !isPartnerOrgMember();
+        allow read: if isPartnerOrgMember() &&
+          warehouseRecordOrgId(parentWarehouseData(warehouseId)) == currentUserDoc().data.organizationId;
+        allow write: if isAdminOrSubAdmin() || isWarehouseOperator() || partnerOwnsParentWarehouse(warehouseId);
       }
       match /pallets/{palletId} {
-        allow read: if signedIn();
-        allow write: if isAdminOrSubAdmin() || isWarehouseOperator();
+        allow read: if signedIn() && !isPartnerOrgMember();
+        allow read: if isPartnerOrgMember() &&
+          warehouseRecordOrgId(parentWarehouseData(warehouseId)) == currentUserDoc().data.organizationId;
+        allow write: if isAdminOrSubAdmin() || isWarehouseOperator() || partnerOwnsParentWarehouse(warehouseId);
       }
       match /movementEvents/{eventId} {
-        allow read: if signedIn();
-        allow create: if isAdminOrSubAdmin() || isWarehouseOperator();
-        allow update, delete: if isAdminOrSubAdmin();
+        allow read: if signedIn() && !isPartnerOrgMember();
+        allow read: if isPartnerOrgMember() &&
+          warehouseRecordOrgId(parentWarehouseData(warehouseId)) == currentUserDoc().data.organizationId;
+        allow create: if isAdminOrSubAdmin() || isWarehouseOperator() || partnerOwnsParentWarehouse(warehouseId);
+        allow update, delete: if isAdminOrSubAdmin() || partnerOwnsParentWarehouse(warehouseId);
       }
       match /cycleCountTasks/{taskId} {
-        allow read: if signedIn();
-        allow create, update: if isAdminOrSubAdmin() || isWarehouseOperator();
-        allow delete: if isAdminOrSubAdmin();
+        allow read: if signedIn() && !isPartnerOrgMember();
+        allow read: if isPartnerOrgMember() &&
+          warehouseRecordOrgId(parentWarehouseData(warehouseId)) == currentUserDoc().data.organizationId;
+        allow create, update: if isAdminOrSubAdmin() || isWarehouseOperator() || partnerOwnsParentWarehouse(warehouseId);
+        allow delete: if isAdminOrSubAdmin() || partnerOwnsParentWarehouse(warehouseId);
       }
     }
 
     match /warehouseLabelCounters/{warehouseId} {
-      allow read, write: if isAdminOrSubAdmin() || isWarehouseOperator();
+      allow read, write: if isAdminOrSubAdmin() || isWarehouseOperator() || partnerOwnsParentWarehouse(warehouseId);
     }
 
     match /crmLeads/{leadId} {

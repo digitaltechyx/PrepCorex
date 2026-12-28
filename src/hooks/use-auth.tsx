@@ -21,6 +21,7 @@ import {
 import { auth, db } from "@/lib/firebase";
 import type { UserProfile, AuthContextType } from "@/types";
 import { hasRole } from "@/lib/permissions";
+import { isWhiteLabelOrganizationId } from "@/lib/organization-constants";
 import {
   findDefaultWarehouseLocationId,
   invalidateDefaultWarehouseLocationCache,
@@ -234,9 +235,18 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     const locs = normalizeUserLocationIds(userProfile.locations);
     let cancelled = false;
     (async () => {
-      // Fresh lookup so new/changed `locations` docs pick up the default NJ2 warehouse.
+      const partnerOrg = isWhiteLabelOrganizationId(userProfile.organizationId);
+      if (partnerOrg && userProfile.organizationWarehouseOpsEnabled !== true) return;
+      // Fresh lookup so new/changed `locations` docs pick up the default warehouse.
       invalidateDefaultWarehouseLocationCache();
-      const defaultId = await findDefaultWarehouseLocationId();
+      const defaultId = await findDefaultWarehouseLocationId(
+        partnerOrg
+          ? {
+              organizationId: userProfile.organizationId,
+              warehouseOpsEnabled: true,
+            }
+          : undefined
+      );
       if (cancelled || !defaultId) return;
       if (locs.includes(defaultId)) return;
       try {

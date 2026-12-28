@@ -77,6 +77,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import imageCompression from "browser-image-compression";
 import { getRequestedQuantity } from "@/lib/inventory-qty-display";
 import { AdminWarehouseActionsPanel } from "@/components/admin/admin-warehouse-actions-panel";
+import { AdminLegacyInboundFulfillPanel } from "@/components/admin/admin-legacy-inbound-fulfill-panel";
+import { clientUsesWarehouseOps } from "@/lib/org-warehouse-scope";
 import {
   compareQueueSortKeys,
   isInboundBatchActionable,
@@ -611,14 +613,18 @@ export function InventoryRequestsManagement({
         // Both Normal and Partial use warehouse receive + putaway.
         // Normal = expected full receive in the standard dock/putaway flow.
         // Partial = same workflow when stock may arrive across multiple lots.
-        const useWarehouseReceivePutaway = isProductInbound;
+        const useWarehouseReceivePutaway =
+          isProductInbound && clientUsesWarehouseOps(selectedUser);
 
-        if (isProductInbound) {
+        if (useWarehouseReceivePutaway) {
           requestUpdateData.inboundReceiveMode = receiveMode;
           requestUpdateData.fulfillmentStatus = "open";
           requestUpdateData.warehouseGoodReceivedQty = 0;
           requestUpdateData.warehouseDamagedReceivedQty = 0;
           requestUpdateData.inboundWorkflowVersion = 2;
+        } else if (isProductInbound) {
+          requestUpdateData.fulfillmentStatus = "closed";
+          requestUpdateData.inboundWorkflowVersion = 1;
         }
 
         // Update request status (single update with all changes)
@@ -807,7 +813,8 @@ export function InventoryRequestsManagement({
       }
 
       if (!opts?.quiet) {
-        const useWarehouseReceivePutaway = request.inventoryType === "product";
+        const useWarehouseReceivePutaway =
+          request.inventoryType === "product" && clientUsesWarehouseOps(selectedUser);
         await addDoc(collection(db, `users/${userId}/notifications`), {
           type: "inventory_request",
           title: "Inventory request approved",
@@ -833,7 +840,8 @@ export function InventoryRequestsManagement({
         await refreshBatchCounts(batchId);
       }
       if (!opts?.quiet) {
-        const useWarehouseReceivePutaway = request.inventoryType === "product";
+        const useWarehouseReceivePutaway =
+          request.inventoryType === "product" && clientUsesWarehouseOps(selectedUser);
         const receiveMode: "normal" | "partial" =
           useWarehouseReceivePutaway && opts?.inboundReceiveMode === "partial"
             ? "partial"
@@ -1106,6 +1114,7 @@ export function InventoryRequestsManagement({
         <ReviewRequestDialog
           request={selectedRequest}
           clientUserId={userId}
+          clientProfile={selectedUser}
           clientDisplayName={selectedUser?.name ?? selectedUser?.email ?? null}
           onApprove={handleApprove}
           onReject={(req, reason, evidenceUrls) => handleReject(req, reason, evidenceUrls)}
@@ -1821,6 +1830,7 @@ export function InventoryRequestsManagement({
 function ReviewRequestDialog({
   request,
   clientUserId,
+  clientProfile,
   clientDisplayName,
   onApprove,
   onReject,
@@ -1830,6 +1840,7 @@ function ReviewRequestDialog({
 }: {
   request: InventoryRequest;
   clientUserId: string;
+  clientProfile?: UserProfile | null;
   clientDisplayName?: string | null;
   onApprove: (
     request: InventoryRequest,
@@ -1877,6 +1888,7 @@ function ReviewRequestDialog({
   );
   const [isUploadingRejectionEvidence, setIsUploadingRejectionEvidence] = useState(false);
   const readOnly = request.status !== "pending";
+  const usesWarehouseOps = clientUsesWarehouseOps(clientProfile);
   const displayStatus = adminInboundRequestDisplayStatus(request);
   const isPendingReceive = displayStatus === "pending_receive";
   const [healedWarehouseGoodQty, setHealedWarehouseGoodQty] = useState<number | null>(null);
@@ -2216,7 +2228,9 @@ function ReviewRequestDialog({
           <DialogDescription className="text-xs sm:text-sm">
             {readOnly
               ? isPendingReceive
-                ? "This request is approved. Complete warehouse receiving and putaway below, or close and finish later from Pending receive."
+                ? usesWarehouseOps
+                  ? "This request is approved. Complete warehouse receiving and putaway below, or close and finish later from Pending receive."
+                  : "This request is approved. Add the remaining quantity to client inventory below."
                 : "Read-only view of this inventory request and how it was processed."
               : "Approve or reject this request. After approval you can receive stock in this same dialog."}
           </DialogDescription>
@@ -2468,7 +2482,7 @@ function ReviewRequestDialog({
                 </p>
               </div>
 
-              {request.inventoryType === "product" && (
+              {request.inventoryType === "product" && usesWarehouseOps && (
                 <div className="space-y-2">
                   <Label>Receive workflow *</Label>
                   <Select
@@ -2612,7 +2626,7 @@ function ReviewRequestDialog({
                   className="min-h-[44px] flex-1 sm:min-h-9"
                 >
                   {isProcessing && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                  {request.inventoryType === "product"
+                  {request.inventoryType === "product" && usesWarehouseOps
                     ? inboundReceiveMode === "partial"
                       ? "Approve for partial receive"
                       : "Approve for warehouse receive"
@@ -2741,13 +2755,21 @@ function ReviewRequestDialog({
 
           {readOnly && (
             <div className="space-y-4 border-t pt-4">
-              <AdminWarehouseActionsPanel
-                mode="inbound"
-                clientUserId={clientUserId}
-                clientDisplayName={clientDisplayName}
-                request={request}
-                onComplete={onReceiveComplete ?? onClose}
-              />
+              {usesWarehouseOps ? (
+                <AdminWarehouseActionsPanel
+                  mode="inbound"
+                  clientUserId={clientUserId}
+                  clientDisplayName={clientDisplayName}
+                  request={request}
+                  onComplete={onReceiveComplete ?? onClose}
+                />
+              ) : (
+                <AdminLegacyInboundFulfillPanel
+                  clientUserId={clientUserId}
+                  request={request}
+                  onComplete={onReceiveComplete ?? onClose}
+                />
+              )}
               <div className="flex justify-end">
                 <Button type="button" variant="outline" onClick={onClose}>
                   Close

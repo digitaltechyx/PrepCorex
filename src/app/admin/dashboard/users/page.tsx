@@ -250,10 +250,10 @@ export default function AdminUsersPage() {
                   </div>
                 ) : partnerAffiliateLocked ? (
                   <RestrictedFeatureOverlay description="Contact the sales team.">
-                    <CommissionAgentsManagement adminUser={adminUser} />
+                    <CommissionAgentsManagement adminUser={adminUser} usersOverride={users} />
                   </RestrictedFeatureOverlay>
                 ) : (
-                  <CommissionAgentsManagement adminUser={adminUser} />
+                  <CommissionAgentsManagement adminUser={adminUser} usersOverride={users} />
                 )}
               </TabsContent>
             )}

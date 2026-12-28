@@ -39,7 +39,7 @@ function wrapHtml(title: string, body: string): string {
           </tr>
           <tr>
             <td style="padding:0 32px 28px;font-size:12px;color:#6b7280;">
-              Prep Services FBA LLC · White-label partner program
+              HavenBridge Enterprises LLC
             </td>
           </tr>
         </table>
@@ -80,7 +80,7 @@ export async function sendWhiteLabelWelcomeEmail(
     "We received your application",
     `<p>Dear ${escapeHtml(application.legalName)},</p>
      <p>Thank you for applying to become a PrepCorex white-label partner for <strong>${escapeHtml(application.businessName)}</strong>.</p>
-     <p>Our team will review your details and signed agreements. We will be in touch soon with the next step.</p>
+     <p>Our team will review your details. We will be in touch soon with the next steps.</p>
      <p>Requested domain: <strong>${escapeHtml(application.requestedDomain)}</strong><br/>
      Application reference: ${escapeHtml(application.id)}</p>
      <p>If you have questions in the meantime, reply to this email.</p>
@@ -89,7 +89,51 @@ export async function sendWhiteLabelWelcomeEmail(
   await sendTransactionalEmail({
     to: application.email,
     subject: "We received your PrepCorex white-label application",
-    text: `Dear ${application.legalName},\n\nThank you for applying to become a PrepCorex white-label partner for ${application.businessName}. We will be in touch soon.\n\nPrepCorex Partner Team`,
+    text: `Dear ${application.legalName},\n\nThank you for applying to become a PrepCorex white-label partner for ${application.businessName}. Our team will review your details. We will be in touch soon with the next steps.\n\nPrepCorex Partner Team`,
+    html,
+    fromName: "PrepCorex",
+    skipVerify: true,
+  });
+}
+
+export async function sendWhiteLabelInReviewEmail(
+  application: WhiteLabelApplicationPublic
+): Promise<void> {
+  const html = wrapHtml(
+    "Your application is in review",
+    `<p>Dear ${escapeHtml(application.legalName)},</p>
+     <p>Our team is reviewing your white-label application for <strong>${escapeHtml(application.businessName)}</strong>.</p>
+     <p>We will be in touch soon with the next steps.</p>
+     <p>Application reference: ${escapeHtml(application.id)}</p>
+     <p>Warm regards,<br/>PrepCorex Partner Team</p>`
+  );
+  await sendTransactionalEmail({
+    to: application.email,
+    subject: "Your PrepCorex white-label application is in review",
+    text: `Dear ${application.legalName},\n\nOur team is reviewing your white-label application for ${application.businessName}. We will be in touch soon with the next steps.\n\nPrepCorex Partner Team`,
+    html,
+    fromName: "PrepCorex",
+    skipVerify: true,
+  });
+}
+
+export async function sendWhiteLabelDeclinedEmail(
+  application: WhiteLabelApplicationPublic,
+  reason: string
+): Promise<void> {
+  const html = wrapHtml(
+    "Application update",
+    `<p>Dear ${escapeHtml(application.legalName)},</p>
+     <p>Thank you for applying to become a white-label partner for <strong>${escapeHtml(application.businessName)}</strong>.</p>
+     <p>After review, we are unable to move forward with this application.</p>
+     <p><strong>Reason:</strong> ${escapeHtml(reason)}</p>
+     <p>If you have questions, reply to this email.</p>
+     <p>Warm regards,<br/>PrepCorex Partner Team</p>`
+  );
+  await sendTransactionalEmail({
+    to: application.email,
+    subject: "Update on your PrepCorex white-label application",
+    text: `Dear ${application.legalName},\n\nAfter review, we are unable to move forward with this application.\n\nReason: ${reason}\n\nPrepCorex Partner Team`,
     html,
     fromName: "PrepCorex",
     skipVerify: true,

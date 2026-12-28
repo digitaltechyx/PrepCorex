@@ -268,7 +268,15 @@ export default function RegisterPage() {
         userData.referredByAgentId = referredByAgentId;
       }
 
-      const defaultWarehouseId = await findDefaultWarehouseLocationId();
+      const partnerSignup = !organization.isMaster && organization.id !== MASTER_ORGANIZATION_ID;
+      const defaultWarehouseId = await findDefaultWarehouseLocationId(
+        partnerSignup
+          ? {
+              organizationId: organization.id,
+              warehouseOpsEnabled: Boolean(organization.warehouseOpsEnabled),
+            }
+          : undefined
+      );
       if (defaultWarehouseId) {
         userData.locations = [defaultWarehouseId];
       }
@@ -381,7 +389,7 @@ export default function RegisterPage() {
   if (unresolved) {
     const reasonLabel =
       unresolvedReason === "suspended"
-        ? "This organization is suspended."
+        ? "This organization is inactive or suspended."
         : unresolvedReason === "unavailable"
           ? "This domain is not ready yet."
           : "This domain is not linked to an organization.";

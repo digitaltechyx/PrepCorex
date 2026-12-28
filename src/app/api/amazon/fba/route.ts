@@ -8,6 +8,11 @@ import {
   resolveAmazonMarketplaceIds,
 } from "@/lib/amazon-sp-api-orders";
 import { authorizeAmazonUserRoute, requireAdminAmazonRoute } from "@/lib/amazon-route-auth";
+import { isPartnerOrgOperatorDoc } from "@/lib/api-admin-auth";
+import {
+  canCallerAccessMarketplaceUser,
+  listOrganizationUserIds,
+} from "@/lib/marketplace-user-access";
 
 export const dynamic = "force-dynamic";
 
@@ -57,8 +62,8 @@ export async function GET(request: NextRequest) {
 
 /** POST /api/admin/amazon/fba — sync all clients (admin) */
 export async function POST(request: NextRequest) {
-  const denied = await requireAdminAmazonRoute(request);
-  if (denied) return denied;
+  const caller = await requireAdminAmazonRoute(request);
+  if (caller instanceof NextResponse) return caller;
 
   const body = await request.json().catch(() => ({}));
   const userId = String(body.userId || "all").trim() || "all";
@@ -67,16 +72,35 @@ export async function POST(request: NextRequest) {
     const db = adminDb();
     let uids: string[] = [];
     if (userId !== "all") {
+      if (!(await canCallerAccessMarketplaceUser(caller, userId))) {
+        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      }
       uids = [userId];
     } else {
-      const snap = await db.collectionGroup("amazonConnections").get();
-      uids = Array.from(
-        new Set(
-          snap.docs
-            .map((d: QueryDocumentSnapshot) => d.ref.parent.parent?.id)
-            .filter((id: string | undefined): id is string => Boolean(id))
-        )
-      );
+      const callerSnap = await db.collection("users").doc(caller).get();
+      if (isPartnerOrgOperatorDoc(callerSnap.data())) {
+        const orgIds = await listOrganizationUserIds(
+          String(callerSnap.data()?.organizationId || "")
+        );
+        if (!orgIds.includes(caller)) orgIds.push(caller);
+        const connected: string[] = [];
+        await Promise.all(
+          orgIds.map(async (uid) => {
+            const snap = await db.collection("users").doc(uid).collection("amazonConnections").limit(1).get();
+            if (!snap.empty) connected.push(uid);
+          })
+        );
+        uids = connected;
+      } else {
+        const snap = await db.collectionGroup("amazonConnections").get();
+        uids = Array.from(
+          new Set(
+            snap.docs
+              .map((d: QueryDocumentSnapshot) => d.ref.parent.parent?.id)
+              .filter((id: string | undefined): id is string => Boolean(id))
+          )
+        );
+      }
     }
 
     const results = [];

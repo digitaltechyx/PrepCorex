@@ -6,6 +6,7 @@ import {
 } from "@/lib/etsy-access-token";
 import { etsyApiRequest, type EtsyReceipt } from "@/lib/etsy-api";
 import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
+import { canCallerAccessMarketplaceUser } from "@/lib/marketplace-user-access";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -55,7 +56,7 @@ export async function POST(request: NextRequest) {
     .replace(/\s+/g, "_");
   const sendBcc = body.sendBcc === true;
 
-  if (userId !== callerUid && !isAdmin) {
+  if (!(await canCallerAccessMarketplaceUser(callerUid, userId))) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
   if (!connectionId || !receiptId) {

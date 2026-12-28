@@ -250,13 +250,24 @@ export function WhiteLabelApplicationsPanel({
                             variant="outline"
                             className="border-red-200 text-red-700"
                             disabled={busyId === row.id}
-                            onClick={() =>
+                            onClick={() => {
+                              const reason = window.prompt("Enter the decline reason. This will be emailed to the applicant.");
+                              if (reason == null) return;
+                              const trimmed = reason.trim();
+                              if (!trimmed) {
+                                toast({
+                                  variant: "destructive",
+                                  title: "Decline reason required",
+                                  description: "Enter a reason before declining this application.",
+                                });
+                                return;
+                              }
                               void patch(row.id, {
                                 status: "declined",
-                                declineReason: notes || "Declined after review",
+                                declineReason: trimmed,
                                 adminNotes: notes,
-                              })
-                            }
+                              });
+                            }}
                           >
                             Decline
                           </Button>
@@ -272,7 +283,7 @@ export function WhiteLabelApplicationsPanel({
                         <>
                           <p><strong>Legal name:</strong> {review.legalName}</p>
                           <p><strong>Email:</strong> {review.email}</p>
-                          <p><strong>Tax ID (EIN Number):</strong> {review.businessTaxId}</p>
+                          <p><strong>Tax ID:</strong> {review.businessTaxId}</p>
                           <p><strong>Phone:</strong> {review.contactNumber}</p>
                           <p className="md:col-span-2"><strong>Address:</strong> {review.businessAddress}</p>
                           <p><strong>City:</strong> {review.city || "—"}</p>

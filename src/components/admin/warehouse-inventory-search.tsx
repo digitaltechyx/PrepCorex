@@ -28,8 +28,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
-import { useCollection } from "@/hooks/use-collection";
-import type { UserProfile, WarehouseDoc } from "@/types";
+import { useManagedUsers } from "@/hooks/use-managed-users";
+import type { WarehouseDoc } from "@/types";
 import {
   agingBucket,
   searchInventory,
@@ -45,7 +45,7 @@ type Props = {
 
 export function WarehouseInventorySearch({ warehouse }: Props) {
   const { toast } = useToast();
-  const { data: allUsers } = useCollection<UserProfile>("users");
+  const { users: allUsers } = useManagedUsers();
   const clients = useMemo(
     () => allUsers.filter((u) => u.role === "user" || (u.roles ?? []).includes("user")),
     [allUsers]

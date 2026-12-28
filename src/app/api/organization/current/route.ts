@@ -8,8 +8,8 @@ export const dynamic = "force-dynamic";
 
 /**
  * Public org branding for the current request host.
- * Cached server-side 5 min per host (see resolveOrganizationForHost).
- * Fail-closed: unknown / suspended / unverified partner hosts do not fall back to PrepCorex.
+ * Cached server-side 60 seconds per host (see resolveOrganizationForHost).
+ * Fail-closed: unknown / draft / suspended / unverified partner hosts do not fall back to PrepCorex.
  */
 export async function GET(request: NextRequest) {
   try {

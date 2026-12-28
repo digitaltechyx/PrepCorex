@@ -1316,17 +1316,19 @@ export async function completeDispatchHandoff(input: {
     });
   }
 
-  const eventsRef = collection(db, WAREHOUSES, input.warehouseId, "movementEvents");
-  batch.set(doc(eventsRef), {
-    type: "dispatched",
-    shipmentRequestId: input.shipmentRequestId,
-    clientUserId: input.clientUserId,
-    courierTracking: stored,
-    qcUnitType: input.qcUnitType,
-    qcCondition: "good",
-    operatorId: input.operatorId ?? null,
-    at: serverTimestamp(),
-  });
+  if (String(input.warehouseId || "").trim()) {
+    const eventsRef = collection(db, WAREHOUSES, input.warehouseId, "movementEvents");
+    batch.set(doc(eventsRef), {
+      type: "dispatched",
+      shipmentRequestId: input.shipmentRequestId,
+      clientUserId: input.clientUserId,
+      courierTracking: stored,
+      qcUnitType: input.qcUnitType,
+      qcCondition: "good",
+      operatorId: input.operatorId ?? null,
+      at: serverTimestamp(),
+    });
+  }
 
   await batch.commit();
   return shopifyHints;

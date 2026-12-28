@@ -9,13 +9,13 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useCollection } from "@/hooks/use-collection";
+import { useOrgScopedWarehouses } from "@/hooks/use-org-scoped-warehouses";
 import type { WarehouseDoc } from "@/types";
 import { WarehouseAllocate } from "@/components/admin/warehouse-allocate";
 import { WarehouseInventorySearch } from "@/components/admin/warehouse-inventory-search";
 
 export function WarehouseAllocatePage() {
-  const { data: warehouses, loading } = useCollection<WarehouseDoc>("warehouses");
+  const { data: warehouses, loading } = useOrgScopedWarehouses<WarehouseDoc>();
   const activeWarehouses = useMemo(
     () => warehouses.filter((w) => w.active !== false),
     [warehouses]

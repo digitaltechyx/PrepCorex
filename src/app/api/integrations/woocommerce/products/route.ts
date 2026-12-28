@@ -6,6 +6,7 @@ import {
   wooListProductVariations,
   type WooCommerceCredentials,
 } from "@/lib/woocommerce-api";
+import { canCallerAccessMarketplaceUser } from "@/lib/marketplace-user-access";
 
 export const dynamic = "force-dynamic";
 
@@ -46,7 +47,7 @@ export async function GET(request: NextRequest) {
   if (!connectionId) {
     return NextResponse.json({ error: "Missing connectionId" }, { status: 400 });
   }
-  if (uid !== callerUid && !isAdmin) {
+  if (!(await canCallerAccessMarketplaceUser(callerUid, uid))) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 

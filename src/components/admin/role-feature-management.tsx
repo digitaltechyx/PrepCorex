@@ -4,7 +4,8 @@ import { useState, useMemo, useEffect } from "react";
 import { doc, updateDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { useToast } from "@/hooks/use-toast";
-import { useCollection } from "@/hooks/use-collection";
+import { useOrgScopedLocations, useOrgScopedWarehouses } from "@/hooks/use-org-scoped-warehouses";
+import { useManagedUsers } from "@/hooks/use-managed-users";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -128,9 +129,9 @@ export function RoleFeatureManagement({ user, onSuccess }: RoleFeatureManagement
   const [isLoading, setIsLoading] = useState(false);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
 
-  const { data: locationDocs } = useCollection<LocationDoc>("locations");
-  const { data: allUsersList } = useCollection<UserProfile>("users");
-  const { data: warehouseDocs } = useCollection<WarehouseDoc>("warehouses");
+  const { data: locationDocs } = useOrgScopedLocations<LocationDoc>();
+  const { users: allUsersList } = useManagedUsers();
+  const { data: warehouseDocs } = useOrgScopedWarehouses<WarehouseDoc>();
   const activeWarehouses = useMemo(
     () => warehouseDocs.filter((w) => w.active !== false),
     [warehouseDocs]
@@ -451,7 +452,10 @@ export function RoleFeatureManagement({ user, onSuccess }: RoleFeatureManagement
 
       if (selectedRoles.includes("user")) {
         invalidateDefaultWarehouseLocationCache();
-        const defaultWarehouseId = await findDefaultWarehouseLocationId();
+        const defaultWarehouseId = await findDefaultWarehouseLocationId({
+          organizationId: user.organizationId,
+          warehouseOpsEnabled: user.organizationWarehouseOpsEnabled,
+        });
         const merged = new Set(clientLocationIds.map((id) => String(id).trim()).filter(Boolean));
         if (defaultWarehouseId) {
           merged.add(defaultWarehouseId);
@@ -523,7 +527,10 @@ export function RoleFeatureManagement({ user, onSuccess }: RoleFeatureManagement
     try {
       const defaultFeatures = getDefaultFeaturesForRole("user");
       invalidateDefaultWarehouseLocationCache();
-      const defaultWarehouseId = await findDefaultWarehouseLocationId();
+      const defaultWarehouseId = await findDefaultWarehouseLocationId({
+        organizationId: user.organizationId,
+        warehouseOpsEnabled: user.organizationWarehouseOpsEnabled,
+      });
       const locationSet = new Set(normalizeUserLocationIds(user.locations));
       if (defaultWarehouseId) {
         locationSet.add(defaultWarehouseId);

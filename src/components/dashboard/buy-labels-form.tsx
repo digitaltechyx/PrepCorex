@@ -9,6 +9,7 @@ import { doc, getDoc } from "firebase/firestore";
 import { useAuth } from "@/hooks/use-auth";
 import { isWhiteLabelOrganizationId } from "@/lib/organization-constants";
 import { useCollection } from "@/hooks/use-collection";
+import { useOrgScopedLocations } from "@/hooks/use-org-scoped-warehouses";
 import { useToast } from "@/hooks/use-toast";
 import { db } from "@/lib/firebase";
 import {
@@ -425,7 +426,7 @@ export function BuyLabelsForm({
   const { userProfile, user } = useAuth();
   const { toast } = useToast();
   const router = useRouter();
-  const { data: locationDocs } = useCollection<LocationDoc>("locations");
+  const { data: locationDocs } = useOrgScopedLocations<LocationDoc>();
   const [loading, setLoading] = useState(false);
   const [loadingRates, setLoadingRates] = useState(false);
   const [rates, setRates] = useState<ShippingRate[]>([]);

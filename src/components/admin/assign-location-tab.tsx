@@ -4,7 +4,8 @@ import { useMemo, useState } from "react";
 import { doc, updateDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { formatUserDisplayName } from "@/lib/format-user-display";
-import { useCollection } from "@/hooks/use-collection";
+import { useOrgScopedLocations } from "@/hooks/use-org-scoped-warehouses";
+import { useManagedUsers } from "@/hooks/use-managed-users";
 import { useAuth } from "@/hooks/use-auth";
 import { removeLocation, updateLocation } from "@/lib/locations";
 import {
@@ -79,8 +80,8 @@ type EditForm = {
 export function AssignLocationTab() {
   const { toast } = useToast();
   const { userProfile: adminUser } = useAuth();
-  const { data: locationDocs, loading: locationsLoading } = useCollection<LocationDoc>("locations");
-  const { data: users } = useCollection<UserProfile>("users");
+  const { data: locationDocs, loading: locationsLoading } = useOrgScopedLocations<LocationDoc>();
+  const { users } = useManagedUsers();
 
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
@@ -251,7 +252,10 @@ export function AssignLocationTab() {
     if (loc.isDefaultInbound === true) return;
     setSettingDefaultId(loc.id);
     try {
-      await setDefaultInboundLocation(loc.id);
+      await setDefaultInboundLocation(loc.id, {
+        organizationId: adminUser?.organizationId,
+        warehouseOpsEnabled: adminUser?.organizationWarehouseOpsEnabled,
+      });
       void logRolesPermissionsEvent({
         ...actor,
         action: "default_location_changed",

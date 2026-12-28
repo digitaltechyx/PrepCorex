@@ -3,6 +3,8 @@
 import React, { useState, useMemo, useEffect, useRef } from "react";
 import Link from "next/link";
 import { useManagedUsers } from "@/hooks/use-managed-users";
+import { isPartnerOrganizationOperator } from "@/lib/permissions";
+import { isWhiteLabelOrganizationId } from "@/lib/organization-constants";
 import type { UserProfile } from "@/types";
 import { useAuth } from "@/hooks/use-auth";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -252,6 +254,9 @@ const initialChartData = { trend: [] as Array<{ label: string; shipped: number; 
 
 export default function AdminDashboardPage() {
   const { user: firebaseUser, userProfile: adminUser } = useAuth();
+  const hideMasterStorageCards =
+    isPartnerOrganizationOperator(adminUser) ||
+    isWhiteLabelOrganizationId(adminUser?.organizationId);
   const { managedUsers: users, managedUserIds, loading: usersLoading } = useManagedUsers();
   const {
     layout,
@@ -336,6 +341,25 @@ export default function AdminDashboardPage() {
     const run = async () => {
       try {
         setIntegrationLoading(true);
+        if (hideMasterStorageCards) {
+          if (!firebaseUser) {
+            setIntegrationStats({ shopify: 0, ebay: 0 });
+            return;
+          }
+          const token = await firebaseUser.getIdToken();
+          const res = await fetch("/api/admin/integrations/overview", {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          const data = await res.json().catch(() => ({}));
+          const stats = Array.isArray(data.platforms) ? data.platforms : [];
+          const shopify = stats.find((row: { id?: string; connectionCount?: number }) => row.id === "shopify");
+          const ebay = stats.find((row: { id?: string; connectionCount?: number }) => row.id === "ebay");
+          setIntegrationStats({
+            shopify: Number(shopify?.connectionCount || 0),
+            ebay: Number(ebay?.connectionCount || 0),
+          });
+          return;
+        }
         const [shopifySnap, ebaySnap] = await Promise.all([
           getCountFromServer(collectionGroup(db, "shopifyConnections")),
           getCountFromServer(collectionGroup(db, "ebayConnections")),
@@ -351,10 +375,10 @@ export default function AdminDashboardPage() {
       }
     };
     run();
-  }, []);
+  }, [hideMasterStorageCards, firebaseUser]);
 
   useEffect(() => {
-    if (!firebaseUser) return;
+    if (!firebaseUser || hideMasterStorageCards) return;
     let cancelled = false;
     const check = async () => {
       try {
@@ -385,9 +409,13 @@ export default function AdminDashboardPage() {
       cancelled = true;
       window.removeEventListener("message", onMessage);
     };
-  }, [firebaseUser]);
+  }, [firebaseUser, hideMasterStorageCards]);
 
   useEffect(() => {
+    if (hideMasterStorageCards) {
+      setOneDriveChecking(false);
+      return;
+    }
     let cancelled = false;
     fetch("/api/onedrive/token")
       .then((res) => {
@@ -401,7 +429,7 @@ export default function AdminDashboardPage() {
         if (!cancelled) setOneDriveChecking(false);
       });
     return () => { cancelled = true; };
-  }, []);
+  }, [hideMasterStorageCards]);
 
   const [chartData, setChartData] = useState<{
     trend: Array<{ label: string; shipped: number; added: number; returns: number; disposed: number }>;
@@ -1005,7 +1033,7 @@ export default function AdminDashboardPage() {
                       </div>
                     </CardHeader>
                     <CardContent className={cn(cardPad, "pt-0")}>
-                      <div className="grid gap-3 sm:gap-4 md:grid-cols-3">
+                      <div className={hideMasterStorageCards ? "grid gap-3 sm:gap-4" : "grid gap-3 sm:gap-4 md:grid-cols-3"}>
                         <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3 sm:p-4">
                           <p className="text-xs uppercase tracking-wide text-slate-500">Order Integrations</p>
                           {integrationLoading ? (
@@ -1026,6 +1054,8 @@ export default function AdminDashboardPage() {
                             </>
                           )}
                         </div>
+                        {hideMasterStorageCards ? null : (
+                        <>
                         <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3 sm:p-4">
                           <p className="text-xs uppercase tracking-wide text-slate-500">Label Storage (OneDrive)</p>
                           <p className="text-xs text-slate-500">Labels uploaded in Outbound Shipment are stored here</p>
@@ -1173,6 +1203,8 @@ export default function AdminDashboardPage() {
                             </div>
                           )}
                         </div>
+                        </>
+                        )}
                       </div>
                     </CardContent>
                   </Card>

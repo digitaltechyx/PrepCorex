@@ -568,7 +568,7 @@ export async function runLexiExtraTool(
       }
     }
     case "list_warehouses": {
-      const warehouses = await lexiListWarehouses();
+      const warehouses = await lexiListWarehouses(adminProfile);
       return { toolResult: JSON.stringify({ warehouses }) };
     }
     case "lookup_client_records": {

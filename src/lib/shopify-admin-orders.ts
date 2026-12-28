@@ -28,8 +28,26 @@ const ADMIN_PER_USER_ORDER_LIMIT = 2000;
  */
 const ADMIN_GLOBAL_ORDER_LIMIT = 10000;
 
-async function listShopifyOwnerIds(db: Firestore, userId?: string): Promise<string[]> {
-  if (userId && userId !== "all") return [userId];
+async function listShopifyOwnerIds(
+  db: Firestore,
+  userId?: string,
+  allowedOwnerIds?: string[]
+): Promise<string[]> {
+  if (userId && userId !== "all") {
+    if (allowedOwnerIds && !allowedOwnerIds.includes(userId)) return [];
+    return [userId];
+  }
+
+  if (allowedOwnerIds) {
+    const ids: string[] = [];
+    await Promise.all(
+      allowedOwnerIds.map(async (uid) => {
+        const snap = await db.collection("users").doc(uid).collection("shopifyConnections").limit(1).get();
+        if (!snap.empty) ids.push(uid);
+      })
+    );
+    return ids;
+  }
 
   const snap = await db.collectionGroup("shopifyConnections").get();
   const ids = new Set<string>();
@@ -99,10 +117,10 @@ function sortAdminOrders(orders: AdminShopifyOrder[]): AdminShopifyOrder[] {
 
 export async function loadAdminShopifyOrdersFromCache(
   db: Firestore,
-  options?: { userId?: string; limit?: number }
+  options?: { userId?: string; limit?: number; allowedOwnerIds?: string[] }
 ): Promise<AdminShopifyOrder[]> {
   const limit = options?.limit ?? ADMIN_GLOBAL_ORDER_LIMIT;
-  const ownerIds = await listShopifyOwnerIds(db, options?.userId);
+  const ownerIds = await listShopifyOwnerIds(db, options?.userId, options?.allowedOwnerIds);
   if (ownerIds.length === 0) return [];
 
   const profiles = await loadOwnerProfiles(db, ownerIds);
@@ -130,9 +148,9 @@ export async function loadAdminShopifyOrdersFromCache(
 
 export async function syncAdminShopifyOrdersLive(
   db: Firestore,
-  options?: { userId?: string }
+  options?: { userId?: string; allowedOwnerIds?: string[] }
 ): Promise<{ orders: AdminShopifyOrder[]; syncedUsers: number; errors: string[] }> {
-  const ownerIds = await listShopifyOwnerIds(db, options?.userId);
+  const ownerIds = await listShopifyOwnerIds(db, options?.userId, options?.allowedOwnerIds);
   if (ownerIds.length === 0) {
     return { orders: [], syncedUsers: 0, errors: [] };
   }

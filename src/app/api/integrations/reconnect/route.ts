@@ -10,6 +10,7 @@ import {
 } from "@/lib/integrations-public-url";
 import { ensureShipStationWebhooks } from "@/lib/shipstation-webhooks";
 import { verifyClientDataBearerToken } from "@/lib/client-delegate-server";
+import { canCallerAccessMarketplaceUser } from "@/lib/marketplace-user-access";
 
 export const dynamic = "force-dynamic";
 
@@ -45,8 +46,8 @@ export async function POST(request: NextRequest) {
       role === "sub_admin" ||
       roles.includes("sub_admin");
 
-    const targetUserId = userIdParam && isAdmin ? userIdParam : decoded.uid;
-    if (targetUserId !== decoded.uid && !isAdmin) {
+    const targetUserId = userIdParam || decoded.uid;
+    if (!(await canCallerAccessMarketplaceUser(decoded.uid, targetUserId))) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 

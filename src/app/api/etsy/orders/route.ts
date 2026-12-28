@@ -6,6 +6,7 @@ import {
 } from "@/lib/etsy-access-token";
 import { etsyApiRequest, type EtsyReceipt } from "@/lib/etsy-api";
 import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
+import { canCallerAccessMarketplaceUser } from "@/lib/marketplace-user-access";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -25,19 +26,10 @@ export async function GET(request: NextRequest) {
   }
 
   let uid: string;
-  let isAdmin = false;
   try {
     const decoded = await verifyClientDataIdToken(token);
     uid = decoded.uid;
     if (!uid) throw new Error("No uid");
-    const userDoc = await adminDb().collection("users").doc(uid).get();
-    const data = userDoc.data();
-    const role = data?.role as string;
-    const roles = data?.roles as string[] | undefined;
-    isAdmin =
-      role === "admin" ||
-      role === "sub_admin" ||
-      (Array.isArray(roles) && (roles.includes("admin") || roles.includes("sub_admin")));
   } catch {
     return NextResponse.json({ error: "Invalid or expired token" }, { status: 401 });
   }
@@ -45,7 +37,10 @@ export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const connectionId = searchParams.get("connectionId")?.trim();
   const userIdParam = searchParams.get("userId")?.trim();
-  const userId = isAdmin && userIdParam ? userIdParam : uid;
+  const userId = userIdParam || uid;
+  if (!(await canCallerAccessMarketplaceUser(uid, userId))) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
 
   if (!connectionId) {
     return NextResponse.json({ error: "Missing connectionId" }, { status: 400 });

@@ -8,7 +8,8 @@ import { doc, setDoc } from "firebase/firestore";
 import { findDefaultWarehouseLocationId } from "@/lib/default-warehouse";
 import { generateClientId } from "@/lib/client-id";
 import { useState, useMemo } from "react";
-import { useCollection } from "@/hooks/use-collection";
+import { useOrgScopedLocations, useOrgScopedWarehouses } from "@/hooks/use-org-scoped-warehouses";
+import { useManagedUsers } from "@/hooks/use-managed-users";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -89,13 +90,13 @@ export function CreateUserForm({ onSuccess, onCancel }: CreateUserFormProps) {
   const [subAdminAssignedUserIds, setSubAdminAssignedUserIds] = useState<string[]>([]);
   const [assignedWarehouseIds, setAssignedWarehouseIds] = useState<string[]>([]);
 
-  const { data: locationDocs } = useCollection<LocationDoc>("locations");
-  const { data: warehouseDocs } = useCollection<WarehouseDoc>("warehouses");
+  const { data: locationDocs } = useOrgScopedLocations<LocationDoc>();
+  const { data: warehouseDocs } = useOrgScopedWarehouses<WarehouseDoc>();
   const activeWarehouses = useMemo(
     () => warehouseDocs.filter((w) => w.active !== false),
     [warehouseDocs]
   );
-  const { data: allUsersList } = useCollection<UserProfile>("users");
+  const { managedUsers: allUsersList } = useManagedUsers();
 
   const activeLocations = useMemo(
     () => locationDocs.filter((l) => l.active !== false).map((l) => ({ id: l.id, name: l.name ?? "" })),
@@ -233,7 +234,15 @@ export function CreateUserForm({ onSuccess, onCancel }: CreateUserFormProps) {
       if (isOps) {
         profileData.assignedWarehouseIds = assignedWarehouseIds;
       }
-      const defaultWarehouseId = await findDefaultWarehouseLocationId();
+      const partnerAdmin = isPartnerOrganizationOperator(userProfile);
+      const defaultWarehouseId = await findDefaultWarehouseLocationId(
+        partnerAdmin
+          ? {
+              organizationId: userProfile?.organizationId,
+              warehouseOpsEnabled: userProfile?.organizationWarehouseOpsEnabled === true,
+            }
+          : undefined
+      );
       if (defaultWarehouseId && values.role === "user") {
         profileData.locations = [defaultWarehouseId];
       }

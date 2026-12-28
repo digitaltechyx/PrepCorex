@@ -41,7 +41,8 @@ import {
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
-import { useCollection } from "@/hooks/use-collection";
+import { useOrgScopedWarehouses } from "@/hooks/use-org-scoped-warehouses";
+import { partnerCanUseAdminDeskFulfillment } from "@/lib/org-warehouse-scope";
 import {
   adminAutoPickAndPackOutbound,
   adminCompleteInboundReceiveAndPutaway,
@@ -52,6 +53,7 @@ import {
   assessAdminOutboundBinStock,
   type AdminInboundCompleteResult,
   type AdminOutboundBinAssessment,
+  hasAdminDeskFulfillmentAccess,
   hasAdminWarehouseOverride,
 } from "@/lib/admin-warehouse-override";
 import { listWarehouseAreas } from "@/lib/warehouse-putaway-disposition";
@@ -186,10 +188,19 @@ function remainingInboundQty(req: InventoryRequest): number {
 export function AdminWarehouseActionsPanel(props: AdminWarehouseActionsPanelProps) {
   const { user, userProfile } = useAuth();
   const { toast } = useToast();
-  const canOverride = hasAdminWarehouseOverride(userProfile);
+  const deskOnlyOutbound =
+    props.mode === "outbound" &&
+    partnerCanUseAdminDeskFulfillment(userProfile) &&
+    userProfile?.organizationWarehouseOpsEnabled !== true;
+  const canOverride =
+    props.mode === "outbound"
+      ? hasAdminDeskFulfillmentAccess(userProfile)
+      : hasAdminWarehouseOverride(userProfile);
   const canCloseAsDispatched =
-    hasRole(userProfile, "admin") || hasRole(userProfile, "sub_admin");
-  const { data: warehouses } = useCollection<WarehouseDoc>("warehouses");
+    hasRole(userProfile, "admin") ||
+    hasRole(userProfile, "sub_admin") ||
+    partnerCanUseAdminDeskFulfillment(userProfile);
+  const { data: warehouses } = useOrgScopedWarehouses<WarehouseDoc>();
 
   const activeWarehouses = useMemo(
     () => warehouses.filter((w) => w.active !== false),
@@ -1561,7 +1572,7 @@ export function AdminWarehouseActionsPanel(props: AdminWarehouseActionsPanelProp
         ) : null}
       </div>
 
-      {activeWarehouses.length > 0 && !isDispatched ? (
+      {!deskOnlyOutbound && activeWarehouses.length > 0 && !isDispatched ? (
         <div className="space-y-1.5">
           <Label className="text-xs">Warehouse</Label>
           <Select
@@ -1583,7 +1594,7 @@ export function AdminWarehouseActionsPanel(props: AdminWarehouseActionsPanelProp
         </div>
       ) : null}
 
-      {!isDispatched && preferredWarehouseId && user?.uid ? (
+      {!deskOnlyOutbound && !isDispatched && preferredWarehouseId && user?.uid ? (
         <div className="border-t pt-3 space-y-2">
           <p className="text-xs font-medium text-foreground">Correct outbound lines</p>
           <p className="text-xs text-muted-foreground">
@@ -1603,7 +1614,11 @@ export function AdminWarehouseActionsPanel(props: AdminWarehouseActionsPanelProp
 
       {needsPickPack && !readyToDispatch ? (
         <div className="space-y-2 border-t pt-3">
-          {assessmentLoading ? (
+          {deskOnlyOutbound ? (
+            <p className="text-xs text-muted-foreground">
+              Warehouse Ops is off. Ship from client inventory, add tracking if you have it, then dispatch.
+            </p>
+          ) : assessmentLoading ? (
             <p className="text-xs text-muted-foreground flex items-center gap-2">
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
               Checking bin stock…
@@ -1620,6 +1635,7 @@ export function AdminWarehouseActionsPanel(props: AdminWarehouseActionsPanelProp
             </p>
           ) : null}
           <div className="flex flex-wrap gap-2">
+            {!deskOnlyOutbound ? (
             <Button
               type="button"
               size="sm"
@@ -1654,18 +1670,19 @@ export function AdminWarehouseActionsPanel(props: AdminWarehouseActionsPanelProp
               {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <PackageCheck className="mr-2 h-4 w-4" />}
               Complete pick &amp; pack
             </Button>
+            ) : null}
             <Button
               type="button"
               size="sm"
               variant="secondary"
-              disabled={busy || !preferredWarehouseId}
+              disabled={busy || (!deskOnlyOutbound && !preferredWarehouseId)}
               onClick={async () => {
-                if (!preferredWarehouseId || !user) return;
+                if ((!deskOnlyOutbound && !preferredWarehouseId) || !user) return;
                 setBusy(true);
                 try {
                   await onBeforeFulfill?.();
                   await adminShipOutboundFromInventoryOnly({
-                    warehouseId: preferredWarehouseId,
+                    warehouseId: preferredWarehouseId || null,
                     clientUserId,
                     shipmentRequestId: request.id,
                     operatorId: user.uid,
@@ -1773,13 +1790,13 @@ export function AdminWarehouseActionsPanel(props: AdminWarehouseActionsPanelProp
             <Button
               type="button"
               size="sm"
-              disabled={busy || !preferredWarehouseId}
+              disabled={busy || (!deskOnlyOutbound && !preferredWarehouseId)}
               onClick={async () => {
-                if (!preferredWarehouseId || !user) return;
+                if ((!deskOnlyOutbound && !preferredWarehouseId) || !user) return;
                 setBusy(true);
                 try {
                   const hints = await adminDispatchOutboundWithTracking({
-                    warehouseId: preferredWarehouseId,
+                    warehouseId: preferredWarehouseId || null,
                     clientUserId,
                     shipmentRequestId: request.id,
                     trackingNumber: trackingScan.trim() || undefined,

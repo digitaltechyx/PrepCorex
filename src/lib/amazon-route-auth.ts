@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminAuth, adminDb } from "@/lib/firebase-admin";
 import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
+import { canCallerAccessMarketplaceUser } from "@/lib/marketplace-user-access";
 
 export type AmazonRouteAuth = {
   callerUid: string;
@@ -32,7 +33,7 @@ export async function authorizeAmazonUserRoute(
       role === "admin" ||
       role === "sub_admin" ||
       (Array.isArray(roles) && (roles.includes("admin") || roles.includes("sub_admin")));
-    if (userId !== callerUid && !isAdmin) {
+    if (!(await canCallerAccessMarketplaceUser(callerUid, userId))) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
     return { callerUid, isAdmin };
@@ -41,7 +42,9 @@ export async function authorizeAmazonUserRoute(
   }
 }
 
-export async function requireAdminAmazonRoute(request: NextRequest): Promise<NextResponse | null> {
+export async function requireAdminAmazonRoute(
+  request: NextRequest
+): Promise<string | NextResponse> {
   const authHeader = request.headers.get("authorization");
   if (!authHeader?.startsWith("Bearer ")) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -60,9 +63,12 @@ export async function requireAdminAmazonRoute(request: NextRequest): Promise<Nex
       role === "admin" ||
       role === "sub_admin" ||
       (Array.isArray(roles) && (roles.includes("admin") || roles.includes("sub_admin")));
-    if (!isAdmin) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    const { isPartnerOrgOperatorDoc } = await import("@/lib/api-admin-auth");
+    if (!isAdmin && !isPartnerOrgOperatorDoc(data)) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+    return decoded.uid;
   } catch {
     return NextResponse.json({ error: "Invalid or expired token" }, { status: 401 });
   }
-  return null;
 }

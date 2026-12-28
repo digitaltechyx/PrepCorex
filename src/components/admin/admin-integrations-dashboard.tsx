@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useAuth } from "@/hooks/use-auth";
+import { isPartnerOrganizationOperator } from "@/lib/permissions";
 import { useToast } from "@/hooks/use-toast";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -102,7 +104,8 @@ function platformStatFor(stats: PlatformStat[], id: string): PlatformStat | unde
 }
 
 export function AdminIntegrationsDashboard() {
-  const { user } = useAuth();
+  const { user, userProfile } = useAuth();
+  const partnerOperator = isPartnerOrganizationOperator(userProfile);
   const { toast } = useToast();
 
   const [loading, setLoading] = useState(true);
@@ -325,6 +328,14 @@ export function AdminIntegrationsDashboard() {
               Monitor every connected marketplace, storefront, and shipping tool across all clients.
               View account counts per platform and disconnect stores on a client&apos;s behalf when needed.
             </p>
+            {partnerOperator ? (
+              <Link
+                href="/dashboard/integrations"
+                className="inline-flex w-fit items-center rounded-md bg-white px-3 py-2 text-sm font-medium text-slate-900 hover:bg-slate-100"
+              >
+                Connect your assigned stores
+              </Link>
+            ) : null}
           </div>
           <div className="grid w-full grid-cols-3 gap-2 sm:gap-3 md:w-auto md:min-w-[min(100%,20rem)] md:max-w-md md:shrink-0 lg:min-w-[22rem] lg:max-w-none">
             <div className="rounded-xl border border-white/10 bg-white/5 px-2 py-2.5 backdrop-blur-sm sm:px-4 sm:py-3">

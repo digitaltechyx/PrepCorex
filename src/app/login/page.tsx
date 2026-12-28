@@ -214,7 +214,7 @@ function LoginPageContent() {
   if (unresolved) {
     const reasonLabel =
       unresolvedReason === "suspended"
-        ? "This organization is suspended."
+        ? "This organization is inactive or suspended."
         : unresolvedReason === "unavailable"
           ? "This domain is not ready yet."
           : "This domain is not linked to an organization.";

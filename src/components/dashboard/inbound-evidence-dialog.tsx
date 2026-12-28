@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { format } from "date-fns";
 import { useAuth } from "@/hooks/use-auth";
-import { useCollection } from "@/hooks/use-collection";
+import { useOrgScopedWarehouses } from "@/hooks/use-org-scoped-warehouses";
 import { useToast } from "@/hooks/use-toast";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -106,7 +106,7 @@ export function InboundEvidenceDialog({
   const { user } = useAuth();
   const { toast } = useToast();
   const fileInputId = useId();
-  const { data: warehouses } = useCollection<WarehouseDoc>("warehouses");
+  const { data: warehouses } = useOrgScopedWarehouses<WarehouseDoc>();
   const activeWarehouses = useMemo(
     () => (canUpload ? warehouses.filter((w) => w.active !== false) : []),
     [canUpload, warehouses]

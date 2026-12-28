@@ -30,14 +30,14 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
-import { useCollection } from "@/hooks/use-collection";
+import { useManagedUsers } from "@/hooks/use-managed-users";
 import { CrossdockClientCombobox } from "@/components/warehouse-ops/crossdock-client-combobox";
 import { ScanLookupPopover } from "@/components/warehouse-ops/scan-lookup-popover";
 import {
   describeReceiveLotHint,
   describeReceiveLotPattern,
 } from "@/lib/warehouse-receive-lot";
-import type { UserProfile, WarehouseAreaDoc, WarehouseDoc } from "@/types";
+import type { WarehouseAreaDoc, WarehouseDoc } from "@/types";
 import {
   agingBucket,
   allocateLine,
@@ -116,7 +116,7 @@ export function WarehouseAllocate({ warehouse }: Props) {
   const { user, userProfile } = useAuth();
   const operatorId = user?.uid ?? userProfile?.email ?? null;
 
-  const { data: allUsers, loading: usersLoading } = useCollection<UserProfile>("users");
+  const { users: allUsers, loading: usersLoading } = useManagedUsers();
   const clients = useMemo(
     () => allUsers.filter((u) => u.role === "user" || (u.roles ?? []).includes("user")),
     [allUsers]

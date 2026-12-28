@@ -57,11 +57,29 @@ export const DEFAULT_PARTNER_CLIENT_FEATURES: UserFeature[] = [
   "track_shipment",
 ];
 
+/** Admin pages checked by default on a new partner feature pack. */
+export const DEFAULT_PARTNER_ADMIN_FEATURES: UserFeature[] = [
+  "admin_dashboard",
+  "manage_users",
+  "manage_inbound_tracker",
+  "manage_outbound_tracker",
+  "manage_notifications",
+  "manage_inventory_admin",
+  "manage_dispose_requests",
+  "manage_invoices",
+  "manage_pricing",
+  "manage_documents",
+  "manage_labels",
+];
+
 export function defaultPartnerFeaturePack(opts?: {
   warehouseOpsEnabled?: boolean;
   extraFeatures?: UserFeature[];
 }): OrganizationFeaturePack {
-  const allowed = new Set<UserFeature>(DEFAULT_PARTNER_CLIENT_FEATURES);
+  const allowed = new Set<UserFeature>([
+    ...DEFAULT_PARTNER_CLIENT_FEATURES,
+    ...DEFAULT_PARTNER_ADMIN_FEATURES,
+  ]);
   for (const f of opts?.extraFeatures || []) allowed.add(f);
   if (opts?.warehouseOpsEnabled) {
     for (const f of [

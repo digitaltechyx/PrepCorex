@@ -16,7 +16,7 @@ import {
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
-import { useCollection } from "@/hooks/use-collection";
+import { useOrgScopedWarehouses } from "@/hooks/use-org-scoped-warehouses";
 import {
   adminBatchReceiveInboundRequests,
   hasAdminWarehouseOverride,
@@ -56,7 +56,7 @@ export function AdminPendingReceiveBatchPanel({
   const { user, userProfile } = useAuth();
   const { toast } = useToast();
   const canOverride = hasAdminWarehouseOverride(userProfile);
-  const { data: warehouses } = useCollection<WarehouseDoc>("warehouses");
+  const { data: warehouses } = useOrgScopedWarehouses<WarehouseDoc>();
 
   const activeWarehouses = useMemo(
     () => warehouses.filter((w) => w.active !== false),

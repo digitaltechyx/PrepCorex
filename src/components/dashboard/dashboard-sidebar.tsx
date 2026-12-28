@@ -51,7 +51,8 @@ import {
   Lock,
 } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
-import { useCollection } from "@/hooks/use-collection";
+import { useOrgScopedLocations } from "@/hooks/use-org-scoped-warehouses";
+import { isWhiteLabelOrganizationId } from "@/lib/organization-constants";
 import { useClientSidebarBadges } from "@/hooks/use-client-sidebar-badges";
 import { useAdminSidebarBadges } from "@/hooks/use-admin-sidebar-badges";
 import { useManagedUsers } from "@/hooks/use-managed-users";
@@ -142,7 +143,7 @@ export function DashboardSidebar() {
     Boolean(userProfile?.uid && (hasRole(userProfile, "admin") || hasRole(userProfile, "sub_admin")))
   );
 
-  const { data: locationDocs } = useCollection<LocationDoc>("locations");
+  const { data: locationDocs } = useOrgScopedLocations<LocationDoc>();
   const assignedLocationIds = useMemo(
     () => new Set((userProfile?.locations ?? []).filter(Boolean)),
     [userProfile?.locations]
@@ -170,8 +171,11 @@ export function DashboardSidebar() {
     }
     return undefined;
   }, [userProfile?.locations, allActiveLocations]);
+  const partnerOrgViewer = isWhiteLabelOrganizationId(userProfile?.organizationId);
   const nj2Location = useMemo(() => {
-    const defaultId = findDefaultWarehouseLocationIdInList(allActiveLocations);
+    const defaultId = findDefaultWarehouseLocationIdInList(allActiveLocations, {
+      partnerOrg: partnerOrgViewer,
+    });
     if (defaultId) {
       const flagged = allActiveLocations.find((loc) => loc.id === defaultId);
       if (flagged) return flagged;
@@ -186,7 +190,7 @@ export function DashboardSidebar() {
           /^nj0*2/.test(normalized)
         );
     });
-  }, [allActiveLocations]);
+  }, [allActiveLocations, partnerOrgViewer]);
   const [selectedWarehouseId, setSelectedWarehouseId] = useState("");
   const inventoryChildPaths = [
     "/dashboard/inbound-requests",
@@ -237,7 +241,9 @@ export function DashboardSidebar() {
     }
   }, [pathname]);
   const pickDefaultFromPool = (pool: LocationDoc[]) => {
-    const defaultId = findDefaultWarehouseLocationIdInList(pool);
+    const defaultId = findDefaultWarehouseLocationIdInList(pool, {
+      partnerOrg: partnerOrgViewer,
+    });
     if (defaultId) {
       const match = pool.find((loc) => loc.id === defaultId);
       if (match) return match;
@@ -284,7 +290,9 @@ export function DashboardSidebar() {
         return;
       }
 
-      const defaultId = findDefaultWarehouseLocationIdInList(pool);
+      const defaultId = findDefaultWarehouseLocationIdInList(pool, {
+        partnerOrg: partnerOrgViewer,
+      });
       const preferred =
         pickDefaultFromPool(pool) ||
         (firstAssignedLocation && pool.some((l) => l.id === firstAssignedLocation.id)
@@ -322,7 +330,9 @@ export function DashboardSidebar() {
       return;
     }
 
-    const defaultId = findDefaultWarehouseLocationIdInList(all);
+    const defaultId = findDefaultWarehouseLocationIdInList(all, {
+      partnerOrg: partnerOrgViewer,
+    });
     const preferred =
       nj2Location ||
       firstAssignedLocation ||
@@ -338,6 +348,7 @@ export function DashboardSidebar() {
     selectedWarehouseId,
     firstAssignedLocation,
     nj2Location,
+    partnerOrgViewer,
   ]);
 
   useEffect(() => {
@@ -369,7 +380,9 @@ export function DashboardSidebar() {
     if (selectedWarehouseId) return;
     const pool = warehouseOptionsSorted;
     if (pool.length === 0) return;
-    const defaultId = findDefaultWarehouseLocationIdInList(pool);
+    const defaultId = findDefaultWarehouseLocationIdInList(pool, {
+      partnerOrg: partnerOrgViewer,
+    });
     const preferredId =
       pickDefaultFromPool(pool)?.id ||
       (firstAssignedLocation && pool.some((l) => l.id === firstAssignedLocation.id)
@@ -385,6 +398,7 @@ export function DashboardSidebar() {
     selectedWarehouseId,
     firstAssignedLocation,
     warehouseOptionsSorted,
+    partnerOrgViewer,
   ]);
 
   // Check if user has "user" role - if yes, show full client dashboard
@@ -989,7 +1003,11 @@ export function DashboardSidebar() {
           </>
         ) : (
           <>
-            {hasUserRole && (
+            {hasUserRole &&
+              !(
+                isWhiteLabelOrganizationId(userProfile?.organizationId) &&
+                userProfile?.organizationWarehouseOpsEnabled !== true
+              ) && (
               <SidebarGroup>
                 <SidebarGroupLabel className="px-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2">
                   Warehouse Location

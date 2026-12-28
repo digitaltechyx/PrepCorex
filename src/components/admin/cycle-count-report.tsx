@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useCollection } from "@/hooks/use-collection";
+import { useOrgScopedWarehouses } from "@/hooks/use-org-scoped-warehouses";
+import { useManagedUsers } from "@/hooks/use-managed-users";
 import { useToast } from "@/hooks/use-toast";
 import {
   loadCycleCountTasksForReport,
@@ -66,8 +67,8 @@ type StatusFilter = "all" | "completed" | "in_progress" | "open" | "cancelled" |
 export function CycleCountReport() {
   const { toast } = useToast();
   const { data: warehouses = [], loading: warehousesLoading } =
-    useCollection<WarehouseDoc>("warehouses");
-  const { data: users = [] } = useCollection<UserProfile>("users");
+    useOrgScopedWarehouses<WarehouseDoc>();
+  const { users = [] } = useManagedUsers();
 
   const activeWarehouses = useMemo(
     () => warehouses.filter((w) => w.active !== false),

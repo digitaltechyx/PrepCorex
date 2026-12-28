@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { adminAuth, adminDb } from "@/lib/firebase-admin";
 import { syncEbayOrdersForConnection } from "@/lib/ebay-order-sync";
 import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
+import { canCallerAccessMarketplaceUser } from "@/lib/marketplace-user-access";
 
 export const dynamic = "force-dynamic";
 
@@ -38,7 +39,7 @@ export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const uid = searchParams.get("userId")?.trim() || callerUid;
   const connectionId = searchParams.get("connectionId")?.trim() || undefined;
-  if (uid !== callerUid && !isAdmin) {
+  if (!(await canCallerAccessMarketplaceUser(callerUid, uid))) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -98,7 +99,7 @@ export async function POST(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const uid = searchParams.get("userId")?.trim() || callerUid;
   const connectionId = searchParams.get("connectionId")?.trim() || undefined;
-  if (uid !== callerUid && !isAdmin) {
+  if (!(await canCallerAccessMarketplaceUser(callerUid, uid))) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 

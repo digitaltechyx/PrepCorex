@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminAuth, adminDb } from "@/lib/firebase-admin";
 import { verifyClientDataIdToken } from "@/lib/client-delegate-server";
+import { canCallerAccessMarketplaceUser } from "@/lib/marketplace-user-access";
 
 export const dynamic = "force-dynamic";
 
@@ -34,7 +35,7 @@ export async function GET(request: NextRequest) {
   }
 
   const targetUid = new URL(request.url).searchParams.get("userId")?.trim() || callerUid;
-  if (targetUid !== callerUid && !isAdmin) {
+  if (!(await canCallerAccessMarketplaceUser(callerUid, targetUid))) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 

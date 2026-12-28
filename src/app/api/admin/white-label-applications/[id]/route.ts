@@ -1,9 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin, requireFullAdmin } from "@/lib/api-admin-auth";
 import {
+  getWhiteLabelApplication,
   getWhiteLabelApplicationAdmin,
   updateWhiteLabelApplication,
 } from "@/lib/white-label-partner-applications-server";
+import {
+  sendWhiteLabelDeclinedEmail,
+  sendWhiteLabelInReviewEmail,
+} from "@/lib/white-label-partner-email";
 import type { WhiteLabelApplicationStatus } from "@/lib/white-label-partner-types";
 
 export const dynamic = "force-dynamic";
@@ -35,15 +40,38 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
     ).includes(statusRaw as WhiteLabelApplicationStatus)
       ? (statusRaw as WhiteLabelApplicationStatus)
       : undefined;
+    const declineReason =
+      body.declineReason != null ? String(body.declineReason).trim() : undefined;
+    if (status === "declined" && !declineReason) {
+      return NextResponse.json({ error: "A decline reason is required." }, { status: 400 });
+    }
+
+    const previous = await getWhiteLabelApplication(id);
+    if (!previous) {
+      return NextResponse.json({ error: "Application not found." }, { status: 404 });
+    }
+
     const application = await updateWhiteLabelApplication(
       id,
       {
         status,
         adminNotes: body.adminNotes != null ? String(body.adminNotes) : undefined,
-        declineReason: body.declineReason != null ? String(body.declineReason) : undefined,
+        declineReason,
       },
       { uid: auth.uid, name: auth.name }
     );
+
+    try {
+      if (status === "in_review" && previous.status !== "in_review") {
+        await sendWhiteLabelInReviewEmail(application);
+      }
+      if (status === "declined" && previous.status !== "declined" && declineReason) {
+        await sendWhiteLabelDeclinedEmail(application, declineReason);
+      }
+    } catch (emailError) {
+      console.error("[white-label application email]", emailError);
+    }
+
     return NextResponse.json({ application });
   } catch (e) {
     return NextResponse.json(

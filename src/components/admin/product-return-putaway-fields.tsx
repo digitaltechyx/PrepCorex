@@ -11,7 +11,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
-import { useCollection } from "@/hooks/use-collection";
+import { useOrgScopedWarehouses } from "@/hooks/use-org-scoped-warehouses";
 import { listWarehouseAreas } from "@/lib/warehouse-putaway-disposition";
 import { listActiveWarehouseBins } from "@/lib/warehouse-cycle-count";
 import { findBinByPath, inspectBinContents, loadOccupiedBinIds } from "@/lib/warehouse-putaway";
@@ -53,7 +53,7 @@ export function ProductReturnPutawayFields({
   onChange,
 }: Props) {
   const { toast } = useToast();
-  const { data: warehouses } = useCollection<WarehouseDoc>("warehouses");
+  const { data: warehouses } = useOrgScopedWarehouses<WarehouseDoc>();
   const activeWarehouses = useMemo(
     () => warehouses.filter((warehouse) => warehouse.active !== false),
     [warehouses]

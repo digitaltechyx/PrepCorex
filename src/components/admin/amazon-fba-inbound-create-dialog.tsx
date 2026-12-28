@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
-import { useCollection } from "@/hooks/use-collection";
+import { useOrgScopedWarehouses } from "@/hooks/use-org-scoped-warehouses";
 import { useToast } from "@/hooks/use-toast";
 import type { WarehouseDoc } from "@/types";
 import {
@@ -331,7 +331,7 @@ export function AmazonFbaInboundCreateDialog({
   onCompleted,
 }: Props) {
   const { toast } = useToast();
-  const { data: warehouses } = useCollection<WarehouseDoc>("warehouses");
+  const { data: warehouses } = useOrgScopedWarehouses<WarehouseDoc>();
   const activeWarehouses = useMemo(
     () => warehouses.filter((w) => w.active !== false && w.street1 && w.city),
     [warehouses]

@@ -4,6 +4,9 @@
  */
 import { doc, getDoc, Timestamp, updateDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import { clientUsesWarehouseOps } from "@/lib/org-warehouse-scope";
+import { fulfillInboundWithoutWarehouse } from "@/lib/legacy-inbound-fulfill";
+import type { UserProfile } from "@/types";
 import {
   adminBatchReceiveInboundRequests,
   adminCompleteInboundReceiveAndPutaway,
@@ -74,7 +77,11 @@ export async function adminQuickInboundStockAfterCreate(input: {
   if (ids.length === 0) {
     throw new Error("No inbound requests were created.");
   }
-  if (!input.putaway.warehouseId?.trim()) {
+  const clientSnap = await getDoc(doc(db, "users", input.clientUserId));
+  const clientProfile = (clientSnap.data() || {}) as UserProfile;
+  const usesWarehouseOps = clientUsesWarehouseOps(clientProfile);
+
+  if (usesWarehouseOps && !input.putaway.warehouseId?.trim()) {
     throw new Error("Select a warehouse for putaway.");
   }
 
@@ -84,6 +91,39 @@ export async function adminQuickInboundStockAfterCreate(input: {
       requestId,
       adminUid: input.adminUid,
     });
+  }
+
+  if (!usesWarehouseOps) {
+    const results: AdminInboundCompleteResult[] = [];
+    const errors: Array<{ requestId: string; error: string }> = [];
+    for (const requestId of ids) {
+      try {
+        const stocked = await fulfillInboundWithoutWarehouse({
+          clientUserId: input.clientUserId,
+          requestId,
+          adminUid: input.adminUid,
+        });
+        results.push({
+          cartonIds: [],
+          cartonCodes: [],
+          palletId: null,
+          palletCode: null,
+          quantityReceived: stocked.quantityAdded,
+          stagingArea: "",
+          putawayDestination: "inventory",
+          cartons: [],
+          pallets: [],
+          shopifyPushHints: [],
+          ebayPushHints: [],
+        });
+      } catch (e) {
+        errors.push({
+          requestId,
+          error: e instanceof Error ? e.message : "Could not add stock.",
+        });
+      }
+    }
+    return { results, errors };
   }
 
   const damagedQty = Math.max(0, Math.floor(input.putaway.damagedQuantity ?? 0));

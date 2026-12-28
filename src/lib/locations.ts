@@ -1,6 +1,7 @@
 import { collection, addDoc, deleteDoc, doc, updateDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { invalidateDefaultWarehouseLocationCache } from "@/lib/default-warehouse";
+import { MASTER_ORGANIZATION_ID } from "@/lib/organization-constants";
 import type { Location } from "@/types";
 
 const COLLECTION = "locations";
@@ -13,6 +14,8 @@ type LocationFields = {
   street2?: string;
   city?: string;
   zip?: string;
+  organizationId?: string | null;
+  isDefaultInbound?: boolean;
 };
 
 /** Firestore rejects `undefined` field values — omit empty optional fields. */
@@ -21,15 +24,12 @@ function buildLocationDocPayload(fields: LocationFields): Record<string, unknown
     name: fields.name,
     active: true,
     createdAt: new Date(),
+    organizationId: String(fields.organizationId || "").trim() || MASTER_ORGANIZATION_ID,
   };
-  const optional: (keyof Omit<LocationFields, "name">)[] = [
-    "country",
-    "stateOrProvince",
-    "street1",
-    "street2",
-    "city",
-    "zip",
-  ];
+  if (fields.isDefaultInbound === true) doc.isDefaultInbound = true;
+  const optional: Array<
+    "country" | "stateOrProvince" | "street1" | "street2" | "city" | "zip"
+  > = ["country", "stateOrProvince", "street1", "street2", "city", "zip"];
   for (const key of optional) {
     const value = fields[key]?.trim();
     if (value) doc[key] = value;
@@ -53,6 +53,8 @@ export async function createLocation(input: CreateLocationInput): Promise<string
           street2: (input.street2 || "").trim(),
           city: (input.city || "").trim(),
           zip: (input.zip || "").trim(),
+          organizationId: input.organizationId,
+          isDefaultInbound: input.isDefaultInbound,
         };
   const ref = await addDoc(collection(db, COLLECTION), buildLocationDocPayload(fields));
   invalidateDefaultWarehouseLocationCache();
@@ -103,6 +105,7 @@ export function docToLocation(docData: { id: string } & Record<string, unknown>)
     zip: docData.zip ? String(docData.zip) : undefined,
     active: Boolean(docData.active !== false),
     isDefaultInbound: docData.isDefaultInbound === true,
+    organizationId: docData.organizationId ? String(docData.organizationId) : undefined,
     createdAt: docData.createdAt instanceof Date ? docData.createdAt : undefined,
   };
 }

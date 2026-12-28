@@ -2,6 +2,8 @@
 
 import { useAuth } from "@/hooks/use-auth";
 import { useCollection } from "@/hooks/use-collection";
+import { useOrgScopedLocations } from "@/hooks/use-org-scoped-warehouses";
+import { clientUsesWarehouseOps } from "@/lib/org-warehouse-scope";
 import type { InventoryItem, ShippedItem, Invoice, DisposeRequest } from "@/types";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -219,7 +221,7 @@ export default function DashboardPage() {
   const { data: disposeRequests, loading: disposeRequestsLoading } = useCollection<DisposeRequest>(
     dataUid ? `users/${dataUid}/disposeRequests` : ""
   );
-  const { data: warehouseLocations } = useCollection<WarehouseLocationDoc>("locations");
+  const { data: warehouseLocations } = useOrgScopedLocations<WarehouseLocationDoc>();
   const [selectedWarehouseId, setSelectedWarehouseId] = useState("");
 
   useEffect(() => {
@@ -248,9 +250,13 @@ export default function DashboardPage() {
     };
   }, [userProfile?.uid]);
 
+  const usesWarehouseOps = clientUsesWarehouseOps(userProfile);
   const selectedWarehouse = useMemo(
-    () => warehouseLocations.find((loc) => loc.id === selectedWarehouseId) || null,
-    [warehouseLocations, selectedWarehouseId]
+    () =>
+      usesWarehouseOps
+        ? warehouseLocations.find((loc) => loc.id === selectedWarehouseId) || null
+        : null,
+    [warehouseLocations, selectedWarehouseId, usesWarehouseOps]
   );
   const assignedLocationIds = useMemo(
     () => new Set((userProfile?.locations ?? []).filter(Boolean)),
@@ -984,7 +990,11 @@ export default function DashboardPage() {
                 </>
               ) : (
                 <p className="text-sm text-muted-foreground">
-                  Select a warehouse location from the sidebar to view your shipment address.
+                  {usesWarehouseOps
+                    ? warehouseLocations.length === 0
+                      ? "Your warehouse shipping address will appear here after the warehouse is set up."
+                      : "Select a warehouse location from the sidebar to view your shipment address."
+                    : "Shipment address is available after Warehouse Ops is enabled and a warehouse is set up."}
                 </p>
               )}
             </CardContent>

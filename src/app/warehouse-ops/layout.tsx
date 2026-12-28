@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import { hasWarehouseOpsAccess } from "@/lib/warehouse-ops-permissions";
+import { canAccessAdminArea, isPartnerOrganizationOperator } from "@/lib/permissions";
 import { WarehouseOpsSidebar } from "@/components/warehouse-ops/warehouse-ops-sidebar";
 import { WarehouseOpsProvider } from "@/components/warehouse-ops/warehouse-ops-provider";
 import { WarehouseOpsLiveProvider } from "@/components/warehouse-ops/warehouse-ops-live-provider";
@@ -19,8 +20,22 @@ export default function WarehouseOpsLayout({ children }: { children: React.React
 
   useEffect(() => {
     if (!loading) {
-      if (!user || !hasWarehouseOpsAccess(userProfile)) {
+      if (!user) {
         navigateWithRouter(router, "/login");
+        return;
+      }
+      if (!hasWarehouseOpsAccess(userProfile)) {
+        // Signed-in users without Warehouse Ops stay in the app. Sending them to
+        // /login looked like a logout when Operations opened this route.
+        // Partners without the Warehouse Ops pack see restricted Operations.
+        navigateWithRouter(
+          router,
+          isPartnerOrganizationOperator(userProfile)
+            ? "/admin/dashboard/warehouses"
+            : canAccessAdminArea(userProfile)
+              ? "/admin/dashboard"
+              : "/dashboard"
+        );
       }
     }
   }, [user, userProfile, loading, router]);

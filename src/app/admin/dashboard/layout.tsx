@@ -49,7 +49,8 @@ export default function AdminDashboardLayout({
         return;
       }
       if (!canAccessAdmin) {
-        navigateWithRouter(router, "/login");
+        // Signed-in users without admin access stay in the app instead of looking logged out.
+        navigateWithRouter(router, "/dashboard");
       }
     }
   }, [user, canAccessAdmin, loading, router]);

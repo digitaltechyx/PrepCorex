@@ -1,15 +1,14 @@
 "use client";
 
 import { DollarSign } from "lucide-react";
-import { useCollection } from "@/hooks/use-collection";
-import type { UserProfile } from "@/types";
+import { useManagedUsers } from "@/hooks/use-managed-users";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PricingManagement } from "@/components/admin/pricing-management";
 import { PrepMarketRatesPanel } from "@/components/admin/prep-market-rates-panel";
 
 export default function AdminPricingPage() {
-  const { data: users, loading: usersLoading } = useCollection<UserProfile>("users");
+  const { managedUsers: users, loading: usersLoading } = useManagedUsers();
 
   return (
     <div className="min-w-0 space-y-3 sm:space-y-6">

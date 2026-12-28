@@ -695,7 +695,7 @@ export async function lexiListPending(
           quantity: pendingReceiveRemainingQty(data),
         };
       })
-      .filter((row) => Number(row.quantity) > 0);
+      .filter((row: { quantity: number }) => Number(row.quantity) > 0);
     pendingReceive = { count: items.length, items: items.slice(0, 25) };
   } catch {
     pendingReceive = { count: 0, items: [] };
@@ -911,7 +911,7 @@ export async function lexiGetClientProfile(
   const d = snap.data()!;
   const billing = d.outboundBilling as { prepcorexCreateInvoice?: boolean } | undefined;
   const prepcorexCreateInvoice = billing?.prepcorexCreateInvoice !== false;
-  const assignedLocationIds = Array.isArray(d.locations)
+  const assignedLocationIds: string[] = Array.isArray(d.locations)
     ? d.locations
         .map((id: unknown) => String(id || "").trim())
         .filter(Boolean)
@@ -924,7 +924,15 @@ export async function lexiGetClientProfile(
 
   // Match Dashboard "Shipment address": default inbound warehouse (isDefaultInbound / NJ-02),
   // not every historical location still listed on the user record.
-  const locationsSnap = await adminDb().collection("locations").get();
+  const clientOrgId = String(d.organizationId || "").trim();
+  const clientOpsOn = d.organizationWarehouseOpsEnabled === true;
+  const partnerClient = Boolean(clientOrgId) && clientOrgId !== "prepcorex";
+  const locationsSnap =
+    partnerClient && !clientOpsOn
+      ? { docs: [] as Array<{ id: string; data: () => Record<string, unknown> }> }
+      : partnerClient
+        ? await adminDb().collection("locations").where("organizationId", "==", clientOrgId).get()
+        : await adminDb().collection("locations").get();
   type LocBuilt = {
     locationId: string;
     locationName: string;
@@ -944,6 +952,9 @@ export async function lexiGetClientProfile(
   for (const locDoc of locationsSnap.docs) {
     const loc = locDoc.data() as Record<string, unknown>;
     if (loc.active === false) continue;
+    const locOrg = String(loc.organizationId || "").trim();
+    if (!partnerClient && locOrg && locOrg !== "prepcorex") continue;
+    if (partnerClient && locOrg !== clientOrgId) continue;
     const stateRaw = String(loc.stateOrProvince ?? loc.state ?? "").trim();
     const street2WithClientId = [String(loc.street2 ?? "").trim(), clientId]
       .filter(Boolean)
@@ -1044,18 +1055,32 @@ export async function lexiLookupOutboundBilling(
   };
 }
 
-export async function lexiListWarehouses(): Promise<
-  Array<{ id: string; name: string; active: boolean }>
-> {
-  const snap = await adminDb().collection("warehouses").limit(40).get();
-  return snap.docs.map((d: FirebaseFirestore.QueryDocumentSnapshot) => {
-    const data = d.data();
-    return {
-      id: d.id,
-      name: String(data.name ?? d.id),
-      active: data.active !== false,
-    };
-  });
+export async function lexiListWarehouses(
+  adminProfile?: UserProfile | null
+): Promise<Array<{ id: string; name: string; active: boolean }>> {
+  const orgId = String(adminProfile?.organizationId || "").trim();
+  const partner = Boolean(orgId) && orgId !== "prepcorex";
+  if (partner && adminProfile?.organizationWarehouseOpsEnabled !== true) {
+    return [];
+  }
+  const snap = partner
+    ? await adminDb().collection("warehouses").where("organizationId", "==", orgId).limit(40).get()
+    : await adminDb().collection("warehouses").limit(40).get();
+  return snap.docs
+    .filter((d: FirebaseFirestore.QueryDocumentSnapshot) => {
+      const data = d.data();
+      const recordOrg = String(data.organizationId || "").trim();
+      if (partner) return recordOrg === orgId;
+      return !recordOrg || recordOrg === "prepcorex";
+    })
+    .map((d: FirebaseFirestore.QueryDocumentSnapshot) => {
+      const data = d.data();
+      return {
+        id: d.id,
+        name: String(data.name ?? d.id),
+        active: data.active !== false,
+      };
+    });
 }
 
 export async function lexiLookupClientRecords(
@@ -1074,7 +1099,7 @@ export async function lexiLookupClientRecords(
       const snap = await db.collection(path).limit(40).get();
       const rows = snap.docs.map((d: FirebaseFirestore.QueryDocumentSnapshot) => mapFn(d.id, d.data()));
       const filtered = q
-        ? rows.filter((r) => JSON.stringify(r).toLowerCase().includes(q))
+        ? rows.filter((r: Record<string, unknown>) => JSON.stringify(r).toLowerCase().includes(q))
         : rows;
       return filtered.slice(0, limitN);
     } catch {

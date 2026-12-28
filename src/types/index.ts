@@ -17,6 +17,8 @@ export interface Location {
   active: boolean;
   /** When true, auto-assigned to new/existing clients as the inbound warehouse. */
   isDefaultInbound?: boolean;
+  /** White-label owner. Missing / prepcorex = PrepCorex master warehouses. */
+  organizationId?: string | null;
   createdAt?: Date;
 }
 
@@ -29,6 +31,8 @@ export interface WarehouseDoc {
   active: boolean;
   /** Optional link to `locations/{id}` for user assignment and legacy flows. */
   linkedLocationId?: string | null;
+  /** White-label owner. Missing / prepcorex = PrepCorex master warehouses. */
+  organizationId?: string | null;
   country?: string;
   stateOrProvince?: string;
   street1?: string;
@@ -1691,6 +1695,8 @@ export interface ShipmentRequest {
   warehousePackedBy?: string | null;
   /** Courier label tracking scanned at pack bench before ready to dispatch. */
   warehouseCourierTracking?: string | null;
+  /** Admin shipped from client inventory without warehouse pick/pack. */
+  warehouseAdminInventoryOnlyFulfillment?: boolean;
   /** Live carrier status trail for client Shipped Orders (Shippo). */
   outboundTrackings?: OutboundShipmentTrackingEntry[];
   warehousePackCourierVerifiedAt?: { seconds: number; nanoseconds: number } | string;

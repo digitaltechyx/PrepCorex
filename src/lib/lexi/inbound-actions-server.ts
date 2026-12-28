@@ -3,6 +3,8 @@ import { adminDb } from "@/lib/firebase-admin";
 import { resolveLexiClient, resolveLexiClientForInbound } from "@/lib/lexi/access";
 import { addInboundTracking } from "@/lib/inbound-tracking-service";
 import { fetchOrganizationIdForUserAdmin } from "@/lib/organization-tenancy-server";
+import { clientUsesWarehouseOps } from "@/lib/org-warehouse-scope";
+import { MASTER_ORGANIZATION_ID } from "@/lib/organization-constants";
 import {
   assertClientMonthlyUsageAllowed,
   assertClientProductSkuAllowed,
@@ -241,6 +243,15 @@ export async function lexiApproveInboundRequest(
     payload.quantity;
   const finalQuantity = Math.max(1, Math.floor(payload.quantity || requestedQty));
   const now = Timestamp.now();
+  const clientSnap = await adminDb().collection("users").doc(client.uid).get();
+  const clientData = clientSnap.data() || {};
+  const usesWarehouseOps = clientUsesWarehouseOps({
+    organizationId: String(clientData.organizationId || MASTER_ORGANIZATION_ID),
+    organizationWarehouseOpsEnabled:
+      typeof clientData.organizationWarehouseOpsEnabled === "boolean"
+        ? clientData.organizationWarehouseOpsEnabled
+        : null,
+  });
 
   await ref.update({
     status: "approved",
@@ -252,12 +263,59 @@ export async function lexiApproveInboundRequest(
     imageUrls: Array.isArray(request.imageUrls) ? request.imageUrls : [],
     requestedQuantity: requestedQty,
     receivedQuantity: finalQuantity,
-    fulfillmentStatus: "open",
-    warehouseGoodReceivedQty: 0,
-    warehouseDamagedReceivedQty: 0,
-    inboundWorkflowVersion: 2,
+    ...(usesWarehouseOps
+      ? {
+          fulfillmentStatus: "open",
+          warehouseGoodReceivedQty: 0,
+          warehouseDamagedReceivedQty: 0,
+          inboundWorkflowVersion: 2,
+        }
+      : {
+          fulfillmentStatus: "closed",
+          inboundWorkflowVersion: 1,
+        }),
     lexiApprovedBy: adminUid,
   });
+
+  if (!usesWarehouseOps) {
+    const restockProductId = String(request.productId || "").trim();
+    const isRestock =
+      String(request.productSubType || "").trim() === "restock" && Boolean(restockProductId);
+    let restockedExisting = false;
+    if (isRestock) {
+      const productRef = adminDb().collection(`users/${client.uid}/inventory`).doc(restockProductId);
+      const productSnap = await productRef.get();
+      if (productSnap.exists) {
+        const current = Number(productSnap.data()?.quantity || 0);
+        await productRef.update({
+          quantity: current + finalQuantity,
+          receivedQuantity: finalQuantity,
+          receivingDate: now,
+          updatedAt: now,
+          sourceRequestId: payload.requestId,
+          status: "In Stock",
+        });
+        restockedExisting = true;
+      }
+    }
+    if (!restockedExisting) {
+      const inventoryRef = adminDb().collection(`users/${client.uid}/inventory`).doc();
+      await inventoryRef.set({
+        productName: String(request.productName || "Product"),
+        quantity: finalQuantity,
+        requestedQuantity: requestedQty,
+        receivedQuantity: finalQuantity,
+        sourceRequestId: payload.requestId,
+        dateAdded: now,
+        receivingDate: now,
+        status: "In Stock",
+        inventoryType: "product",
+        sku: String(request.sku || ""),
+        approvedBy: adminUid,
+        approvedAt: now,
+      });
+    }
+  }
 
   return { requestId: payload.requestId, clientUserId: client.uid };
 }

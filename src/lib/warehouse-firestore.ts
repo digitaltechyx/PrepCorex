@@ -16,6 +16,8 @@ import {
 import type { CollectionReference, DocumentData } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { createLocation, docToLocation, updateLocation } from "@/lib/locations";
+import { MASTER_ORGANIZATION_ID, isWhiteLabelOrganizationId } from "@/lib/organization-constants";
+import { recordOrganizationId } from "@/lib/org-warehouse-scope";
 import type { WarehouseAreaDoc, WarehouseDoc } from "@/types";
 import { normalizePurposeLabel, purposeKey } from "@/lib/warehouse-area-purposes";
 import {
@@ -82,15 +84,27 @@ export async function createWarehouse(input: {
   active?: boolean;
   linkedLocationId?: string | null;
   address?: WarehouseAddressInput;
+  organizationId?: string | null;
 }): Promise<string> {
   const code = input.code.trim();
   const name = input.name.trim();
+  const organizationId =
+    String(input.organizationId || "").trim() || MASTER_ORGANIZATION_ID;
   if (!isValidPathSegment(code)) throw new Error("Warehouse code must be alphanumeric.");
   if (!name) throw new Error("Warehouse name is required.");
 
-  const dup = query(warehousesCollectionRef(), where("code", "==", code), limit(1));
+  const dup = isWhiteLabelOrganizationId(organizationId)
+    ? query(warehousesCollectionRef(), where("organizationId", "==", organizationId))
+    : query(warehousesCollectionRef(), where("code", "==", code));
   const dupSnap = await getDocs(dup);
-  if (!dupSnap.empty) {
+  const duplicate = dupSnap.docs.some((d) => {
+    const data = d.data() as { code?: string; organizationId?: string | null };
+    return (
+      String(data.code || "").trim() === code &&
+      recordOrganizationId(data) === organizationId
+    );
+  });
+  if (duplicate) {
     throw new Error(`A warehouse with code "${code}" already exists.`);
   }
 
@@ -99,6 +113,7 @@ export async function createWarehouse(input: {
     name,
     active: input.active !== false,
     linkedLocationId: input.linkedLocationId?.trim() || null,
+    organizationId,
     ...addressFieldsPayload(input.address),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -118,7 +133,11 @@ export async function createWarehouseWithLocation(input: {
   city: string;
   zip: string;
   active?: boolean;
+  organizationId?: string | null;
+  isDefaultInbound?: boolean;
 }): Promise<{ warehouseId: string; locationId: string }> {
+  const organizationId =
+    String(input.organizationId || "").trim() || MASTER_ORGANIZATION_ID;
   const locationId = await createLocation({
     name: input.locationName,
     country: input.country,
@@ -127,6 +146,8 @@ export async function createWarehouseWithLocation(input: {
     street2: input.street2,
     city: input.city,
     zip: input.zip,
+    organizationId,
+    isDefaultInbound: input.isDefaultInbound,
   });
   const address: WarehouseAddressInput = {
     country: input.country,
@@ -142,6 +163,7 @@ export async function createWarehouseWithLocation(input: {
     linkedLocationId: locationId,
     active: input.active,
     address,
+    organizationId,
   });
   return { warehouseId, locationId };
 }
@@ -155,15 +177,29 @@ export async function createWarehouseFromExistingLocation(
   const locSnap = await getDoc(doc(db, "locations", locationId));
   if (!locSnap.exists()) throw new Error("Location not found.");
   const loc = docToLocation({ id: locationId, ...locSnap.data() });
-  const linked = query(warehousesCollectionRef(), where("linkedLocationId", "==", locationId), limit(1));
-  const linkedSnap = await getDocs(linked);
-  if (!linkedSnap.empty) {
-    throw new Error("This location already has a warehouse record.");
+  const organizationId = recordOrganizationId(loc);
+  if (isWhiteLabelOrganizationId(organizationId)) {
+    const orgSnap = await getDocs(
+      query(warehousesCollectionRef(), where("organizationId", "==", organizationId))
+    );
+    const alreadyLinked = orgSnap.docs.some(
+      (d) => String((d.data() as { linkedLocationId?: string | null }).linkedLocationId || "") === locationId
+    );
+    if (alreadyLinked) {
+      throw new Error("This location already has a warehouse record.");
+    }
+  } else {
+    const linked = query(warehousesCollectionRef(), where("linkedLocationId", "==", locationId), limit(1));
+    const linkedSnap = await getDocs(linked);
+    if (!linkedSnap.empty) {
+      throw new Error("This location already has a warehouse record.");
+    }
   }
   return createWarehouse({
     code,
     name: (displayName || loc.name).trim(),
     linkedLocationId: locationId,
+    organizationId,
     address: {
       country: loc.country,
       stateOrProvince: loc.stateOrProvince,

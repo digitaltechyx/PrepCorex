@@ -15,7 +15,8 @@ import {
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
-import { useCollection } from "@/hooks/use-collection";
+import { useOrgScopedWarehouses } from "@/hooks/use-org-scoped-warehouses";
+import { clientUsesWarehouseOps } from "@/lib/org-warehouse-scope";
 import { CreateShipmentWithLabelsForm } from "@/components/dashboard/create-shipment-with-labels-form";
 import { adminQuickOutboundShipAfterCreate } from "@/lib/admin-quick-outbound-ship";
 import { isDefaultNj2Warehouse } from "@/lib/warehouse-display";
@@ -24,7 +25,10 @@ import type { InventoryItem, UserProfile, WarehouseDoc } from "@/types";
 type Props = {
   userId: string;
   userName: string;
-  userProfile?: Pick<UserProfile, "uid" | "pricingProfileId">;
+  userProfile?: Pick<
+    UserProfile,
+    "uid" | "pricingProfileId" | "organizationId" | "organizationWarehouseOpsEnabled"
+  >;
   inventory: InventoryItem[];
 };
 
@@ -36,7 +40,8 @@ export function AdminQuickOutboundForm({
 }: Props) {
   const { userProfile: adminProfile } = useAuth();
   const { toast } = useToast();
-  const { data: warehouses } = useCollection<WarehouseDoc>("warehouses");
+  const { data: warehouses } = useOrgScopedWarehouses<WarehouseDoc>();
+  const usesWarehouseOps = clientUsesWarehouseOps(userProfile);
 
   const activeWarehouses = useMemo(
     () => warehouses.filter((w) => w.active !== false),
@@ -66,6 +71,7 @@ export function AdminQuickOutboundForm({
         Full outbound form (services, types, labels). On submit: confirm &amp; dispatch immediately.
       </p>
       <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+        {usesWarehouseOps ? (
         <div className="min-w-0 space-y-1.5">
           <Label>Warehouse</Label>
           <Select value={warehouseId} onValueChange={setWarehouseId}>
@@ -81,6 +87,7 @@ export function AdminQuickOutboundForm({
             </SelectContent>
           </Select>
         </div>
+        ) : null}
         <div className="min-w-0 space-y-1.5">
           <Label>Tracking (optional)</Label>
           <Input
@@ -112,7 +119,7 @@ export function AdminQuickOutboundForm({
       submitMode="adminQuickShip"
       extraBeforeSubmit={dispatchSection}
       validateBeforeSubmit={() => {
-        if (!warehouseId) return "Select a warehouse for Quick Ship.";
+        if (usesWarehouseOps && !warehouseId) return "Select a warehouse for Quick Ship.";
         return null;
       }}
       afterRequestsCreated={async ({ requestIds }) => {

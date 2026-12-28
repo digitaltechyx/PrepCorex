@@ -44,6 +44,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/hooks/use-auth";
 import { useCollection } from "@/hooks/use-collection";
+import { useOrgScopedLocations, useOrgScopedWarehouses } from "@/hooks/use-org-scoped-warehouses";
 import { useManagedUsers } from "@/hooks/use-managed-users";
 import { useToast } from "@/hooks/use-toast";
 import { hasRole } from "@/lib/permissions";
@@ -122,8 +123,8 @@ export function InternalMoveManagement() {
   const { toast } = useToast();
   const { userProfile: adminProfile } = useAuth();
   const { managedUsers, loading: usersLoading } = useManagedUsers();
-  const { data: locations } = useCollection<Location>("locations");
-  const { data: warehouses } = useCollection<WarehouseDoc>("warehouses");
+  const { data: locations } = useOrgScopedLocations<Location>();
+  const { data: warehouses } = useOrgScopedWarehouses<WarehouseDoc>();
   const { data: requests, loading: requestsLoading } = useCollection<InternalMoveRequest>(
     internalMoveRequestsPath()
   );

@@ -14,6 +14,7 @@ import { db } from "@/lib/firebase";
 import { extractAllTrackingNumbers } from "@/lib/carrier-detect";
 import { resolveOutboundShipmentTrackings } from "@/lib/outbound-shipment-tracking";
 import { hasRole } from "@/lib/permissions";
+import { partnerCanUseAdminDeskFulfillment } from "@/lib/org-warehouse-scope";
 import { hasWarehouseOpsAccess } from "@/lib/warehouse-ops-permissions";
 import {
   createReceiveBatch,
@@ -89,7 +90,25 @@ export function hasAdminWarehouseOverride(
 ): boolean {
   if (!userProfile) return false;
   if (hasRole(userProfile, "admin") || hasRole(userProfile, "sub_admin")) return true;
+  // Partner admins with Warehouse Ops sold can complete receive/pick/pack from the desk.
+  if (
+    partnerCanUseAdminDeskFulfillment(userProfile) &&
+    userProfile.organizationWarehouseOpsEnabled === true
+  ) {
+    return true;
+  }
   return hasWarehouseOpsAccess(userProfile);
+}
+
+/** Partner desk complete when Warehouse Ops is off (pre-ops admin workflow). */
+export function hasAdminDeskFulfillmentAccess(
+  userProfile: UserProfile | null | undefined
+): boolean {
+  if (hasAdminWarehouseOverride(userProfile)) return true;
+  return (
+    partnerCanUseAdminDeskFulfillment(userProfile) &&
+    userProfile?.organizationWarehouseOpsEnabled !== true
+  );
 }
 
 function expectedRequestQty(req: InventoryRequest): number {
@@ -979,7 +998,7 @@ export async function adminAutoPickAndPackOutbound(input: {
  * Use when sellable inventory exists but bins have no stock.
  */
 export async function adminShipOutboundFromInventoryOnly(input: {
-  warehouseId: string;
+  warehouseId?: string | null;
   clientUserId: string;
   shipmentRequestId: string;
   operatorId?: string | null;
@@ -1000,7 +1019,9 @@ export async function adminShipOutboundFromInventoryOnly(input: {
     warehouseDispatchStatus: "ready",
     warehouseReadyToDispatchAt: serverTimestamp(),
     warehousePackedBy: input.operatorId ?? null,
-    warehouseId: input.warehouseId,
+    ...(String(input.warehouseId || "").trim()
+      ? { warehouseId: String(input.warehouseId).trim() }
+      : {}),
     updatedAt: serverTimestamp(),
   });
 }
@@ -1215,7 +1236,7 @@ export async function adminUpdateOutboundTrackingAfterDispatch(input: {
 
 /** Dispatch — tracking optional for admin fast-path. */
 export async function adminDispatchOutboundWithTracking(input: {
-  warehouseId: string;
+  warehouseId?: string | null;
   clientUserId: string;
   shipmentRequestId: string;
   trackingNumber?: string;
@@ -1235,7 +1256,7 @@ export async function adminDispatchOutboundWithTracking(input: {
   const hadTracking = Boolean(String(data.warehouseCourierTracking ?? "").trim());
 
   return completeDispatchHandoff({
-    warehouseId: input.warehouseId,
+    warehouseId: String(input.warehouseId || "").trim(),
     clientUserId: input.clientUserId,
     shipmentRequestId: input.shipmentRequestId,
     scannedValue: tracking,

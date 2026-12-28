@@ -16,6 +16,7 @@ import {
   type AmazonInboundShippingSolution,
 } from "@/lib/amazon-sp-api-inbound-create";
 import { requireAdminAmazonRoute } from "@/lib/amazon-route-auth";
+import { canCallerAccessMarketplaceUser } from "@/lib/marketplace-user-access";
 import type { WarehouseDoc } from "@/types";
 
 export const dynamic = "force-dynamic";
@@ -164,8 +165,8 @@ async function loadWarehouse(warehouseId: string): Promise<WarehouseDoc> {
 
 /** POST /api/amazon/fba/inbound/create — admin-only FBA inbound plan creation. */
 export async function POST(request: NextRequest) {
-  const denied = await requireAdminAmazonRoute(request);
-  if (denied) return denied;
+  const caller = await requireAdminAmazonRoute(request);
+  if (caller instanceof NextResponse) return caller;
 
   const body = await request.json().catch(() => ({}));
   const userId = String(body.userId || "").trim();
@@ -176,6 +177,9 @@ export async function POST(request: NextRequest) {
 
   if (!userId) {
     return NextResponse.json({ error: "Missing userId" }, { status: 400 });
+  }
+  if (!(await canCallerAccessMarketplaceUser(caller, userId))) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
   if (!warehouseId) {
     return NextResponse.json({ error: "Select a warehouse (ship-from address)" }, { status: 400 });
