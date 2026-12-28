@@ -59,6 +59,7 @@ export function PartnerSetupWizard({
   const router = useRouter();
   const { toast } = useToast();
   const [step, setStep] = useState(0);
+  const [stepReady, setStepReady] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [org, setOrg] = useState<SetupOrg | null>(null);
@@ -113,6 +114,26 @@ export function PartnerSetupWizard({
     void refreshStatus();
   }, [loadOrg, refreshStatus]);
 
+  useEffect(() => {
+    try {
+      const saved = Number(window.sessionStorage.getItem(`partnerSetupStep:${organizationId}`));
+      if (saved === 1 || saved === 2) setStep(saved);
+    } catch {
+      // ignore storage errors
+    } finally {
+      setStepReady(true);
+    }
+  }, [organizationId]);
+
+  useEffect(() => {
+    if (!stepReady) return;
+    try {
+      window.sessionStorage.setItem(`partnerSetupStep:${organizationId}`, String(step));
+    } catch {
+      // ignore storage errors
+    }
+  }, [organizationId, step, stepReady]);
+
   const smtpInitial = useMemo<SmtpInitial>(() => org?.connectors?.smtp ?? null, [org]);
 
   async function saveBrandingAndContinue() {
@@ -123,9 +144,9 @@ export function PartnerSetupWizard({
     setBusy(true);
     try {
       await saveBrandingDraft(organizationId, branding, await getToken());
-      await refreshHostOrg();
-      await refreshStatus();
       setStep(1);
+      void refreshHostOrg();
+      void refreshStatus();
     } catch (e) {
       toast({
         variant: "destructive",
@@ -149,6 +170,11 @@ export function PartnerSetupWizard({
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Could not finish setup");
       toast({ title: "Setup complete", description: "Your workspace is ready." });
+      try {
+        window.sessionStorage.removeItem(`partnerSetupStep:${organizationId}`);
+      } catch {
+        // ignore storage errors
+      }
       onCompleted();
     } catch (e) {
       toast({

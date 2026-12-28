@@ -13,7 +13,7 @@ import { isMasterAppHost } from "@/lib/organization-host";
  */
 export function OrganizationUnavailableGate({ children }: { children: ReactNode }) {
   const { user, loading: authLoading, signOut } = useAuth();
-  const { loading: orgLoading, unresolved, unresolvedReason } = useOrganization();
+  const { organization, loading: orgLoading, unresolved, unresolvedReason } = useOrganization();
   const [partnerHost, setPartnerHost] = useState(false);
 
   useEffect(() => {
@@ -26,7 +26,7 @@ export function OrganizationUnavailableGate({ children }: { children: ReactNode 
     void signOut();
   }, [partnerHost, orgLoading, authLoading, unresolved, unresolvedReason, user, signOut]);
 
-  if (partnerHost && orgLoading) {
+  if (partnerHost && orgLoading && !organization) {
     return (
       <div className="flex min-h-screen items-center justify-center">
         <Loader2 className="h-10 w-10 animate-spin text-primary" />

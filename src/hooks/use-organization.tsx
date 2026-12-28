@@ -6,6 +6,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -76,9 +77,12 @@ export function OrganizationProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [unresolved, setUnresolved] = useState(false);
   const [unresolvedReason, setUnresolvedReason] = useState<string | null>(null);
+  const hasResolvedOnce = useRef(false);
 
   const refresh = useCallback(async () => {
-    setLoading(true);
+    // Keep the current portal mounted on later refreshes (branding save, etc.).
+    // Flipping loading back to true remounts partner pages and resets wizards.
+    if (!hasResolvedOnce.current) setLoading(true);
     try {
       const res = await fetch("/api/organization/current", { cache: "no-store" });
       const data = await res.json().catch(() => ({}));
@@ -111,6 +115,7 @@ export function OrganizationProvider({ children }: { children: ReactNode }) {
         setUnresolvedReason(null);
       }
     } finally {
+      hasResolvedOnce.current = true;
       setLoading(false);
     }
   }, []);
