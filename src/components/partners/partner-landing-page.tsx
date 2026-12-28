@@ -362,7 +362,7 @@ export function PartnerLandingPage() {
               <div className="wl-kicker">Submitted</div>
               <h3>Application Received</h3>
               <p className="wl-muted">
-                Thank you for applying. This form only sends your details for review. It does not create an account. A confirmation email has been sent to you. Our team will review your agreements and contact you with the next steps.
+                Thank you for applying. This form only sends your details for review. It does not create an account. A confirmation email has been sent to you. Our team will review your details and contact you with the next steps.
               </p>
               <p className="wl-success-ref">Application Reference: {doneId}</p>
             </div>
