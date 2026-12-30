@@ -1,4 +1,9 @@
 const admin = require("firebase-admin");
+const {
+  resolveUserOrganizationId,
+  resolvePartnerSmtpConfig,
+  sendWhiteLabelMail,
+} = require("./partner-email");
 
 const CLIENT_INVOICE_DUE_BUSINESS_DAYS = 5;
 const CLIENT_INVOICE_DUE_DAYS = CLIENT_INVOICE_DUE_BUSINESS_DAYS;
@@ -146,8 +151,10 @@ function computeClientInvoiceTotals(invoice, overrides = {}) {
   return { grossTotal, grandTotal, lateFeeAmount };
 }
 
-function formatTermsBlock() {
-  return `\n\nPayment terms:\n${CLIENT_INVOICE_TERMS.split("\n")
+function formatTermsBlock(brandName) {
+  const brand = String(brandName || "").trim() || "Prep Services FBA";
+  const terms = CLIENT_INVOICE_TERMS.split("Prep Services FBA").join(brand);
+  return `\n\nPayment terms:\n${terms.split("\n")
     .map((line) => `• ${line}`)
     .join("\n")}`;
 }
@@ -155,6 +162,7 @@ function formatTermsBlock() {
 function buildClientInvoiceEmail(input) {
   const name = String(input.clientName || "").trim() || "there";
   const dueStr = formatDateInputForDisplay(input.dueDate);
+  const brand = String(input.brandName || "").trim() || "Prep Services FBA";
   const totalStr =
     typeof input.grandTotal === "number" && Number.isFinite(input.grandTotal)
       ? `$${input.grandTotal.toFixed(2)}`
@@ -168,10 +176,10 @@ function buildClientInvoiceEmail(input) {
 
 Your invoice ${input.invoiceNumber} has been generated. The total due is ${totalStr} and payment is due by ${dueStr} (${CLIENT_INVOICE_DUE_BUSINESS_DAYS} business days from the invoice date).
 
-Please log in to your Prep Services FBA dashboard to view invoice details and arrange payment.${formatTermsBlock()}
+Please log in to your ${brand} dashboard to view invoice details and arrange payment.${formatTermsBlock(brand)}
 
 Best regards,
-Prep Services FBA Team`,
+${brand} Team`,
       };
     case "reminder_penultimate":
       return {
@@ -185,7 +193,7 @@ Please complete payment by the due date to avoid a $${CLIENT_INVOICE_LATE_FEE_AM
 If you have already paid, please disregard this message.
 
 Best regards,
-Prep Services FBA Team`,
+${brand} Team`,
       };
     case "reminder_due_day":
       return {
@@ -197,7 +205,7 @@ Today is the due date for invoice ${input.invoiceNumber} (${dueStr}). Please sub
 If you have already paid, please disregard this message.
 
 Best regards,
-Prep Services FBA Team`,
+${brand} Team`,
       };
     case "late_fee":
       return {
@@ -209,7 +217,7 @@ Invoice ${input.invoiceNumber} is now past due. A $${CLIENT_INVOICE_LATE_FEE_AMO
 Your updated balance is ${totalStr}. Please log in to your dashboard to review the invoice and complete payment as soon as possible.
 
 Best regards,
-Prep Services FBA Team`,
+${brand} Team`,
       };
     default:
       return { subject: `Invoice ${input.invoiceNumber}`, message: "" };
@@ -299,10 +307,22 @@ async function clearInvoiceLock(docRef, lockField) {
   });
 }
 
-async function sendClientInvoiceEmail(transporter, smtpFromName, smtpFrom, input) {
+async function sendClientInvoiceEmail(db, platformSmtp, input) {
+  const organizationId = await resolveUserOrganizationId(db, input.userId);
+  if (organizationId) {
+    const cfg = await resolvePartnerSmtpConfig(db, organizationId);
+    const { subject, message } = buildClientInvoiceEmail({ ...input, brandName: cfg.brandName });
+    await sendWhiteLabelMail(cfg, { to: input.to, subject, text: message });
+    return { subject, message };
+  }
+  if (!platformSmtp || !platformSmtp.transporter) {
+    throw new Error("SMTP credentials are not configured.");
+  }
   const { subject, message } = buildClientInvoiceEmail(input);
-  await transporter.sendMail({
-    from: smtpFromName ? `${smtpFromName} <${smtpFrom}>` : smtpFrom,
+  await platformSmtp.transporter.sendMail({
+    from: platformSmtp.config.fromName
+      ? `${platformSmtp.config.fromName} <${platformSmtp.config.from}>`
+      : platformSmtp.config.from,
     to: input.to,
     subject,
     text: message || "",
@@ -310,7 +330,7 @@ async function sendClientInvoiceEmail(transporter, smtpFromName, smtpFrom, input
   return { subject, message };
 }
 
-async function sendClientInvoiceCreatedEmail(db, transporter, smtpConfig, userId, invoiceId) {
+async function sendClientInvoiceCreatedEmail(db, platformSmtp, userId, invoiceId) {
   const docRef = db.collection("users").doc(userId).collection("invoices").doc(invoiceId);
   const lockedInv = await tryAcquireInvoiceLock(
     db,
@@ -341,9 +361,10 @@ async function sendClientInvoiceCreatedEmail(db, transporter, smtpConfig, userId
 
   const totals = computeClientInvoiceTotals(lockedInv);
   try {
-    const { subject } = await sendClientInvoiceEmail(transporter, smtpConfig.fromName, smtpConfig.from, {
+    const { subject } = await sendClientInvoiceEmail(db, platformSmtp, {
       kind: "created",
       to,
+      userId,
       invoiceNumber: lockedInv.invoiceNumber || invoiceId,
       dueDate: lockedInv.dueDate,
       grandTotal: totals.grandTotal,
@@ -370,7 +391,7 @@ async function sendClientInvoiceCreatedEmail(db, transporter, smtpConfig, userId
   }
 }
 
-async function runClientInvoiceReminders(db, transporter, smtpConfig) {
+async function runClientInvoiceReminders(db, platformSmtp) {
   const runMetrics = {
     scannedUsers: 0,
     scannedInvoices: 0,
@@ -406,9 +427,10 @@ async function runClientInvoiceReminders(db, transporter, smtpConfig) {
           );
           if (!lockedInv) continue;
           const totals = computeClientInvoiceTotals(lockedInv);
-          const { subject } = await sendClientInvoiceEmail(transporter, smtpConfig.fromName, smtpConfig.from, {
+          const { subject } = await sendClientInvoiceEmail(db, platformSmtp, {
             kind: "reminder_penultimate",
             to,
+            userId,
             invoiceNumber: lockedInv.invoiceNumber || lockedInv.id,
             dueDate: lockedInv.dueDate,
             grandTotal: totals.grandTotal,
@@ -448,9 +470,10 @@ async function runClientInvoiceReminders(db, transporter, smtpConfig) {
           );
           if (!lockedInv) continue;
           const totals = computeClientInvoiceTotals(lockedInv);
-          const { subject } = await sendClientInvoiceEmail(transporter, smtpConfig.fromName, smtpConfig.from, {
+          const { subject } = await sendClientInvoiceEmail(db, platformSmtp, {
             kind: "reminder_due_day",
             to,
+            userId,
             invoiceNumber: lockedInv.invoiceNumber || lockedInv.id,
             dueDate: lockedInv.dueDate,
             grandTotal: totals.grandTotal,
@@ -489,9 +512,10 @@ async function runClientInvoiceReminders(db, transporter, smtpConfig) {
             ...update,
             updatedAt: admin.firestore.FieldValue.serverTimestamp(),
           });
-          const { subject } = await sendClientInvoiceEmail(transporter, smtpConfig.fromName, smtpConfig.from, {
+          const { subject } = await sendClientInvoiceEmail(db, platformSmtp, {
             kind: "late_fee",
             to,
+            userId,
             invoiceNumber: lockedInv.invoiceNumber || lockedInv.id,
             dueDate: lockedInv.dueDate,
             grandTotal: update.grandTotal,

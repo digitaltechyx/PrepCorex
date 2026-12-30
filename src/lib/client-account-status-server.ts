@@ -12,6 +12,7 @@ import { isWhiteLabelOrganizationId } from "@/lib/organization-constants";
 import { adminDb } from "@/lib/firebase-admin";
 import { getUserRoles } from "@/lib/permissions";
 import { friendlySmtpErrorMessage, getAppLoginUrl, sendTransactionalEmail } from "@/lib/smtp-send";
+import { resolveWhiteLabelEmailContext } from "@/lib/white-label-email-context-server";
 import type { AuditRequestMeta } from "@/lib/user-audit-request-meta";
 import { appendUserAuditEvent } from "@/lib/user-audit-trail-server";
 import type { UserProfile, UserRole, UserStatus } from "@/types";
@@ -75,21 +76,30 @@ async function sendStatusEmail(
     return { emailSent: false, emailError: "User has no email address on file." };
   }
 
-  const loginUrl = getAppLoginUrl();
+  const organizationId = String(user.organizationId || "").trim();
+  const whiteLabel = isWhiteLabelOrganizationId(organizationId);
+  const partner = whiteLabel ? await resolveWhiteLabelEmailContext(organizationId) : null;
+  const loginUrl = partner?.loginUrl || getAppLoginUrl();
   const contactName = String(user.name || "there");
-  const contactSales = isWhiteLabelOrganizationId(String(user.organizationId || ""));
+  const contactSales = whiteLabel;
+  const brandName = partner?.brandName;
   const mailBuilders = {
-    lock: () => buildAccountLockedEmail({ contactName, loginUrl, contactSales }),
-    unlock: () => buildAccountUnlockedEmail({ contactName, loginUrl }),
-    disable: () => buildAccountDisabledEmail({ contactName, loginUrl, contactSales }),
-    enable: () => buildAccountEnabledEmail({ contactName, loginUrl }),
-    delete: () => buildAccountDeletedEmail({ contactName, loginUrl, contactSales }),
-    restore: () => buildAccountRestoredEmail({ contactName, loginUrl }),
+    lock: () => buildAccountLockedEmail({ contactName, loginUrl, contactSales, brandName, whiteLabel }),
+    unlock: () => buildAccountUnlockedEmail({ contactName, loginUrl, brandName, whiteLabel }),
+    disable: () => buildAccountDisabledEmail({ contactName, loginUrl, contactSales, brandName, whiteLabel }),
+    enable: () => buildAccountEnabledEmail({ contactName, loginUrl, brandName, whiteLabel }),
+    delete: () => buildAccountDeletedEmail({ contactName, loginUrl, contactSales, brandName, whiteLabel }),
+    restore: () => buildAccountRestoredEmail({ contactName, loginUrl, brandName, whiteLabel }),
   } as const;
 
   try {
     const mail = mailBuilders[action]();
-    await sendTransactionalEmail({ to, ...mail });
+    await sendTransactionalEmail({
+      to,
+      fromName: brandName,
+      organizationId: whiteLabel ? organizationId : null,
+      ...mail,
+    });
     return { emailSent: true };
   } catch (error) {
     const message = friendlySmtpErrorMessage(error);

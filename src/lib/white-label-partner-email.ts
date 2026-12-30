@@ -1,4 +1,10 @@
 import { sendTransactionalEmail } from "@/lib/smtp-send";
+import {
+  escapeWhiteLabelEmailHtml,
+  whiteLabelPartnerProgramFooterCellHtml,
+  whiteLabelPartnerProgramOrigin,
+  WHITE_LABEL_PARTNER_PROGRAM_FOOTER,
+} from "@/lib/white-label-email-footer";
 import type { WhiteLabelApplicationPublic } from "@/lib/white-label-partner-types";
 
 const ADMIN_TO =
@@ -7,18 +13,19 @@ const ADMIN_TO =
   "info@prepservicesfba.com";
 
 function appOrigin(): string {
-  return String(process.env.NEXT_PUBLIC_APP_URL || "https://prepcorex.com").replace(/\/$/, "");
+  return whiteLabelPartnerProgramOrigin();
 }
 
 function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+  return escapeWhiteLabelEmailHtml(value);
 }
 
-function wrapHtml(title: string, body: string): string {
+function wrapHtml(title: string, body: string, includePartnerProgramFooter = false): string {
+  const footerRow = includePartnerProgramFooter
+    ? `<tr>
+            ${whiteLabelPartnerProgramFooterCellHtml()}
+          </tr>`
+    : "";
   return `<!DOCTYPE html>
 <html>
 <body style="margin:0;padding:0;background:#fff8f1;font-family:Arial,Helvetica,sans-serif;color:#0f172a;">
@@ -37,11 +44,7 @@ function wrapHtml(title: string, body: string): string {
               ${body}
             </td>
           </tr>
-          <tr>
-            <td style="padding:0 32px 28px;font-size:12px;color:#6b7280;">
-              HavenBridge Enterprises LLC
-            </td>
-          </tr>
+          ${footerRow}
         </table>
       </td>
     </tr>
@@ -70,6 +73,7 @@ export async function sendWhiteLabelApplicationAdminEmail(
     html,
     fromName: "PrepCorex",
     skipVerify: true,
+    forcePlatformSmtp: true,
   });
 }
 
@@ -84,15 +88,17 @@ export async function sendWhiteLabelWelcomeEmail(
      <p>Requested domain: <strong>${escapeHtml(application.requestedDomain)}</strong><br/>
      Application reference: ${escapeHtml(application.id)}</p>
      <p>If you have questions in the meantime, reply to this email.</p>
-     <p>Warm regards,<br/>PrepCorex Partner Team</p>`
+     <p>Warm regards,<br/>PrepCorex Partner Team</p>`,
+    true
   );
   await sendTransactionalEmail({
     to: application.email,
     subject: "We received your PrepCorex white-label application",
-    text: `Dear ${application.legalName},\n\nThank you for applying to become a PrepCorex white-label partner for ${application.businessName}. Our team will review your details. We will be in touch soon with the next steps.\n\nPrepCorex Partner Team`,
+    text: `Dear ${application.legalName},\n\nThank you for applying to become a PrepCorex white-label partner for ${application.businessName}. Our team will review your details. We will be in touch soon with the next steps.\n\nPrepCorex Partner Team\n${WHITE_LABEL_PARTNER_PROGRAM_FOOTER}`,
     html,
     fromName: "PrepCorex",
     skipVerify: true,
+    forcePlatformSmtp: true,
   });
 }
 
@@ -105,15 +111,17 @@ export async function sendWhiteLabelInReviewEmail(
      <p>Our team is reviewing your white-label application for <strong>${escapeHtml(application.businessName)}</strong>.</p>
      <p>We will be in touch soon with the next steps.</p>
      <p>Application reference: ${escapeHtml(application.id)}</p>
-     <p>Warm regards,<br/>PrepCorex Partner Team</p>`
+     <p>Warm regards,<br/>PrepCorex Partner Team</p>`,
+    true
   );
   await sendTransactionalEmail({
     to: application.email,
     subject: "Your PrepCorex white-label application is in review",
-    text: `Dear ${application.legalName},\n\nOur team is reviewing your white-label application for ${application.businessName}. We will be in touch soon with the next steps.\n\nPrepCorex Partner Team`,
+    text: `Dear ${application.legalName},\n\nOur team is reviewing your white-label application for ${application.businessName}. We will be in touch soon with the next steps.\n\nPrepCorex Partner Team\n${WHITE_LABEL_PARTNER_PROGRAM_FOOTER}`,
     html,
     fromName: "PrepCorex",
     skipVerify: true,
+    forcePlatformSmtp: true,
   });
 }
 
@@ -128,15 +136,17 @@ export async function sendWhiteLabelDeclinedEmail(
      <p>After review, we are unable to move forward with this application.</p>
      <p><strong>Reason:</strong> ${escapeHtml(reason)}</p>
      <p>If you have questions, reply to this email.</p>
-     <p>Warm regards,<br/>PrepCorex Partner Team</p>`
+     <p>Warm regards,<br/>PrepCorex Partner Team</p>`,
+    true
   );
   await sendTransactionalEmail({
     to: application.email,
     subject: "Update on your PrepCorex white-label application",
-    text: `Dear ${application.legalName},\n\nAfter review, we are unable to move forward with this application.\n\nReason: ${reason}\n\nPrepCorex Partner Team`,
+    text: `Dear ${application.legalName},\n\nAfter review, we are unable to move forward with this application.\n\nReason: ${reason}\n\nPrepCorex Partner Team\n${WHITE_LABEL_PARTNER_PROGRAM_FOOTER}`,
     html,
     fromName: "PrepCorex",
     skipVerify: true,
+    forcePlatformSmtp: true,
   });
 }
 
@@ -149,14 +159,16 @@ export async function sendWhiteLabelSetupReminderEmail(
      <p>This is a courtesy update on your PrepCorex white-label application for <strong>${escapeHtml(application.businessName)}</strong>.</p>
      <p>We have started work on your partner setup. This usually takes less than 48 hours. If request volume is high, setup can take a little longer, and we will keep you informed.</p>
      <p>Requested domain: <strong>${escapeHtml(application.requestedDomain)}</strong></p>
-     <p>Thank you for your patience.<br/>PrepCorex Partner Team</p>`
+     <p>Thank you for your patience.<br/>PrepCorex Partner Team</p>`,
+    true
   );
   await sendTransactionalEmail({
     to: application.email,
     subject: "Your PrepCorex white-label setup is underway",
-    text: `Dear ${application.legalName},\n\nWe have started work on your partner setup. This usually takes less than 48 hours, and may take longer if request volume is high.\n\nPrepCorex Partner Team`,
+    text: `Dear ${application.legalName},\n\nWe have started work on your partner setup. This usually takes less than 48 hours, and may take longer if request volume is high.\n\nPrepCorex Partner Team\n${WHITE_LABEL_PARTNER_PROGRAM_FOOTER}`,
     html,
     fromName: "PrepCorex",
     skipVerify: true,
+    forcePlatformSmtp: true,
   });
 }

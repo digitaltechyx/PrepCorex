@@ -97,6 +97,41 @@ body {
   }
 }
 
+/* Accent-highlighted dropdown/list rows must keep labels and secondary lines readable. */
+.bg-accent,
+.hover\:bg-accent:hover,
+.focus\:bg-accent:focus,
+.focus\:bg-accent:focus-visible,
+[data-highlighted],
+[cmdk-item][aria-selected="true"] {
+  color: hsl(var(--accent-foreground));
+}
+
+.bg-accent .text-muted-foreground,
+.bg-accent .text-slate-500,
+.bg-accent .text-slate-400,
+.bg-accent .text-gray-500,
+.bg-accent .text-gray-400,
+.hover\:bg-accent:hover .text-muted-foreground,
+.hover\:bg-accent:hover .text-slate-500,
+.hover\:bg-accent:hover .text-slate-400,
+.hover\:bg-accent:hover .text-gray-500,
+.hover\:bg-accent:hover .text-gray-400,
+.focus\:bg-accent:focus .text-muted-foreground,
+.focus\:bg-accent:focus .text-slate-500,
+.focus\:bg-accent:focus .text-slate-400,
+.focus\:bg-accent:focus .text-gray-500,
+.focus\:bg-accent:focus .text-gray-400,
+.focus\:bg-accent:focus-visible .text-muted-foreground,
+[data-highlighted] .text-muted-foreground,
+[data-highlighted] .text-slate-500,
+[data-highlighted] .text-slate-400,
+[data-highlighted] .text-gray-500,
+[data-highlighted] .text-gray-400,
+[cmdk-item][aria-selected="true"] .text-muted-foreground {
+  color: hsl(var(--accent-foreground) / 0.92) !important;
+}
+
 /* Custom WhatsApp Button Animations */
 @keyframes wa-float {
   0%,

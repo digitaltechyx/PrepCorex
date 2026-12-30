@@ -530,7 +530,7 @@ export function ShippedOrderDetailsDialog({
                                               type="button"
                                               className={cn(
                                                 "flex w-full items-start gap-2 rounded-sm px-2 py-2 text-left text-sm hover:bg-accent hover:text-accent-foreground",
-                                                isSelected && "bg-accent"
+                                                isSelected && "bg-accent text-accent-foreground"
                                               )}
                                               onClick={() => {
                                                 setSelectedInventoryId(item.id);

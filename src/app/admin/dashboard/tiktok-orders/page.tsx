@@ -342,15 +342,15 @@ function TikTokOrdersAdminContent() {
                           key={u.uid}
                           role="button"
                           tabIndex={0}
-                          className={`flex items-center gap-2 px-3 py-2 text-sm hover:bg-accent cursor-pointer ${
-                            selectedUser?.uid === u.uid ? "bg-accent" : ""
+                          className={`flex items-center gap-2 px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground cursor-pointer ${
+                            selectedUser?.uid === u.uid ? "bg-accent text-accent-foreground" : ""
                           }`}
                           onClick={() => handleUserSelect(u)}
                         >
                           <span className="truncate flex-1">
                             {formatUserDisplayName(u, { showEmail: true })}
                           </span>
-                          {selectedUser?.uid === u.uid && <span className="text-primary">✓</span>}
+                          {selectedUser?.uid === u.uid && <span>✓</span>}
                         </div>
                       ))
                   )}

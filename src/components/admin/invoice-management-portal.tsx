@@ -15,6 +15,7 @@ import {
 import { db } from "@/lib/firebase";
 import { useCollection } from "@/hooks/use-collection";
 import { useAuth } from "@/hooks/use-auth";
+import { useOrganization } from "@/hooks/use-organization";
 import { useToast } from "@/hooks/use-toast";
 import { readFetchError } from "@/lib/invoice-utils";
 import { cn } from "@/lib/utils";
@@ -351,6 +352,7 @@ const isFullyPaidInvoice = (invoice: ExternalInvoice): boolean => {
 
 export function InvoiceManagementPortal() {
   const { userProfile, user } = useAuth();
+  const { isMaster } = useOrganization();
   const { toast } = useToast();
 
   const invoiceTemplateRef = useRef<HTMLDivElement | null>(null);
@@ -932,7 +934,7 @@ export function InvoiceManagementPortal() {
       const headers: HeadersInit = {
         Authorization: `Bearer ${idToken}`,
       };
-      const externalEmailApi = process.env.NEXT_PUBLIC_EMAIL_API_URL;
+      const externalEmailApi = isMaster ? process.env.NEXT_PUBLIC_EMAIL_API_URL : "";
       const vercelBypass = process.env.NEXT_PUBLIC_VERCEL_PROTECTION_BYPASS;
       if (vercelBypass) {
         headers["x-vercel-protection-bypass"] = vercelBypass;
@@ -1025,7 +1027,7 @@ Prep Services FBA Team`;
       const headers: HeadersInit = {
         Authorization: `Bearer ${idToken}`,
       };
-      const externalEmailApi = process.env.NEXT_PUBLIC_EMAIL_API_URL;
+      const externalEmailApi = isMaster ? process.env.NEXT_PUBLIC_EMAIL_API_URL : "";
       const vercelBypass = process.env.NEXT_PUBLIC_VERCEL_PROTECTION_BYPASS;
       if (vercelBypass) {
         headers["x-vercel-protection-bypass"] = vercelBypass;
@@ -1122,7 +1124,7 @@ Prep Services FBA Team`;
       try {
         const idToken = await user.getIdToken();
         const headers: HeadersInit = { Authorization: `Bearer ${idToken}` };
-        const externalEmailApi = process.env.NEXT_PUBLIC_EMAIL_API_URL;
+        const externalEmailApi = isMaster ? process.env.NEXT_PUBLIC_EMAIL_API_URL : "";
         const vercelBypass = process.env.NEXT_PUBLIC_VERCEL_PROTECTION_BYPASS;
         if (vercelBypass) headers["x-vercel-protection-bypass"] = vercelBypass;
 
@@ -1227,7 +1229,7 @@ Prep Services FBA Team`;
       try {
         const idToken = await user.getIdToken();
         const headers: HeadersInit = { Authorization: `Bearer ${idToken}` };
-        const externalEmailApi = process.env.NEXT_PUBLIC_EMAIL_API_URL;
+        const externalEmailApi = isMaster ? process.env.NEXT_PUBLIC_EMAIL_API_URL : "";
         const vercelBypass = process.env.NEXT_PUBLIC_VERCEL_PROTECTION_BYPASS;
         if (vercelBypass) headers["x-vercel-protection-bypass"] = vercelBypass;
 
@@ -1299,7 +1301,7 @@ Prep Services FBA Team`;
     const headers: HeadersInit = { Authorization: `Bearer ${idToken}` };
     const vercelBypass = process.env.NEXT_PUBLIC_VERCEL_PROTECTION_BYPASS;
     if (vercelBypass) headers["x-vercel-protection-bypass"] = vercelBypass;
-    const externalEmailApi = process.env.NEXT_PUBLIC_EMAIL_API_URL;
+    const externalEmailApi = isMaster ? process.env.NEXT_PUBLIC_EMAIL_API_URL : "";
 
     const subject = `Updated Invoice - ${invoice.invoiceNumber}`;
     const discountAmount = getDiscountAmount(invoice);
@@ -1788,7 +1790,7 @@ Prep Services FBA Team`;
       const headers: HeadersInit = {
         Authorization: `Bearer ${idToken}`,
       };
-      const externalEmailApi = process.env.NEXT_PUBLIC_EMAIL_API_URL;
+      const externalEmailApi = isMaster ? process.env.NEXT_PUBLIC_EMAIL_API_URL : "";
       const vercelBypass = process.env.NEXT_PUBLIC_VERCEL_PROTECTION_BYPASS;
       if (vercelBypass) {
         headers["x-vercel-protection-bypass"] = vercelBypass;

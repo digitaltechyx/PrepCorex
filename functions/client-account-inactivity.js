@@ -1,5 +1,10 @@
 const admin = require("firebase-admin");
 const nodemailer = require("nodemailer");
+const {
+  isWhiteLabelOrganizationId,
+  resolvePartnerSmtpConfig,
+  sendWhiteLabelMail,
+} = require("./partner-email");
 
 const LOCK_DAYS = 30;
 const DISABLE_DAYS = 60;
@@ -75,32 +80,33 @@ function createSmtpTransporter() {
   };
 }
 
-function buildEmail(action, contactName, loginUrl) {
+function buildEmail(action, contactName, loginUrl, brandName) {
   const name = String(contactName || "there").trim() || "there";
+  const brand = String(brandName || "PrepCorex").trim() || "PrepCorex";
   const templates = {
     lock: {
-      subject: "Your PrepCorex account has been locked",
+      subject: `Your ${brand} account has been locked`,
       message: `Hello ${name},
 
-Your PrepCorex client account has been locked because there has been no login activity for 30 days.
+Your ${brand} client account has been locked because there has been no login activity for 30 days.
 
 You can still sign in to view this notice, but dashboard access is paused until an administrator unlocks your account.
 
 Sign in: ${loginUrl}
 
-PrepCorex Team`,
+${brand} Team`,
     },
     disable: {
-      subject: "Your PrepCorex account has been disabled",
+      subject: `Your ${brand} account has been disabled`,
       message: `Hello ${name},
 
-Your PrepCorex client account has been disabled because there has been no login activity for 60 days.
+Your ${brand} client account has been disabled because there has been no login activity for 60 days.
 
 You can still sign in to view this notice, but dashboard access remains unavailable until an administrator re-enables your account.
 
 Sign in: ${loginUrl}
 
-PrepCorex Team`,
+${brand} Team`,
     },
   };
   return templates[action];
@@ -139,6 +145,14 @@ async function applyInactivityAction(db, ref, data, action) {
 
   const to = String(data.email || "").trim();
   if (!to) return { emailSent: false };
+
+  const organizationId = String(data.organizationId || "").trim();
+  if (isWhiteLabelOrganizationId(organizationId)) {
+    const cfg = await resolvePartnerSmtpConfig(db, organizationId);
+    const mail = buildEmail(action, data.name, cfg.loginUrl, cfg.brandName);
+    await sendWhiteLabelMail(cfg, { to, subject: mail.subject, text: mail.message });
+    return { emailSent: true };
+  }
 
   const smtp = createSmtpTransporter();
   if (!smtp) return { emailSent: false };

@@ -917,7 +917,7 @@ export function ShopifyOrdersPanel() {
                         return (
                           <label
                             key={state.value}
-                            className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-accent"
+                            className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-accent hover:text-accent-foreground"
                           >
                             <Checkbox
                               checked={checked}

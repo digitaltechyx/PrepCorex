@@ -295,7 +295,9 @@ export async function testOrganizationSmtp(
     to: toEmail,
     subject: `${smtpFromName} SMTP test`,
     text: "Your partner organization SMTP settings are working.",
-    html: "<p>Your partner organization SMTP settings are working.</p>",
+    html: `<div style="font-family:Arial,Helvetica,sans-serif;color:#0f172a;">
+      <p>Your partner organization SMTP settings are working.</p>
+    </div>`,
   });
 }
 

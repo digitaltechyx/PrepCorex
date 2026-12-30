@@ -11,6 +11,13 @@ const allowedOrigins = [
   "https://dev.prepservicesfba.com",
 ];
 
+const {
+  resolveSenderWhiteLabelOrganizationId,
+  resolveOrganizationIdForEmail,
+  resolvePartnerSmtpConfig,
+  sendWhiteLabelMail,
+} = require("./partner-email");
+
 const corsHandler = cors({
   origin: function (origin, callback) {
     if (!origin) return callback(null, true);
@@ -97,19 +104,6 @@ exports.sendQuoteEmail = functions.https.onRequest(async (req, res) => {
       return;
     }
 
-    const smtpHost = process.env.SMTP_HOST;
-    const smtpPort = Number(process.env.SMTP_PORT || 587);
-    const smtpUser = process.env.SMTP_USER;
-    const smtpPassword = process.env.SMTP_PASSWORD;
-    const smtpSecure = String(process.env.SMTP_SECURE || "false") === "true";
-    const smtpFrom = process.env.SMTP_FROM || smtpUser;
-    const smtpFromName = process.env.SMTP_FROM_NAME || "Prep Services FBA";
-
-    if (!smtpHost || !smtpUser || !smtpPassword) {
-      res.status(500).json({ error: "SMTP credentials are not configured." });
-      return;
-    }
-
     const formattedAttachments = Array.isArray(attachments)
       ? attachments.map((file) => ({
           filename: file.name,
@@ -119,6 +113,36 @@ exports.sendQuoteEmail = functions.https.onRequest(async (req, res) => {
       : [];
 
     try {
+      const db = admin.firestore();
+      let organizationId = await resolveSenderWhiteLabelOrganizationId(db, auth.uid);
+      if (!organizationId) {
+        organizationId = await resolveOrganizationIdForEmail(db, to);
+      }
+      if (organizationId) {
+        const cfg = await resolvePartnerSmtpConfig(db, organizationId);
+        await sendWhiteLabelMail(cfg, {
+          to,
+          subject,
+          text: message || "",
+          attachments: formattedAttachments,
+        });
+        res.json({ success: true });
+        return;
+      }
+
+      const smtpHost = process.env.SMTP_HOST;
+      const smtpPort = Number(process.env.SMTP_PORT || 587);
+      const smtpUser = process.env.SMTP_USER;
+      const smtpPassword = process.env.SMTP_PASSWORD;
+      const smtpSecure = String(process.env.SMTP_SECURE || "false") === "true";
+      const smtpFrom = process.env.SMTP_FROM || smtpUser;
+      const smtpFromName = process.env.SMTP_FROM_NAME || "Prep Services FBA";
+
+      if (!smtpHost || !smtpUser || !smtpPassword) {
+        res.status(500).json({ error: "SMTP credentials are not configured." });
+        return;
+      }
+
       const transporter = nodemailer.createTransport({
         host: smtpHost,
         port: smtpPort,
@@ -344,18 +368,9 @@ exports.onClientInvoiceCreated = functions.firestore
     // Notify client when a new pending invoice appears (one email per invoice).
     try {
       const smtp = createSmtpTransporter(nodemailer);
-      if (!smtp) {
-        console.warn(
-          "[Invoice automation] SMTP not configured — skipped created email:",
-          userId,
-          invoiceId
-        );
-        return null;
-      }
       const result = await sendClientInvoiceCreatedEmail(
         admin.firestore(),
-        smtp.transporter,
-        smtp.config,
+        smtp,
         userId,
         invoiceId
       );
@@ -391,15 +406,7 @@ exports.sendClientInvoiceReminders = functions
   .timeZone("America/New_York")
   .onRun(async () => {
     const smtp = createSmtpTransporter(nodemailer);
-    if (!smtp) {
-      console.warn("[Invoice automation] SMTP not configured — skipped reminders");
-      return null;
-    }
-    const metrics = await runClientInvoiceReminders(
-      admin.firestore(),
-      smtp.transporter,
-      smtp.config
-    );
+    const metrics = await runClientInvoiceReminders(admin.firestore(), smtp);
     console.log("[Invoice automation] daily reminders:", metrics);
     return null;
   });

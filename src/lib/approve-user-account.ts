@@ -5,6 +5,7 @@ import { MASTER_ORGANIZATION_ID, ORGANIZATIONS_COLLECTION } from "@/lib/organiza
 import { resolveAppDisplayName } from "@/lib/organization-branding";
 import { getDefaultFeaturesForRole } from "@/lib/permissions";
 import { friendlySmtpErrorMessage, getAppLoginUrl, sendTransactionalEmail } from "@/lib/smtp-send";
+import { resolveWhiteLabelEmailContext } from "@/lib/white-label-email-context-server";
 import type { AuditRequestMeta } from "@/lib/user-audit-request-meta";
 import { appendUserAuditEvent } from "@/lib/user-audit-trail-server";
 import type { UserRole } from "@/types";
@@ -155,8 +156,12 @@ export async function approveUserAccount(
     const mail = buildAccountApprovedEmail({
       contactName: String(user.name || "there"),
       companyName: String(user.companyName || "your company"),
-      loginUrl: String(auditContext?.loginUrl || "").trim() || getAppLoginUrl(),
+      loginUrl:
+        String(auditContext?.loginUrl || "").trim() ||
+        (partnerOrgId ? (await resolveWhiteLabelEmailContext(partnerOrgId))?.loginUrl : "") ||
+        getAppLoginUrl(),
       brandName,
+      whiteLabel: Boolean(partnerOrgId),
     });
     await sendTransactionalEmail({
       to,

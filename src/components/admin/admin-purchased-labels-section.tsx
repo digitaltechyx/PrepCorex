@@ -100,8 +100,8 @@ export function AdminPurchasedLabelsSection() {
                         type="button"
                         onClick={() => setSelectedUserId(user.uid)}
                         className={cn(
-                          "flex w-full items-start gap-2 border-b px-3 py-2 text-left text-sm transition-colors last:border-b-0 hover:bg-accent sm:py-2.5",
-                          isSelected && "bg-accent"
+                          "flex w-full items-start gap-2 border-b px-3 py-2 text-left text-sm transition-colors last:border-b-0 hover:bg-accent hover:text-accent-foreground sm:py-2.5",
+                          isSelected && "bg-accent text-accent-foreground"
                         )}
                       >
                         <Check

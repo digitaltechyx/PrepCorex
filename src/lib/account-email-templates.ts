@@ -2,20 +2,35 @@ export type AccountEmailBrand = {
   brandName?: string | null;
   footerLine?: string | null;
   contactSales?: boolean;
+  whiteLabel?: boolean;
 };
 
-function brandOf(input?: AccountEmailBrand | null): { brandName: string; footerLine: string } {
+function brandOf(input?: AccountEmailBrand | null): {
+  brandName: string;
+  footerLine: string;
+  whiteLabel: boolean;
+} {
+  const whiteLabel = Boolean(input?.whiteLabel);
   const brandName = String(input?.brandName || "").trim() || "PrepCorex";
-  const footerLine =
-    String(input?.footerLine || "").trim() ||
-    (brandName === "PrepCorex"
-      ? "Prep Services FBA LLC · PrepCorex Client Portal"
-      : `${brandName} Client Portal`);
-  return { brandName, footerLine };
+  const footerLine = whiteLabel
+    ? ""
+    : String(input?.footerLine || "").trim() ||
+      (brandName === "PrepCorex"
+        ? "Prep Services FBA LLC · PrepCorex Client Portal"
+        : `${brandName} Client Portal`);
+  return { brandName, footerLine, whiteLabel };
 }
 
 function emailShell(title: string, bodyHtml: string, brand?: AccountEmailBrand | null): string {
-  const { brandName, footerLine } = brandOf(brand);
+  const { brandName, footerLine, whiteLabel } = brandOf(brand);
+  const footerRow = whiteLabel
+    ? ""
+    : `<tr>
+            <td style="padding:0 28px 24px;font-size:12px;line-height:1.6;color:#6b7280;">
+              ${footerLine}<br />
+              This is a transactional message about your account. Please do not reply to automated notices unless you need support.
+            </td>
+          </tr>`;
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -39,12 +54,7 @@ function emailShell(title: string, bodyHtml: string, brand?: AccountEmailBrand |
               ${bodyHtml}
             </td>
           </tr>
-          <tr>
-            <td style="padding:0 28px 24px;font-size:12px;line-height:1.6;color:#6b7280;">
-              ${footerLine}<br />
-              This is a transactional message about your account. Please do not reply to automated notices unless you need support.
-            </td>
-          </tr>
+          ${footerRow}
         </table>
       </td>
     </tr>
@@ -59,6 +69,7 @@ export function buildWelcomeAccountEmail(input: {
   loginUrl: string;
   brandName?: string | null;
   footerLine?: string | null;
+  whiteLabel?: boolean;
 }) {
   const brand = brandOf(input);
   const subject = `Welcome to ${brand.brandName} — your account is under review`;
@@ -73,7 +84,8 @@ ${input.loginUrl}
 
 Thank you for choosing ${brand.brandName}.
 
-${brand.brandName} Team`;
+${brand.brandName} Team
+${brand.footerLine}`;
 
   const html = emailShell(
     `Welcome to ${brand.brandName}`,
@@ -97,6 +109,7 @@ export function buildAccountApprovedEmail(input: {
   loginUrl: string;
   brandName?: string | null;
   footerLine?: string | null;
+  whiteLabel?: boolean;
 }) {
   const brand = brandOf(input);
   const subject = `Your ${brand.brandName} account has been approved`;
@@ -108,7 +121,8 @@ Sign in to complete your profile and accept the Master Service Agreement:
 ${input.loginUrl}
 
 Welcome aboard,
-${brand.brandName} Team`;
+${brand.brandName} Team
+${brand.footerLine}`;
 
   const html = emailShell(
     "Your account is approved",
@@ -130,6 +144,7 @@ export function buildEmailVerificationEmail(input: {
   verificationUrl: string;
   brandName?: string | null;
   footerLine?: string | null;
+  whiteLabel?: boolean;
 }) {
   const brand = brandOf(input);
   const greetingName = input.contactName?.trim() || "there";
@@ -174,6 +189,7 @@ function accountNoticeEmail(input: {
   buttonColor?: string;
   brandName?: string | null;
   footerLine?: string | null;
+  whiteLabel?: boolean;
 }) {
   const brand = brandOf(input);
   const greetingName = input.contactName.trim() || "there";
@@ -181,7 +197,8 @@ function accountNoticeEmail(input: {
 
 ${input.bodyParagraphs.join("\n\n")}
 
-${input.loginUrl ? `Sign in: ${input.loginUrl}\n\n` : ""}${brand.brandName} Team`;
+${input.loginUrl ? `Sign in: ${input.loginUrl}\n\n` : ""}${brand.brandName} Team
+${brand.footerLine}`;
 
   const paragraphsHtml = input.bodyParagraphs
     .map(
@@ -213,6 +230,7 @@ export function buildAccountLockedEmail(input: {
   loginUrl: string;
   brandName?: string | null;
   contactSales?: boolean;
+  whiteLabel?: boolean;
 }) {
   const brand = brandOf(input);
   return accountNoticeEmail({
@@ -220,6 +238,7 @@ export function buildAccountLockedEmail(input: {
     subject: `Your ${brand.brandName} account has been locked`,
     contactName: input.contactName,
     brandName: brand.brandName,
+    whiteLabel: brand.whiteLabel,
     bodyParagraphs: [
       `Your ${brand.brandName} client account has been locked because there has been no login activity for 30 days, or an administrator locked your account manually.`,
       "You can still sign in to view this notice, but dashboard access is paused until an administrator unlocks your account.",
@@ -237,6 +256,7 @@ export function buildAccountUnlockedEmail(input: {
   contactName: string;
   loginUrl: string;
   brandName?: string | null;
+  whiteLabel?: boolean;
 }) {
   const brand = brandOf(input);
   return accountNoticeEmail({
@@ -244,6 +264,7 @@ export function buildAccountUnlockedEmail(input: {
     subject: `Your ${brand.brandName} account has been unlocked`,
     contactName: input.contactName,
     brandName: brand.brandName,
+    whiteLabel: brand.whiteLabel,
     bodyParagraphs: [
       `Good news — your ${brand.brandName} client account has been unlocked by an administrator.`,
       "You can sign in and use the dashboard again. Your inactivity timer has been reset from today.",
@@ -259,6 +280,7 @@ export function buildAccountDisabledEmail(input: {
   loginUrl: string;
   brandName?: string | null;
   contactSales?: boolean;
+  whiteLabel?: boolean;
 }) {
   const brand = brandOf(input);
   return accountNoticeEmail({
@@ -266,6 +288,7 @@ export function buildAccountDisabledEmail(input: {
     subject: `Your ${brand.brandName} account has been disabled`,
     contactName: input.contactName,
     brandName: brand.brandName,
+    whiteLabel: brand.whiteLabel,
     bodyParagraphs: [
       `Your ${brand.brandName} client account has been disabled because there has been no login activity for 60 days, or an administrator disabled your account manually.`,
       "You can still sign in to view this notice, but dashboard access remains unavailable until an administrator re-enables your account.",
@@ -283,6 +306,7 @@ export function buildAccountEnabledEmail(input: {
   contactName: string;
   loginUrl: string;
   brandName?: string | null;
+  whiteLabel?: boolean;
 }) {
   const brand = brandOf(input);
   return accountNoticeEmail({
@@ -290,6 +314,7 @@ export function buildAccountEnabledEmail(input: {
     subject: `Your ${brand.brandName} account has been re-enabled`,
     contactName: input.contactName,
     brandName: brand.brandName,
+    whiteLabel: brand.whiteLabel,
     bodyParagraphs: [
       `Your ${brand.brandName} client account has been re-enabled by an administrator.`,
       "You can sign in and use the dashboard again. Your inactivity timer has been reset from today.",
@@ -305,6 +330,7 @@ export function buildAccountDeletedEmail(input: {
   loginUrl: string;
   brandName?: string | null;
   contactSales?: boolean;
+  whiteLabel?: boolean;
 }) {
   const brand = brandOf(input);
   return accountNoticeEmail({
@@ -312,6 +338,7 @@ export function buildAccountDeletedEmail(input: {
     subject: `Your ${brand.brandName} account has been deleted`,
     contactName: input.contactName,
     brandName: brand.brandName,
+    whiteLabel: brand.whiteLabel,
     bodyParagraphs: [
       `Your ${brand.brandName} client account has been deleted by an administrator.`,
       input.contactSales
@@ -328,6 +355,7 @@ export function buildAccountRestoredEmail(input: {
   contactName: string;
   loginUrl: string;
   brandName?: string | null;
+  whiteLabel?: boolean;
 }) {
   const brand = brandOf(input);
   return accountNoticeEmail({
@@ -335,6 +363,7 @@ export function buildAccountRestoredEmail(input: {
     subject: `Your ${brand.brandName} account has been restored`,
     contactName: input.contactName,
     brandName: brand.brandName,
+    whiteLabel: brand.whiteLabel,
     bodyParagraphs: [
       `Your ${brand.brandName} client account has been restored by an administrator.`,
       "You can sign in and use the dashboard again. Your inactivity timer has been reset from today.",

@@ -67,8 +67,10 @@ export function applyClientInvoiceLifecycleFields<T extends Record<string, unkno
   };
 }
 
-function formatTermsBlock(): string {
-  return `\n\nPayment terms:\n${CLIENT_INVOICE_TERMS.split("\n").map((line) => `• ${line}`).join("\n")}`;
+function formatTermsBlock(brandName?: string): string {
+  const brand = String(brandName || "").trim() || "Prep Services FBA";
+  const terms = CLIENT_INVOICE_TERMS.split("Prep Services FBA").join(brand);
+  return `\n\nPayment terms:\n${terms.split("\n").map((line) => `• ${line}`).join("\n")}`;
 }
 
 export function buildClientInvoiceEmail(input: {
@@ -77,9 +79,11 @@ export function buildClientInvoiceEmail(input: {
   dueDate?: string;
   grandTotal?: number;
   clientName?: string;
+  brandName?: string;
 }): { subject: string; message: string } {
   const name = input.clientName?.trim() || "there";
   const dueStr = formatDateInputForDisplay(input.dueDate);
+  const brand = String(input.brandName || "").trim() || "Prep Services FBA";
   const totalStr =
     typeof input.grandTotal === "number" && Number.isFinite(input.grandTotal)
       ? `$${input.grandTotal.toFixed(2)}`
@@ -93,10 +97,10 @@ export function buildClientInvoiceEmail(input: {
 
 Your invoice ${input.invoiceNumber} has been generated. The total due is ${totalStr} and payment is due by ${dueStr} (${CLIENT_INVOICE_DUE_BUSINESS_DAYS} business days from the invoice date).
 
-Please log in to your Prep Services FBA dashboard to view invoice details and arrange payment.${formatTermsBlock()}
+Please log in to your ${brand} dashboard to view invoice details and arrange payment.${formatTermsBlock(brand)}
 
 Best regards,
-Prep Services FBA Team`,
+${brand} Team`,
       };
     case "reminder_penultimate":
       return {
@@ -110,7 +114,7 @@ Please complete payment by the due date to avoid a $${CLIENT_INVOICE_LATE_FEE_AM
 If you have already paid, please disregard this message.
 
 Best regards,
-Prep Services FBA Team`,
+${brand} Team`,
       };
     case "reminder_due_day":
       return {
@@ -122,7 +126,7 @@ Today is the due date for invoice ${input.invoiceNumber} (${dueStr}). Please sub
 If you have already paid, please disregard this message.
 
 Best regards,
-Prep Services FBA Team`,
+${brand} Team`,
       };
     case "late_fee":
       return {
@@ -134,7 +138,7 @@ Invoice ${input.invoiceNumber} is now past due. A $${CLIENT_INVOICE_LATE_FEE_AMO
 Your updated balance is ${totalStr}. Please log in to your dashboard to review the invoice and complete payment as soon as possible.
 
 Best regards,
-Prep Services FBA Team`,
+${brand} Team`,
       };
     default:
       return { subject: `Invoice ${input.invoiceNumber}`, message: "" };

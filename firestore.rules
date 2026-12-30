@@ -505,7 +505,10 @@ service cloud.firestore {
     match /locations/{locationId} {
       allow read: if signedIn() && !isPartnerOrgMember();
       allow read: if isPartnerOrgMember() &&
-        resource.data.organizationId == currentUserDoc().data.organizationId;
+        (
+          resource.data.organizationId == currentUserDoc().data.organizationId ||
+          warehouseRecordOrgId(resource.data) == 'prepcorex'
+        );
       allow write: if isAdminOrSubAdmin();
       allow create: if partnerOwnsWarehouseRecord(request.resource.data);
       allow update, delete: if partnerOwnsWarehouseRecord(resource.data) &&

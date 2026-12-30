@@ -13,10 +13,11 @@ import {
 import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import type {
-  AdminOpsSummaryDoc,
-  AdminOpsSummaryInvoiceRow,
-  AdminOpsSummaryTypeRow,
+import {
+  completeAdminOpsSummaryTypes,
+  type AdminOpsSummaryDoc,
+  type AdminOpsSummaryInvoiceRow,
+  type AdminOpsSummaryTypeRow,
 } from "@/lib/admin-ops-summary-types";
 
 type SummaryResponse = {
@@ -73,27 +74,31 @@ function TypeBlock({ type }: { type: AdminOpsSummaryTypeRow }) {
         <p className="text-sm font-semibold">{type.label}</p>
         <span className="rounded-full bg-white/80 px-2 py-0.5 text-xs font-semibold">{type.count}</span>
       </div>
-      <ul className="mt-2 space-y-1">
-        {type.clients.map((client) => (
-          <li
-            key={`${client.userId}:${client.accountName || ""}`}
-            className="flex items-center justify-between gap-3 text-sm"
-          >
-            <span className="flex min-w-0 items-center gap-2">
-              {client.marketplace ? (
-                <span className="shrink-0 rounded-full bg-white/80 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide">
-                  {client.marketplace}
+      {type.count === 0 ? (
+        <p className="mt-2 text-sm opacity-80">No {type.label.toLowerCase()} in this window.</p>
+      ) : (
+        <ul className="mt-2 space-y-1">
+          {type.clients.map((client) => (
+            <li
+              key={`${client.userId}:${client.accountName || ""}`}
+              className="flex items-center justify-between gap-3 text-sm"
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                {client.marketplace ? (
+                  <span className="shrink-0 rounded-full bg-white/80 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide">
+                    {client.marketplace}
+                  </span>
+                ) : null}
+                <span className="truncate">
+                  {client.name}
+                  {client.accountName ? ` · ${client.accountName}` : ""}
                 </span>
-              ) : null}
-              <span className="truncate">
-                {client.name}
-                {client.accountName ? ` · ${client.accountName}` : ""}
               </span>
-            </span>
-            <span className="shrink-0 font-medium">{client.count}</span>
-          </li>
-        ))}
-      </ul>
+              <span className="shrink-0 font-medium">{client.count}</span>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
@@ -299,15 +304,11 @@ export function AdminOpsSummaryPanel() {
                             {summary.totalRequests} new
                           </span>
                         </div>
-                        {summary.types.length === 0 ? (
-                          <p className="mt-3 text-sm text-slate-500">No new requests or marketplace orders in this window.</p>
-                        ) : (
-                          <div className="mt-3 space-y-2">
-                            {summary.types.map((type) => (
-                              <TypeBlock key={type.key} type={type} />
-                            ))}
-                          </div>
-                        )}
+                        <div className="mt-3 space-y-2">
+                          {completeAdminOpsSummaryTypes(summary.types).map((type) => (
+                            <TypeBlock key={type.key} type={type} />
+                          ))}
+                        </div>
                         <div className="mt-3 rounded-xl border border-indigo-100 bg-indigo-50 p-3 text-indigo-950">
                           <div className="flex items-center justify-between gap-3">
                             <p className="text-sm font-semibold">Invoices</p>

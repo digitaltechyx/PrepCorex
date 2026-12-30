@@ -8,7 +8,11 @@ import {
   type ClientInvoiceEmailKind,
 } from "@/lib/client-invoice-lifecycle";
 import { sendServerEmail } from "@/lib/server-smtp";
+import { sendTransactionalEmail } from "@/lib/smtp-send";
 import { computeInvoiceTotals } from "@/lib/invoice-totals";
+import { isWhiteLabelOrganizationId } from "@/lib/organization-constants";
+import { resolveWhiteLabelEmailContext } from "@/lib/white-label-email-context-server";
+import { wrapWhiteLabelPlainEmailHtml } from "@/lib/white-label-email-footer";
 import type { Invoice } from "@/types";
 
 type InvoiceDoc = Invoice & {
@@ -44,6 +48,12 @@ export async function sendClientInvoiceEmail(input: {
   const to = resolveClientEmail(invoice);
   if (!to) return { sent: false, reason: "missing_client_email" };
 
+  const userSnap = await db.collection("users").doc(input.userId).get();
+  const organizationId = String(userSnap.data()?.organizationId || "").trim();
+  const partner = isWhiteLabelOrganizationId(organizationId)
+    ? await resolveWhiteLabelEmailContext(organizationId)
+    : null;
+
   const totals = computeInvoiceTotals(invoice);
   const { subject, message } = buildClientInvoiceEmail({
     kind: input.kind,
@@ -51,9 +61,26 @@ export async function sendClientInvoiceEmail(input: {
     dueDate: invoice.dueDate,
     grandTotal: input.grandTotalOverride ?? totals.grandTotal,
     clientName: resolveClientName(invoice),
+    brandName: partner?.brandName,
   });
 
-  await sendServerEmail({ to, subject, message });
+  if (partner) {
+    await sendTransactionalEmail({
+      to,
+      subject,
+      text: message,
+      html: wrapWhiteLabelPlainEmailHtml({
+        title: subject,
+        bodyText: message,
+        brandName: partner.brandName,
+      }),
+      fromName: partner.brandName,
+      organizationId: partner.organizationId,
+      userId: input.userId,
+    });
+  } else {
+    await sendServerEmail({ to, subject, message });
+  }
 
   try {
     await db.collection("client_invoice_email_logs").add({

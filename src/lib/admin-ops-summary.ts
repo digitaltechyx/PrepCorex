@@ -20,6 +20,10 @@ import {
 } from "@/lib/label-billing";
 import { collectSummaryInvoices, markSummaryInvoicesCounted } from "@/lib/admin-ops-summary-invoices";
 import { fetchHostingerEmailsInWindow } from "@/lib/hostinger-inbox";
+import {
+  ADMIN_OPS_SUMMARY_TYPE_ORDER,
+  completeAdminOpsSummaryTypes,
+} from "@/lib/admin-ops-summary-types";
 import type {
   AdminOpsSummaryClientRow,
   AdminOpsSummaryDoc,
@@ -49,25 +53,7 @@ type RequestHit = {
   marketplace?: string;
 };
 
-const TYPE_ORDER: Array<{ key: string; label: string }> = [
-  { key: "inbound", label: "Inbound requests" },
-  { key: "outbound", label: "Outbound requests" },
-  { key: "return", label: "Return requests" },
-  { key: "dispose", label: "Dispose requests" },
-  { key: "delete", label: "Delete requests" },
-  { key: "quarantine", label: "Quarantine requests" },
-  { key: "label_refund", label: "Label refund requests" },
-  { key: "label_wallet", label: "Label wallet top-ups" },
-  { key: "label_api_fee", label: "Label API fee payments" },
-  { key: "document", label: "Document requests" },
-  { key: "shopify", label: "Shopify orders" },
-  { key: "ebay", label: "eBay orders" },
-  { key: "amazon", label: "Amazon orders" },
-  { key: "shipstation", label: "ShipStation orders" },
-  { key: "veeqo", label: "Veeqo orders" },
-  { key: "woocommerce", label: "WooCommerce orders" },
-  { key: "etsy", label: "Etsy orders" },
-];
+const TYPE_ORDER = ADMIN_OPS_SUMMARY_TYPE_ORDER;
 
 const MARKETPLACES = [
   {
@@ -650,16 +636,17 @@ function groupHits(
   let totalRequests = 0;
   for (const meta of TYPE_ORDER) {
     const clientsMap = byType.get(meta.key);
-    if (!clientsMap || clientsMap.size === 0) continue;
-    const clients = Array.from(clientsMap.values())
-      .map((row) => ({
-        userId: row.userId,
-        name: names.get(row.userId) || row.userId,
-        accountName: row.accountName || null,
-        marketplace: row.marketplace || null,
-        count: row.count,
-      }))
-      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    const clients = clientsMap
+      ? Array.from(clientsMap.values())
+          .map((row) => ({
+            userId: row.userId,
+            name: names.get(row.userId) || row.userId,
+            accountName: row.accountName || null,
+            marketplace: row.marketplace || null,
+            count: row.count,
+          }))
+          .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+      : [];
     const count = clients.reduce((sum, row) => sum + row.count, 0);
     totalRequests += count;
     types.push({ key: meta.key, label: meta.label, count, clients });
@@ -690,6 +677,7 @@ export function buildAdminOpsSummaryEmail(summary: AdminOpsSummaryDoc): {
   text: string;
   html: string;
 } {
+  const types = completeAdminOpsSummaryTypes(summary.types);
   const invoices = summary.invoices || [];
   const emails = summary.emails || [];
   const subject = `PrepCorex work summary · ${summary.dayLabel} · ${summary.slotLabel}`;
@@ -703,8 +691,11 @@ export function buildAdminOpsSummaryEmail(summary: AdminOpsSummaryDoc): {
       : `${summary.totalRequests} new request${summary.totalRequests === 1 ? "" : "s"}.`,
     "",
   ];
-  for (const type of summary.types) {
+  for (const type of types) {
     textLines.push(`${type.label}: ${type.count}`);
+    if (type.count === 0) {
+      textLines.push(`  No ${type.label.toLowerCase()} in this window.`);
+    }
     for (const client of type.clients) {
       textLines.push(`  ${clientLineLabel(client)}: ${client.count}`);
     }
@@ -727,32 +718,33 @@ export function buildAdminOpsSummaryEmail(summary: AdminOpsSummaryDoc): {
   }
   textLines.push("", "Open the admin dashboard to review the full summary log.", "", "— PrepCorex");
 
-  const typeHtml =
-    summary.types.length === 0
-      ? `<p style="margin:0;font-size:14px;color:#475569;">No new requests in this window.</p>`
-      : summary.types
-          .map((type) => {
-            const clients = type.clients
-              .map(
-                (client) => `
+  const typeHtml = types
+    .map((type) => {
+      const clients = type.clients
+        .map(
+          (client) => `
                 <tr>
                   <td style="padding:8px 0;border-top:1px solid #e2e8f0;font-size:14px;color:#0f172a;">${escapeHtml(clientLineLabel(client))}</td>
                   <td style="padding:8px 0;border-top:1px solid #e2e8f0;font-size:14px;font-weight:600;color:#0f172a;text-align:right;">${client.count}</td>
                 </tr>`
-              )
-              .join("");
-            return `
+        )
+        .join("");
+      return `
               <div style="margin:0 0 16px;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
                 <div style="padding:12px 16px;background:#f8fafc;display:flex;justify-content:space-between;">
                   <strong style="font-size:14px;color:#0f172a;">${escapeHtml(type.label)}</strong>
                   <strong style="font-size:14px;color:#0f172a;">${type.count}</strong>
                 </div>
-                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:0 16px 8px;">
+                ${
+                  type.count === 0
+                    ? `<p style="margin:0;padding:12px 16px;font-size:14px;color:#475569;">No ${escapeHtml(type.label.toLowerCase())} in this window.</p>`
+                    : `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:0 16px 8px;">
                   ${clients}
-                </table>
+                </table>`
+                }
               </div>`;
-          })
-          .join("");
+    })
+    .join("");
 
   const html = `<!DOCTYPE html>
 <html lang="en">
@@ -829,7 +821,9 @@ function docToSummary(id: string, data: Record<string, unknown>): AdminOpsSummar
     windowLabel: String(data.windowLabel || ""),
     generatedAtMs: toMs(data.generatedAt) || Number(data.generatedAtMs) || 0,
     totalRequests: Number(data.totalRequests) || 0,
-    types: Array.isArray(data.types) ? (data.types as AdminOpsSummaryTypeRow[]) : [],
+    types: completeAdminOpsSummaryTypes(
+      Array.isArray(data.types) ? (data.types as AdminOpsSummaryTypeRow[]) : []
+    ),
     invoices: Array.isArray(data.invoices) ? (data.invoices as AdminOpsSummaryInvoiceRow[]) : [],
     emails: Array.isArray(data.emails) ? (data.emails as AdminOpsSummaryEmailRow[]) : [],
     emailFetchError: data.emailFetchError != null ? String(data.emailFetchError) : null,

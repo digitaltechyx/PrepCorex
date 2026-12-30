@@ -10,6 +10,8 @@ import {
   resolveOrganizationForHost,
 } from "@/lib/organization-resolve-server";
 import { sendTransactionalEmail, friendlySmtpErrorMessage } from "@/lib/smtp-send";
+import { wrapWhiteLabelPlainEmailHtml } from "@/lib/white-label-email-footer";
+import { resolveWhiteLabelEmailContext } from "@/lib/white-label-email-context-server";
 
 export const dynamic = "force-dynamic";
 
@@ -38,7 +40,7 @@ export async function POST(request: NextRequest) {
     const resolved = await resolveOrganizationForHost(host);
     const organizationId = resolved.ok ? resolved.organization.id : null;
     const isMasterHost = Boolean(resolved.ok && resolved.organization.isMaster);
-    const brandName = resolved.ok
+    let brandName = resolved.ok
       ? String(
           resolved.organization.branding?.emailFromName ||
             resolved.organization.branding?.appName ||
@@ -83,6 +85,16 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const partnerOrgId =
+      organizationId && organizationId !== MASTER_ORGANIZATION_ID
+        ? organizationId
+        : userOrg && userOrg !== MASTER_ORGANIZATION_ID
+          ? userOrg
+          : null;
+    if (partnerOrgId) {
+      const partner = await resolveWhiteLabelEmailContext(partnerOrgId);
+      if (partner?.brandName) brandName = partner.brandName;
+    }
     const subject = `Reset your ${brandName} password`;
     const text = [
       `We received a request to reset the password for ${email}.`,
@@ -94,7 +106,20 @@ export async function POST(request: NextRequest) {
       "",
       `— ${brandName}`,
     ].join("\n");
-    const html = `
+    const html = partnerOrgId
+      ? wrapWhiteLabelPlainEmailHtml({
+          title: "Reset your password",
+          brandName,
+          bodyText: [
+            `We received a request to reset the password for ${email}.`,
+            "",
+            `Open this link to choose a new password:`,
+            resetLink,
+            "",
+            `If you did not request this, you can ignore this email.`,
+          ].join("\n"),
+        })
+      : `
       <div style="font-family:Arial,sans-serif;line-height:1.5;color:#111;max-width:560px">
         <h2 style="margin:0 0 12px">${brandName}</h2>
         <p>We received a request to reset the password for <strong>${email}</strong>.</p>
@@ -115,7 +140,8 @@ export async function POST(request: NextRequest) {
         text,
         html,
         fromName: brandName,
-        organizationId: organizationId && organizationId !== MASTER_ORGANIZATION_ID ? organizationId : null,
+        organizationId: partnerOrgId,
+        userId: authUser.uid,
         appHost: host,
       });
     } catch (e) {

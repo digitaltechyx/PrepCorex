@@ -374,15 +374,15 @@ function EbayOrdersContent() {
                             key={u.uid}
                             role="button"
                             tabIndex={0}
-                            className={`flex cursor-pointer items-center gap-2 px-3 py-2 text-sm hover:bg-accent ${
-                              selectedUser?.uid === u.uid ? "bg-accent" : ""
+                            className={`flex cursor-pointer items-center gap-2 px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground ${
+                              selectedUser?.uid === u.uid ? "bg-accent text-accent-foreground" : ""
                             }`}
                             onClick={() => handleUserSelect(u)}
                           >
                             <span className="flex-1 truncate">
                               {formatUserDisplayName(u, { showEmail: true })}
                             </span>
-                            {selectedUser?.uid === u.uid && <span className="text-primary">✓</span>}
+                            {selectedUser?.uid === u.uid && <span>✓</span>}
                           </div>
                         ))}
                     </div>

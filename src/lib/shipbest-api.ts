@@ -52,6 +52,7 @@ export type ShipBestFeeQuote = {
   totalShippingFee: number;
   totalDiscountShippingFee: number;
   currency: string;
+  errorMsg?: string;
 };
 
 type ShipBestEnvelope<T> = {
@@ -178,6 +179,30 @@ export function buildDefaultShipBestSku(parcel: {
   };
 }
 
+/**
+ * ShipBest / GOFO now require a package row with boxNo.
+ * Top-level dimensions alone return $0 quotes and "boxList[0].boxNo must not be blank".
+ */
+export function buildDefaultShipBestPackageList(parcel: {
+  length: number;
+  width: number;
+  height: number;
+  weight: number;
+}): Array<Record<string, unknown>> {
+  const sku = buildDefaultShipBestSku(parcel);
+  return [
+    {
+      boxNo: "1",
+      length: Number(parcel.length) || 1,
+      width: Number(parcel.width) || 1,
+      height: Number(parcel.height) || 1,
+      weight: Number(parcel.weight) || 0.1,
+      unit: SHIPBEST_UNIT_LB_IN,
+      skuList: [sku],
+    },
+  ];
+}
+
 export function formatShipBestShipDate(date = new Date()): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
@@ -203,6 +228,7 @@ export async function shipbestTrialOrderPrice(input: {
   logisticsProductId?: number;
 }): Promise<ShipBestFeeQuote[]> {
   const sku = buildDefaultShipBestSku(input.parcel);
+  const packageList = buildDefaultShipBestPackageList(input.parcel);
   const body: Record<string, unknown> = {
     insuranceService: 0,
     insuranceFeeCurrency: "USD",
@@ -218,6 +244,7 @@ export async function shipbestTrialOrderPrice(input: {
     recipientAddressQo: toShipBestAddress(input.toAddress),
     sendAddressQo: toShipBestAddress(input.fromAddress),
     skuList: [sku],
+    packageList,
   };
   if (input.logisticsProductCode) {
     body.logisticsProductCode = input.logisticsProductCode;
@@ -243,6 +270,7 @@ export async function shipbestTrialOrderPrice(input: {
       totalShippingFee?: number;
       totalDiscountShippingFee?: number;
       currency?: string;
+      errorMsg?: string;
     }>;
   }>("/api/logistics/trialOrderPrice", body);
 
@@ -277,6 +305,7 @@ export async function shipbestTrialOrderPrice(input: {
       totalDiscountShippingFee:
         Number(row.totalDiscountShippingFee) || Number(row.totalShippingFee) || 0,
       currency: String(row.currency || "USD"),
+      errorMsg: String(row.errorMsg || "").trim() || undefined,
     };
   });
 }
@@ -291,6 +320,7 @@ export async function shipbestCreateOrder(input: {
   remark?: string;
 }): Promise<unknown> {
   const sku = buildDefaultShipBestSku(input.parcel);
+  const packageList = buildDefaultShipBestPackageList(input.parcel);
   const body: Record<string, unknown> = {
     customNo: input.customNo,
     logisticsProductCode: input.logisticsProductCode,
@@ -310,6 +340,7 @@ export async function shipbestCreateOrder(input: {
     recipientAddressQo: toShipBestAddress(input.toAddress),
     sendAddressQo: toShipBestAddress(input.fromAddress),
     skuList: [sku],
+    packageList,
   };
   if (input.logisticsProductId != null && input.logisticsProductId > 0) {
     body.logisticsProductId = input.logisticsProductId;

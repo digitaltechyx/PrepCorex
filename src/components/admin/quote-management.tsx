@@ -18,6 +18,7 @@ import {
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { useAuth } from "@/hooks/use-auth";
+import { useOrganization } from "@/hooks/use-organization";
 import { useCollection } from "@/hooks/use-collection";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
@@ -354,6 +355,7 @@ const calculateTotals = (items: QuoteLineItem[], shippingCost: number, salesTax:
 
 export function QuoteManagement() {
   const { userProfile, user } = useAuth();
+  const { isMaster } = useOrganization();
   const { toast } = useToast();
 
   const toBase64 = (buffer: ArrayBuffer) => {
@@ -1146,7 +1148,7 @@ export function QuoteManagement() {
     const headers: HeadersInit = {
       Authorization: `Bearer ${idToken}`,
     };
-    const externalEmailApi = process.env.NEXT_PUBLIC_EMAIL_API_URL;
+    const externalEmailApi = isMaster ? process.env.NEXT_PUBLIC_EMAIL_API_URL : "";
     const vercelBypass = process.env.NEXT_PUBLIC_VERCEL_PROTECTION_BYPASS;
     if (vercelBypass) {
       headers["x-vercel-protection-bypass"] = vercelBypass;

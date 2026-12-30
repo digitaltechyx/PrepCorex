@@ -250,7 +250,7 @@ export function AdminLabelBillingPanel() {
                         type="button"
                         className={cn(
                           "flex w-full items-center gap-2 rounded-sm px-2 py-2 text-left text-sm hover:bg-accent hover:text-accent-foreground",
-                          selected && "bg-accent"
+                          selected && "bg-accent text-accent-foreground"
                         )}
                         onClick={() => {
                           setUserId(opt.uid);

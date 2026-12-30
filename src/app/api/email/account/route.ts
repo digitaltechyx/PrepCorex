@@ -14,6 +14,7 @@ import {
   resolveOrganizationForHost,
 } from "@/lib/organization-resolve-server";
 import { getAppLoginUrl, sendTransactionalEmail } from "@/lib/smtp-send";
+import { resolveWhiteLabelEmailContext } from "@/lib/white-label-email-context-server";
 
 export const dynamic = "force-dynamic";
 
@@ -25,7 +26,7 @@ export async function POST(request: NextRequest) {
     const host = readAppHostFromHeaders(request.headers);
     const resolved = await resolveOrganizationForHost(host);
     const origin = requestOriginFromHost(request, host || "prepcorex.com");
-    const brandName = resolved.ok
+    let brandName = resolved.ok
       ? resolveAppDisplayName(resolved.organization.branding, resolved.organization.name)
       : "PrepCorex";
     const hostOrgId =
@@ -72,12 +73,17 @@ export async function POST(request: NextRequest) {
       const organizationId =
         hostOrgId ||
         (userOrg && userOrg !== MASTER_ORGANIZATION_ID ? userOrg : null);
+      if (organizationId) {
+        const partner = await resolveWhiteLabelEmailContext(organizationId);
+        if (partner?.brandName) brandName = partner.brandName;
+      }
 
       const mail = buildWelcomeAccountEmail({
         contactName,
         companyName,
         loginUrl: `${origin}/login`,
         brandName,
+        whiteLabel: Boolean(organizationId),
       });
       await sendTransactionalEmail({
         to,
@@ -120,12 +126,15 @@ export async function POST(request: NextRequest) {
         const userOrg = String(snap.data()?.organizationId || "").trim();
         if (userOrg && userOrg !== MASTER_ORGANIZATION_ID) organizationId = userOrg;
       }
+      const partner = organizationId ? await resolveWhiteLabelEmailContext(organizationId) : null;
+      if (partner?.brandName) brandName = partner.brandName;
 
       const mail = buildAccountApprovedEmail({
         contactName,
         companyName,
-        loginUrl: hostOrgId ? `${origin}/login` : getAppLoginUrl(),
+        loginUrl: partner?.loginUrl || (hostOrgId ? `${origin}/login` : getAppLoginUrl()),
         brandName,
+        whiteLabel: Boolean(organizationId),
       });
       await sendTransactionalEmail({
         to,

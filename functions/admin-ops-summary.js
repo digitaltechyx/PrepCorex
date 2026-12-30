@@ -546,6 +546,20 @@ function clientLineLabel(client) {
   return client.name;
 }
 
+function completeSummaryTypes(types) {
+  const byKey = new Map((Array.isArray(types) ? types : []).map((type) => [type.key, type]));
+  return TYPE_ORDER.map((meta) => {
+    const existing = byKey.get(meta.key);
+    if (!existing) return { key: meta.key, label: meta.label, count: 0, clients: [] };
+    return {
+      key: meta.key,
+      label: existing.label || meta.label,
+      count: Number(existing.count) || 0,
+      clients: Array.isArray(existing.clients) ? existing.clients : [],
+    };
+  });
+}
+
 function groupHits(hits, names) {
   const byType = new Map();
   for (const hit of hits) {
@@ -565,16 +579,17 @@ function groupHits(hits, names) {
   let totalRequests = 0;
   for (const meta of TYPE_ORDER) {
     const clientsMap = byType.get(meta.key);
-    if (!clientsMap || clientsMap.size === 0) continue;
-    const clients = Array.from(clientsMap.values())
-      .map((row) => ({
-        userId: row.userId,
-        name: names.get(row.userId) || row.userId,
-        accountName: row.accountName || null,
-        marketplace: row.marketplace || null,
-        count: row.count,
-      }))
-      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    const clients = clientsMap
+      ? Array.from(clientsMap.values())
+          .map((row) => ({
+            userId: row.userId,
+            name: names.get(row.userId) || row.userId,
+            accountName: row.accountName || null,
+            marketplace: row.marketplace || null,
+            count: row.count,
+          }))
+          .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+      : [];
     const count = clients.reduce((sum, row) => sum + row.count, 0);
     totalRequests += count;
     types.push({ key: meta.key, label: meta.label, count, clients });
@@ -606,9 +621,13 @@ function buildEmail(summary) {
       : `${summary.totalRequests} new request${summary.totalRequests === 1 ? "" : "s"} and marketplace order${summary.totalRequests === 1 ? "" : "s"}.`,
     "",
   ];
-  for (const type of summary.types) {
+  const types = completeSummaryTypes(summary.types);
+  for (const type of types) {
     textLines.push(`${type.label}: ${type.count}`);
-    for (const client of type.clients) {
+    if (type.count === 0) {
+      textLines.push(`  No ${String(type.label || "").toLowerCase()} in this window.`);
+    }
+    for (const client of type.clients || []) {
       textLines.push(`  ${clientLineLabel(client)}: ${client.count}`);
     }
     textLines.push("");
@@ -630,32 +649,33 @@ function buildEmail(summary) {
   }
   textLines.push("", "Open the admin dashboard to review the full summary log.", "", "— PrepCorex");
 
-  const typeHtml =
-    summary.types.length === 0
-      ? `<p style="margin:0;font-size:14px;color:#475569;">No new requests or marketplace orders in this window.</p>`
-      : summary.types
-          .map((type) => {
-            const clients = type.clients
-              .map(
-                (client) => `
+  const typeHtml = types
+    .map((type) => {
+      const clients = (type.clients || [])
+        .map(
+          (client) => `
                 <tr>
                   <td style="padding:8px 0;border-top:1px solid #e2e8f0;font-size:14px;color:#0f172a;">${escapeHtml(clientLineLabel(client))}</td>
                   <td style="padding:8px 0;border-top:1px solid #e2e8f0;font-size:14px;font-weight:600;color:#0f172a;text-align:right;">${client.count}</td>
                 </tr>`
-              )
-              .join("");
-            return `
+        )
+        .join("");
+      return `
               <div style="margin:0 0 16px;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
                 <div style="padding:12px 16px;background:#f8fafc;">
                   <strong style="font-size:14px;color:#0f172a;">${escapeHtml(type.label)}</strong>
                   <strong style="float:right;font-size:14px;color:#0f172a;">${type.count}</strong>
                 </div>
-                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:0 16px 8px;">
+                ${
+                  type.count === 0
+                    ? `<p style="margin:0;padding:12px 16px;font-size:14px;color:#475569;">No ${escapeHtml(String(type.label || "").toLowerCase())} in this window.</p>`
+                    : `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:0 16px 8px;">
                   ${clients}
-                </table>
+                </table>`
+                }
               </div>`;
-          })
-          .join("");
+    })
+    .join("");
 
   const html = `<!DOCTYPE html>
 <html lang="en">

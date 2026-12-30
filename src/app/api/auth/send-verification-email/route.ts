@@ -13,6 +13,7 @@ import {
 } from "@/lib/organization-resolve-server";
 import { resolveAppDisplayName } from "@/lib/organization-branding";
 import { friendlySmtpErrorMessage, sendTransactionalEmail } from "@/lib/smtp-send";
+import { resolveWhiteLabelEmailContext } from "@/lib/white-label-email-context-server";
 
 export const dynamic = "force-dynamic";
 
@@ -55,9 +56,6 @@ export async function POST(request: NextRequest) {
     const resolved = await resolveOrganizationForHost(host);
     const origin = requestOriginFromHost(request, host || "prepcorex.com");
     const continueUrl = `${origin}/login?verified=1`;
-    const brandName = resolved.ok
-      ? resolveAppDisplayName(resolved.organization.branding, resolved.organization.name)
-      : "PrepCorex";
     const organizationId =
       resolved.ok &&
       !resolved.organization.isMaster &&
@@ -66,6 +64,12 @@ export async function POST(request: NextRequest) {
         : String(userData?.organizationId || "").trim() || null;
     const partnerOrgId =
       organizationId && organizationId !== MASTER_ORGANIZATION_ID ? organizationId : null;
+    const partner = partnerOrgId ? await resolveWhiteLabelEmailContext(partnerOrgId) : null;
+    const brandName =
+      partner?.brandName ||
+      (resolved.ok
+        ? resolveAppDisplayName(resolved.organization.branding, resolved.organization.name)
+        : "PrepCorex");
 
     const firebaseLink = await adminAuth().generateEmailVerificationLink(decoded.email, {
       url: continueUrl,
@@ -77,6 +81,7 @@ export async function POST(request: NextRequest) {
       contactName: String(userData?.name || decoded.name || ""),
       verificationUrl,
       brandName,
+      whiteLabel: Boolean(partnerOrgId),
     });
 
     await sendTransactionalEmail({
@@ -84,6 +89,7 @@ export async function POST(request: NextRequest) {
       fromName: brandName,
       organizationId: partnerOrgId,
       appHost: host,
+      userId: decoded.uid,
       ...mail,
     });
 

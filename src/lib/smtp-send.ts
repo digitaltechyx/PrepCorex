@@ -1,4 +1,5 @@
 import nodemailer from "nodemailer";
+import { isWhiteLabelOrganizationId } from "@/lib/organization-constants";
 import { resolveEmailFromNameForHost } from "@/lib/organization-resolve-server";
 import {
   resolveOrganizationIdForUser,
@@ -19,6 +20,8 @@ export type SendMailInput = {
   userId?: string | null;
   /** Skip SMTP verify() round-trip (faster for webhook/background sends). */
   skipVerify?: boolean;
+  /** Keep PrepCorex SMTP even if a white-label organization is resolved. */
+  forcePlatformSmtp?: boolean;
 };
 
 function getPlatformSmtpConfig() {
@@ -44,9 +47,17 @@ export async function sendTransactionalEmail(input: SendMailInput): Promise<void
     organizationId = await resolveOrganizationIdForUser(input.userId);
   }
 
-  const orgCfg = organizationId
-    ? await resolveSmtpConfigForOrganization(organizationId)
-    : null;
+  const whiteLabelRecipient =
+    !input.forcePlatformSmtp && isWhiteLabelOrganizationId(organizationId);
+  const orgCfg =
+    !input.forcePlatformSmtp && organizationId
+      ? await resolveSmtpConfigForOrganization(organizationId)
+      : null;
+  if (whiteLabelRecipient && !orgCfg) {
+    throw new Error(
+      "This white-label organization has not set up its own email yet. Save the partner SMTP settings before sending."
+    );
+  }
   const cfg = orgCfg || getPlatformSmtpConfig();
 
   let fromName = input.fromName || cfg.smtpFromName;

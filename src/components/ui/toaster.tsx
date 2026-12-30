@@ -1,5 +1,6 @@
 "use client"
 
+import { AlertCircle, CheckCircle2 } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
 import { useOrganization } from "@/hooks/use-organization"
 import {
@@ -19,35 +20,56 @@ export function Toaster() {
 
   return (
     <ToastProvider>
-      {toasts.map(function ({ id, title, description, action, ...props }) {
+      {toasts.map(function ({ id, title, description, action, variant, ...props }) {
+        const destructive = variant === "destructive"
         return (
           <Toast
             key={id}
+            variant={variant}
+            centered={centerToasts}
             {...props}
-            className={cn(
-              props.className,
-              centerToasts &&
-                "data-[state=open]:slide-in-from-bottom-0 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-right-0 data-[state=closed]:zoom-out-95"
-            )}
           >
-            <div className="grid gap-1">
-              {title && <ToastTitle>{title}</ToastTitle>}
-              {description && (
-                <ToastDescription>{description}</ToastDescription>
-              )}
-            </div>
+            {centerToasts ? (
+              <div className="flex min-w-0 flex-1 items-start gap-3">
+                <span
+                  className={cn(
+                    "mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full",
+                    destructive ? "bg-red-50 text-red-600" : "bg-emerald-50 text-emerald-600"
+                  )}
+                >
+                  {destructive ? (
+                    <AlertCircle className="h-4 w-4" />
+                  ) : (
+                    <CheckCircle2 className="h-4 w-4" />
+                  )}
+                </span>
+                <div className="grid min-w-0 flex-1 gap-1">
+                  {title && (
+                    <ToastTitle className={cn("break-words", destructive ? "text-red-700" : "text-slate-900")}>
+                      {title}
+                    </ToastTitle>
+                  )}
+                  {description && (
+                    <ToastDescription className="break-words text-slate-600 opacity-100">
+                      {description}
+                    </ToastDescription>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="grid gap-1">
+                {title && <ToastTitle>{title}</ToastTitle>}
+                {description && (
+                  <ToastDescription>{description}</ToastDescription>
+                )}
+              </div>
+            )}
             {action}
-            <ToastClose />
+            <ToastClose centered={centerToasts} />
           </Toast>
         )
       })}
-      <ToastViewport
-        className={
-          centerToasts
-            ? "left-1/2 top-1/2 w-[calc(100%-2rem)] max-w-[420px] -translate-x-1/2 -translate-y-1/2 flex-col items-stretch justify-center p-0 sm:bottom-auto sm:left-1/2 sm:right-auto sm:top-1/2 md:max-w-[420px]"
-            : undefined
-        }
-      />
+      <ToastViewport centered={centerToasts} />
     </ToastProvider>
   )
 }

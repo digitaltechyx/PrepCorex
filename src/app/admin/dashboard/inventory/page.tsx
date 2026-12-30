@@ -259,7 +259,7 @@ function InventoryContent() {
                             role="button"
                             tabIndex={0}
                             className={`flex min-h-[44px] min-w-0 cursor-pointer items-center gap-2 px-3 py-2.5 text-sm hover:bg-accent hover:text-accent-foreground ${
-                              selectedUser?.uid === user.uid ? "bg-accent" : ""
+                              selectedUser?.uid === user.uid ? "bg-accent text-accent-foreground" : ""
                             }`}
                             onClick={() => handleUserSelect(user)}
                             onKeyDown={(e) => {
@@ -272,7 +272,7 @@ function InventoryContent() {
                               {formatUserDisplayName(user, { showEmail: true })}
                             </span>
                             {selectedUser?.uid === user.uid && (
-                              <span className="text-primary">✓</span>
+                              <span className="text-accent-foreground">✓</span>
                             )}
                           </div>
                         ))}

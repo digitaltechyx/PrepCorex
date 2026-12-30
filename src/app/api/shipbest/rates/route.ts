@@ -70,6 +70,8 @@ export async function POST(request: NextRequest) {
 
     if (openResult.status === "fulfilled") {
       openQuotes = openResult.value;
+      const openError = openQuotes.find((row) => row.errorMsg)?.errorMsg;
+      if (openError) lastQuoteError ||= openError;
     } else {
       lastQuoteError =
         openResult.reason instanceof Error
@@ -113,6 +115,11 @@ export async function POST(request: NextRequest) {
           }
         })
       );
+      const quoteErrors = collected
+        .flat()
+        .map((row) => row.errorMsg)
+        .filter((msg): msg is string => Boolean(msg));
+      if (quoteErrors[0]) lastQuoteError ||= quoteErrors[0];
       productQuotes = collected.flat();
     } else if (productsResult.status === "rejected") {
       const productsError =

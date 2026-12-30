@@ -11,7 +11,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Search, Users, UserPlus, Shield, UserCheck } from "lucide-react";
+import { Search, Users, UserPlus, Shield, UserCheck, Download } from "lucide-react";
 import { CreateUserForm } from "@/components/admin/create-user-form";
 import { MemberManagement } from "@/components/admin/member-management";
 import { CommissionAgentsManagement } from "@/components/admin/commission-agents-management";
@@ -22,6 +22,7 @@ import { useOrganization } from "@/hooks/use-organization";
 import { isFeatureInPartnerOrgPack } from "@/lib/feature-restriction";
 import { RestrictedFeatureOverlay } from "@/components/dashboard/client-feature-gate";
 import { assignClientIdsToExistingUsers } from "@/lib/client-id";
+import { downloadAdminUsersCsv } from "@/lib/admin-users-export";
 import { Hash, Loader2 } from "lucide-react";
 
 export default function AdminUsersPage() {
@@ -87,6 +88,38 @@ export default function AdminUsersPage() {
     [users]
   );
 
+  const handleExportUsers = () => {
+    if (usersLoading) {
+      toast({
+        variant: "destructive",
+        title: "Users are still loading",
+        description: "Wait a moment, then export again.",
+      });
+      return;
+    }
+    try {
+      const count = downloadAdminUsersCsv(users);
+      if (count === 0) {
+        toast({
+          variant: "destructive",
+          title: "No users to export",
+          description: "Client and commission-agent accounts will appear here when they exist.",
+        });
+        return;
+      }
+      toast({
+        title: "Users exported",
+        description: `${count} user${count === 1 ? "" : "s"} downloaded. Import this CSV in the CRM address book.`,
+      });
+    } catch (e) {
+      toast({
+        variant: "destructive",
+        title: "Export failed",
+        description: e instanceof Error ? e.message : "Could not export users.",
+      });
+    }
+  };
+
   const handleAssignClientIds = async () => {
     if (usersWithoutClientIdCount === 0) return;
     setIsAssigningIds(true);
@@ -147,8 +180,20 @@ export default function AdminUsersPage() {
                 />
               </div>
             </div>
+            <div className="flex flex-col gap-2 sm:flex-row sm:shrink-0">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-9 w-full shadow-sm sm:w-auto"
+                  onClick={handleExportUsers}
+                  disabled={usersLoading}
+                >
+                  <Download className="h-4 w-4" />
+                  <span className="ml-2">Export users</span>
+                </Button>
             {!isSubAdmin && (
-              <div className="flex flex-col gap-2 sm:flex-row sm:shrink-0">
+              <>
                 {usersWithoutClientIdCount > 0 && (
                   <Button
                     type="button"
@@ -188,8 +233,9 @@ export default function AdminUsersPage() {
                     </div>
                   </DialogContent>
                 </Dialog>
-              </div>
+              </>
             )}
+            </div>
           </div>
 
           <Tabs

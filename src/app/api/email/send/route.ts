@@ -5,6 +5,15 @@ import {
   resolveOrganizationIdForUser,
   resolveSmtpConfigForOrganization,
 } from "@/lib/organization-connectors-server";
+import { isWhiteLabelOrganizationId } from "@/lib/organization-constants";
+import {
+  resolveWhiteLabelEmailContext,
+  resolveWhiteLabelOrganizationIdForEmail,
+} from "@/lib/white-label-email-context-server";
+import {
+  brandWhiteLabelEmailCopy,
+  wrapWhiteLabelPlainEmailHtml,
+} from "@/lib/white-label-email-footer";
 
 export const dynamic = "force-dynamic";
 
@@ -45,12 +54,22 @@ export async function POST(request: NextRequest) {
     if (!organizationId && auth.scope === "platform") {
       organizationId = await resolveOrganizationIdForUser(auth.uid);
     }
+    if (!isWhiteLabelOrganizationId(organizationId)) {
+      organizationId = await resolveWhiteLabelOrganizationIdForEmail(to);
+    }
 
-    let orgCfg = null;
-    if (organizationId) {
-      orgCfg = await resolveSmtpConfigForOrganization(organizationId);
+    const partner = isWhiteLabelOrganizationId(organizationId)
+      ? await resolveWhiteLabelEmailContext(organizationId)
+      : null;
+    const orgCfg = partner ? await resolveSmtpConfigForOrganization(partner.organizationId) : null;
+    if (partner && !orgCfg) {
+      throw new Error(
+        "This white-label organization has not set up its own email yet. Save the partner SMTP settings before sending."
+      );
     }
     const cfg = orgCfg || getPlatformSmtpConfig();
+    const brandedSubject = partner ? brandWhiteLabelEmailCopy(subject, partner.brandName) : subject;
+    const brandedMessage = partner ? brandWhiteLabelEmailCopy(message, partner.brandName) : message;
 
     const attachmentFiles = formData
       .getAll("attachments")
@@ -81,8 +100,15 @@ export async function POST(request: NextRequest) {
     await transporter.sendMail({
       from: `${cfg.smtpFromName} <${cfg.smtpFrom}>`,
       to,
-      subject,
-      text: message,
+      subject: brandedSubject,
+      text: brandedMessage,
+      html: partner
+        ? wrapWhiteLabelPlainEmailHtml({
+            title: brandedSubject,
+            bodyText: brandedMessage,
+            brandName: partner.brandName,
+          })
+        : undefined,
       attachments,
       replyTo: cfg.smtpFrom,
     });
