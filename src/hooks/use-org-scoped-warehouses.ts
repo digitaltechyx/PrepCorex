@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { collection, query, where, type Query } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { useAuth } from "@/hooks/use-auth";
@@ -8,7 +8,6 @@ import { useCollection } from "@/hooks/use-collection";
 import { useOrganization } from "@/hooks/use-organization";
 import { isWhiteLabelOrganizationId } from "@/lib/organization-constants";
 import {
-  clientUsesWarehouseOps,
   filterRecordsForViewerOrg,
   viewerOrganizationId,
   type OrgScopedRecord,
@@ -63,40 +62,49 @@ export function useOrgScopedWarehouses<T extends { id: string } = OrgScopedRecor
  * - PrepCorex clients use PrepCorex warehouses
  * - Partner Warehouse Ops on: partner warehouses only
  * - Partner Warehouse Ops off: PrepCorex warehouses, same as before ops scoping
+ *
+ * Loaded through the Admin API so partner browsers are not blocked by
+ * locations collection rules.
  */
 export function useBuyLabelFromLocations<T extends { id: string } = OrgScopedRecord & { id: string }>() {
-  const { userProfile } = useAuth();
-  const { organization, loading: orgLoading } = useOrganization();
-  const { orgId, ready } = useViewerOrgId();
-  const partnerScoped = isWhiteLabelOrganizationId(orgId);
-  const usesPartnerWarehouses =
-    partnerScoped &&
-    clientUsesWarehouseOps({
-      organizationId: orgId,
-      organizationWarehouseOpsEnabled:
-        organization?.warehouseOpsEnabled === true ||
-        userProfile?.organizationWarehouseOpsEnabled === true,
-    });
+  const { user } = useAuth();
+  const [data, setData] = useState<T[]>([]);
+  const [loading, setLoading] = useState(true);
 
-  const firestoreQuery = useMemo<Query | undefined>(() => {
-    if (!ready || orgLoading) return undefined;
-    if (usesPartnerWarehouses) {
-      return query(collection(db, "locations"), where("organizationId", "==", orgId));
+  useEffect(() => {
+    let cancelled = false;
+
+    async function load() {
+      if (!user?.uid) {
+        setData([]);
+        setLoading(false);
+        return;
+      }
+      setLoading(true);
+      try {
+        const token = await user.getIdToken();
+        const response = await fetch("/api/buy-labels/from-locations", {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const result = await response.json().catch(() => ({}));
+        if (cancelled) return;
+        setData(Array.isArray(result.locations) ? (result.locations as T[]) : []);
+      } catch {
+        if (!cancelled) setData([]);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
     }
-    return undefined;
-  }, [orgId, orgLoading, ready, usesPartnerWarehouses]);
 
-  const canLoad = ready && !orgLoading;
-  const result = useCollection<T>(canLoad ? "locations" : "", firestoreQuery);
-  const data = useMemo(() => {
-    if (usesPartnerWarehouses) return result.data;
-    return filterRecordsForViewerOrg(result.data as Array<T & OrgScopedRecord>, "prepcorex");
-  }, [result.data, usesPartnerWarehouses]);
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.uid]);
 
   return {
-    ...result,
     data,
-    loading: !canLoad || result.loading,
-    organizationId: usesPartnerWarehouses ? orgId : "prepcorex",
+    loading,
+    error: null,
   };
 }

@@ -7,8 +7,54 @@ import {
   normalizeBuyLabelNote,
   shippoExtraFromLabelNote,
 } from '@/lib/buy-label-note';
+import { normalizeShippingAddressForShippo } from '@/lib/location-shipping-address';
 
 const SHIPPO_API_BASE = 'https://api.goshippo.com';
+
+function shippoDistanceUnit(raw: unknown): string {
+  const value = String(raw || "in").trim().toLowerCase();
+  if (value === "in" || value === "inch" || value === "inches") return "in";
+  if (value === "ft" || value === "foot" || value === "feet") return "ft";
+  if (value === "cm" || value === "centimeter" || value === "centimeters") return "cm";
+  if (value === "m" || value === "meter" || value === "meters") return "m";
+  return "in";
+}
+
+function shippoMassUnit(raw: unknown): string {
+  const value = String(raw || "lb").trim().toLowerCase();
+  if (value === "lb" || value === "lbs" || value === "pound" || value === "pounds") return "lb";
+  if (value === "oz" || value === "ounce" || value === "ounces") return "oz";
+  if (value === "kg" || value === "kilogram" || value === "kilograms") return "kg";
+  if (value === "g" || value === "gram" || value === "grams") return "g";
+  return "lb";
+}
+
+function formatShippoError(errorData: unknown): string {
+  if (errorData == null) return "Unknown error";
+  if (typeof errorData === "string") return errorData.trim() || "Unknown error";
+  if (Array.isArray(errorData)) {
+    const parts = errorData.map((item) => formatShippoError(item)).filter((item) => item !== "Unknown error");
+    return parts.join("; ") || "Unknown error";
+  }
+  if (typeof errorData !== "object") return String(errorData);
+
+  const record = errorData as Record<string, unknown>;
+  if (typeof record.detail === "string" && record.detail.trim()) return record.detail.trim();
+  if (typeof record.message === "string" && record.message.trim()) return record.message.trim();
+
+  const parts: string[] = [];
+  for (const [key, value] of Object.entries(record)) {
+    if (key === "messages") continue;
+    if (typeof value === "string" && value.trim()) {
+      parts.push(`${key}: ${value.trim()}`);
+      continue;
+    }
+    if (Array.isArray(value) && value.length > 0) {
+      parts.push(`${key}: ${value.map((item) => String(item)).join(", ")}`);
+    }
+  }
+  return parts.join("; ") || "Unknown error";
+}
 
 const allowedOrigins = [
   "https://prepservicesfba.com",
@@ -77,39 +123,42 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const normalizedFrom = normalizeShippingAddressForShippo(fromAddress);
+    const normalizedTo = normalizeShippingAddressForShippo(toAddress);
+
     // Prepare Shippo address format
     const shippoFromAddress = {
-      name: fromAddress.name,
-      street1: fromAddress.street1,
-      street2: fromAddress.street2 || '',
-      city: fromAddress.city,
-      state: fromAddress.state,
-      zip: fromAddress.zip,
-      country: fromAddress.country,
-      phone: fromAddress.phone || '',
-      email: fromAddress.email || '',
+      name: normalizedFrom.name,
+      street1: normalizedFrom.street1,
+      street2: normalizedFrom.street2 || '',
+      city: normalizedFrom.city,
+      state: normalizedFrom.state,
+      zip: normalizedFrom.zip,
+      country: normalizedFrom.country,
+      phone: normalizedFrom.phone || '',
+      email: normalizedFrom.email || '',
     };
 
     const shippoToAddress = {
-      name: toAddress.name,
-      street1: toAddress.street1,
-      street2: toAddress.street2 || '',
-      city: toAddress.city,
-      state: toAddress.state,
-      zip: toAddress.zip,
-      country: toAddress.country,
-      phone: toAddress.phone || '',
-      email: toAddress.email || '',
+      name: normalizedTo.name,
+      street1: normalizedTo.street1,
+      street2: normalizedTo.street2 || '',
+      city: normalizedTo.city,
+      state: normalizedTo.state,
+      zip: normalizedTo.zip,
+      country: normalizedTo.country,
+      phone: normalizedTo.phone || '',
+      email: normalizedTo.email || '',
     };
 
     // Prepare parcel dimensions
     const shippoParcel = {
-      length: parcel.length.toString(),
-      width: parcel.width.toString(),
-      height: parcel.height.toString(),
-      distance_unit: parcel.distanceUnit,
-      weight: parcel.weight.toString(),
-      mass_unit: parcel.weightUnit,
+      length: String(parcel.length ?? ""),
+      width: String(parcel.width ?? ""),
+      height: String(parcel.height ?? ""),
+      distance_unit: shippoDistanceUnit(parcel.distanceUnit),
+      weight: String(parcel.weight ?? ""),
+      mass_unit: shippoMassUnit(parcel.weightUnit),
     };
 
     // Create shipment in Shippo
@@ -146,7 +195,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { 
           error: 'Failed to create shipment',
-          details: errorData.detail || errorData.message || 'Unknown error'
+          details: formatShippoError(errorData)
         },
         { status: shipmentResponse.status, headers: corsHeaders }
       );
@@ -169,7 +218,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { 
           error: 'Failed to get rates',
-          details: errorData.detail || errorData.message || 'Unknown error'
+          details: formatShippoError(errorData)
         },
         { status: ratesResponse.status, headers: corsHeaders }
       );

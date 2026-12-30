@@ -2,7 +2,9 @@
 
 import { AlertCircle, CheckCircle2 } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
+import { useAuth } from "@/hooks/use-auth"
 import { useOrganization } from "@/hooks/use-organization"
+import { isWhiteLabelOrganizationId } from "@/lib/organization-constants"
 import {
   Toast,
   ToastClose,
@@ -15,8 +17,11 @@ import { cn } from "@/lib/utils"
 
 export function Toaster() {
   const { toasts } = useToast()
-  const { isMaster } = useOrganization()
-  const centerToasts = !isMaster
+  const { userProfile } = useAuth()
+  const { organization, isMaster } = useOrganization()
+  const centerToasts =
+    isWhiteLabelOrganizationId(userProfile?.organizationId) ||
+    (!isMaster && isWhiteLabelOrganizationId(organization?.id))
 
   return (
     <ToastProvider>

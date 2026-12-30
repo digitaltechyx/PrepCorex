@@ -1072,6 +1072,7 @@ export function BuyLabelsForm({
         ...data.parcel,
         weight: totalWeightPounds,
         weightUnit: "lb" as const,
+        distanceUnit: data.parcel.distanceUnit || "in",
       };
 
       const labelNote = normalizeBuyLabelNote(data.labelNote);
