@@ -15,7 +15,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Loader2, Download, Package, ExternalLink, Filter, RotateCcw, FileText } from "lucide-react";
+import { Loader2, Download, Package, ExternalLink, Filter, RotateCcw, FileText, Copy, Info } from "lucide-react";
 import type { LabelPurchase, LabelRefundRequest } from "@/types";
 import { getBuyLabelRateDisplay } from "@/lib/buy-label-rate-display";
 import { getCarrierTrackingUrl } from "@/lib/carrier-track-url";
@@ -234,6 +234,85 @@ function carrierServiceLabel(label: LabelPurchase): string {
   return `${display.provider} · ${display.service}`;
 }
 
+function cleanText(value: unknown): string {
+  return String(value ?? "").trim();
+}
+
+function addressDetailLines(address?: LabelPurchase["fromAddress"] | null): string[] {
+  if (!address) return ["Not saved on this label"];
+  const cityLine = [address.city, address.state, address.zip]
+    .map(cleanText)
+    .filter(Boolean)
+    .join(", ");
+  return [
+    cleanText(address.name),
+    cleanText(address.street1),
+    cleanText(address.street2),
+    cityLine,
+    cleanText(address.country),
+    cleanText(address.phone) ? `Phone: ${cleanText(address.phone)}` : "",
+    cleanText(address.email) ? `Email: ${cleanText(address.email)}` : "",
+  ].filter(Boolean);
+}
+
+function parcelDetailLines(parcel?: LabelPurchase["parcel"] | null): string[] {
+  if (!parcel) return ["Not saved on this label"];
+  const size = [parcel.length, parcel.width, parcel.height]
+    .map((value) => (value == null ? "" : String(value)))
+    .filter(Boolean)
+    .join(" × ");
+  const lines = [
+    size ? `Size: ${size} ${cleanText(parcel.distanceUnit)}`.trim() : "",
+    parcel.weight != null
+      ? `Weight: ${parcel.weight} ${cleanText(parcel.weightUnit)}`.trim()
+      : "",
+  ].filter(Boolean);
+  return lines.length > 0 ? lines : ["Not saved on this label"];
+}
+
+function buildPurchasedLabelDetailsText(label: LabelPurchase): string {
+  const amount = label.paymentAmount
+    ? `${label.paymentCurrency?.toUpperCase() || "USD"} $${(label.paymentAmount / 100).toFixed(2)}`
+    : "";
+  const sections = [
+    `Label: #${label.id ? label.id.slice(0, 8) : "N/A"}`,
+    `Carrier: ${carrierServiceLabel(label)}`,
+    label.trackingNumber ? `Tracking: ${label.trackingNumber}` : "",
+    amount ? `Amount: ${amount}` : "",
+    "",
+    "From address:",
+    ...addressDetailLines(label.fromAddress),
+    "",
+    "To address:",
+    ...addressDetailLines(label.toAddress),
+    "",
+    "Package:",
+    ...parcelDetailLines(label.parcel),
+    cleanText(label.labelNote) ? "" : "",
+    cleanText(label.labelNote) ? `Note: ${cleanText(label.labelNote)}` : "",
+  ];
+  return sections.filter((line, index, all) => !(line === "" && all[index - 1] === "")).join("\n").trim();
+}
+
+function AddressDetailBlock({
+  title,
+  address,
+}: {
+  title: string;
+  address?: LabelPurchase["fromAddress"] | null;
+}) {
+  return (
+    <div className="rounded-lg border bg-muted/30 p-3">
+      <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</p>
+      <div className="mt-2 space-y-0.5 text-sm">
+        {addressDetailLines(address).map((line) => (
+          <p key={`${title}-${line}`}>{line}</p>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function LabelRefundActions({
   label,
   refundByPurchaseId,
@@ -338,6 +417,24 @@ export function PurchasedLabelsPanel({
   const [endDate, setEndDate] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
   const [refundLabel, setRefundLabel] = useState<LabelPurchase | null>(null);
+  const [detailsLabel, setDetailsLabel] = useState<LabelPurchase | null>(null);
+
+  const copyLabelDetails = async (label: LabelPurchase) => {
+    const text = buildPurchasedLabelDetailsText(label);
+    try {
+      await navigator.clipboard.writeText(text);
+      toast({
+        title: "Details copied",
+        description: "From address, to address, and package details are on the clipboard.",
+      });
+    } catch {
+      toast({
+        variant: "destructive",
+        title: "Could not copy",
+        description: "Copy the details from the Details window instead.",
+      });
+    }
+  };
   const safeLabels = labels || [];
 
   const filteredLabels = useMemo(() => {
@@ -755,7 +852,7 @@ export function PurchasedLabelsPanel({
                     <TableHead className="min-w-[140px]">Tracking</TableHead>
                     <TableHead className="min-w-[100px]">Date</TableHead>
                     <TableHead className="min-w-[90px] text-right">Amount</TableHead>
-                    <TableHead className="min-w-[220px]">Actions</TableHead>
+                    <TableHead className="min-w-[280px]">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -817,6 +914,24 @@ export function PurchasedLabelsPanel({
                         <TableCell className="align-top">
                           <div className="flex flex-col gap-2">
                             <div className="flex flex-wrap gap-1.5">
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-8"
+                                onClick={() => setDetailsLabel(label)}
+                              >
+                                <Info className="mr-1.5 h-3.5 w-3.5" />
+                                Details
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-8"
+                                onClick={() => void copyLabelDetails(label)}
+                              >
+                                <Copy className="mr-1.5 h-3.5 w-3.5" />
+                                Copy
+                              </Button>
                               {canDownload ? (
                                 <Button
                                   size="sm"
@@ -960,6 +1075,68 @@ export function PurchasedLabelsPanel({
                 <FileText className="mr-1.5 h-4 w-4" />
               )}
               Download PDF
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(detailsLabel)} onOpenChange={(open) => { if (!open) setDetailsLabel(null); }}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Label details</DialogTitle>
+            <DialogDescription>
+              From address, to address, and package details used to buy this label.
+            </DialogDescription>
+          </DialogHeader>
+          {detailsLabel ? (
+            <div className="space-y-4">
+              <div className="grid gap-2 text-sm sm:grid-cols-2">
+                <p><span className="text-muted-foreground">Label:</span> #{detailsLabel.id ? detailsLabel.id.slice(0, 8) : "N/A"}</p>
+                <p><span className="text-muted-foreground">Carrier:</span> {carrierServiceLabel(detailsLabel)}</p>
+                <p><span className="text-muted-foreground">Tracking:</span> {detailsLabel.trackingNumber || "—"}</p>
+                <p>
+                  <span className="text-muted-foreground">Amount:</span>{" "}
+                  {detailsLabel.paymentCurrency?.toUpperCase() || "USD"} $
+                  {detailsLabel.paymentAmount ? (detailsLabel.paymentAmount / 100).toFixed(2) : "0.00"}
+                </p>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <AddressDetailBlock title="From address" address={detailsLabel.fromAddress} />
+                <AddressDetailBlock title="To address" address={detailsLabel.toAddress} />
+              </div>
+              <div className="rounded-lg border bg-muted/30 p-3">
+                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Package</p>
+                <div className="mt-2 space-y-0.5 text-sm">
+                  {parcelDetailLines(detailsLabel.parcel).map((line) => (
+                    <p key={line}>{line}</p>
+                  ))}
+                </div>
+              </div>
+              {cleanText(detailsLabel.labelNote) ? (
+                <div className="rounded-lg border bg-muted/30 p-3">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Note</p>
+                  <p className="mt-2 text-sm">{cleanText(detailsLabel.labelNote)}</p>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setDetailsLabel(null)}
+            >
+              Close
+            </Button>
+            <Button
+              type="button"
+              disabled={!detailsLabel}
+              onClick={() => {
+                if (detailsLabel) void copyLabelDetails(detailsLabel);
+              }}
+            >
+              <Copy className="mr-1.5 h-4 w-4" />
+              Copy all details
             </Button>
           </DialogFooter>
         </DialogContent>
