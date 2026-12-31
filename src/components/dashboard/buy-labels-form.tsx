@@ -36,6 +36,10 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Badge } from "@/components/ui/badge";
 import type { BuyLabelShopifyPrefillLine } from "@/lib/shopify-order-buy-label-prefill";
 import {
+  parcelToBuyLabelFormWeight,
+  type BuyLabelFormCopy,
+} from "@/lib/buy-label-form-prefill";
+import {
   BuyLabelsBulkImportDialog,
   type BuyLabelCartImportItem,
 } from "@/components/dashboard/buy-labels-bulk-import-dialog";
@@ -220,6 +224,8 @@ type LabelCartItem = {
   shipmentId: string | null;
   /** Optional multi-product contents for this package. */
   packageProducts?: BuyLabelPackageProduct[];
+  /** Client inventory owner used when products were selected. */
+  packageOwnerUserId?: string;
   /** Optional note / reference printed on the label (Shippo) or order remark (ShipBest). */
   labelNote?: string | null;
 };
@@ -374,6 +380,10 @@ type BuyLabelsFormProps = {
   } | null;
   /** Banner when parcel was prefilled from outbound / inventory. */
   parcelPrefillBanner?: string | null;
+  /** Full Buy Labels form copied from a purchased label. */
+  initialCopy?: BuyLabelFormCopy | null;
+  /** Banner when the form was filled from a purchased label. */
+  copyPrefillBanner?: string | null;
   /**
    * Shopify → Buy Labels context. When set, shows order reference / line items,
    * pre-selects the client for inventory products, and returns to Quick Fulfill after purchase.
@@ -410,6 +420,8 @@ export function BuyLabelsForm({
   shopifyPrefillBanner = null,
   initialParcel = null,
   parcelPrefillBanner = null,
+  initialCopy = null,
+  copyPrefillBanner = null,
   shopifyOrderContext = null,
   clientOptions = [],
   enableClientInventoryPicker = false,
@@ -457,6 +469,8 @@ export function BuyLabelsForm({
   const canImportBuyLabels = canUseCsvImport(userProfile, "buy_labels");
   const appliedInitialToRef = useRef(false);
   const appliedInitialParcelRef = useRef(false);
+  const appliedInitialCopyRef = useRef(false);
+  const preserveCopiedFromRef = useRef(false);
 
   const showClientInventoryPicker =
     enableClientInventoryPicker || Boolean(shopifyOrderContext) || clientOptions.length > 0;
@@ -612,6 +626,10 @@ export function BuyLabelsForm({
           item.shipmentId || item.selectedRate.shipment || null
         ),
         ...(item.labelNote ? { labelNote: item.labelNote } : {}),
+        ...(item.packageProducts && item.packageProducts.length > 0
+          ? { packageProducts: item.packageProducts }
+          : {}),
+        ...(item.packageOwnerUserId ? { packageOwnerUserId: item.packageOwnerUserId } : {}),
       }),
     });
     const data = await res.json().catch(() => ({}));
@@ -620,20 +638,22 @@ export function BuyLabelsForm({
   };
 
   const resolvedClientOptions = useMemo(() => {
-    if (
-      shopifyOrderContext?.ownerUserId &&
-      !clientOptions.some((o) => o.uid === shopifyOrderContext.ownerUserId)
-    ) {
+    const extraOwnerId =
+      shopifyOrderContext?.ownerUserId ||
+      initialCopy?.ownerUserId ||
+      initialCopy?.packageOwnerUserId ||
+      "";
+    if (extraOwnerId && !clientOptions.some((o) => o.uid === extraOwnerId)) {
       return [
         {
-          uid: shopifyOrderContext.ownerUserId,
-          label: shopifyOrderContext.ownerName || shopifyOrderContext.ownerUserId,
+          uid: extraOwnerId,
+          label: shopifyOrderContext?.ownerName || extraOwnerId,
         },
         ...clientOptions,
       ];
     }
     return clientOptions;
-  }, [clientOptions, shopifyOrderContext]);
+  }, [clientOptions, shopifyOrderContext, initialCopy]);
 
   const selectedClientOption = useMemo(
     () => resolvedClientOptions.find((opt) => opt.uid === inventoryOwnerId) ?? null,
@@ -781,8 +801,84 @@ export function BuyLabelsForm({
 
   useEffect(() => {
     if (!selectedFromLocation) return;
+    if (preserveCopiedFromRef.current) return;
     applyFromAddressFromLocation(selectedFromLocation);
   }, [selectedFromLocationId, selectedFromLocation?.id]);
+
+  useEffect(() => {
+    if (!initialCopy || appliedInitialCopyRef.current) return;
+    appliedInitialCopyRef.current = true;
+    preserveCopiedFromRef.current = true;
+
+    const fromCountry = normalizeShippoCountry(initialCopy.fromAddress.country);
+    const toCountry = normalizeShippoCountry(initialCopy.toAddress.country);
+    const fromState = normalizeShippoState(initialCopy.fromAddress.state, fromCountry);
+    const toState = normalizeShippoState(initialCopy.toAddress.state, toCountry);
+    const weight = parcelToBuyLabelFormWeight(initialCopy.parcel);
+
+    form.reset({
+      fromAddress: {
+        ...initialCopy.fromAddress,
+        phone: initialCopy.fromAddress.phone || DEFAULT_FROM_PHONE,
+        country: fromCountry,
+        state: fromState,
+        email: initialCopy.fromAddress.email || "",
+        street2: initialCopy.fromAddress.street2 || "",
+      },
+      toAddress: {
+        ...initialCopy.toAddress,
+        phone: initialCopy.toAddress.phone || "",
+        country: toCountry,
+        state: toState,
+        email: initialCopy.toAddress.email || "",
+        street2: initialCopy.toAddress.street2 || "",
+      },
+      parcel: {
+        length: Number(initialCopy.parcel.length) || DEFAULT_PARCEL.length,
+        width: Number(initialCopy.parcel.width) || DEFAULT_PARCEL.width,
+        height: Number(initialCopy.parcel.height) || DEFAULT_PARCEL.height,
+        weightPounds: weight.weightPounds,
+        weightOunces: weight.weightOunces,
+        distanceUnit:
+          (initialCopy.parcel.distanceUnit as FormValues["parcel"]["distanceUnit"]) ||
+          DEFAULT_PARCEL.distanceUnit,
+      },
+      labelNote: initialCopy.labelNote || "",
+    });
+
+    const copiedProducts = (initialCopy.packageProducts || []).map((product) => ({
+      id: product.id,
+      productName: product.productName,
+      quantity: Math.max(1, Math.floor(product.quantity) || 1),
+      ...(product.sku ? { sku: product.sku } : {}),
+    }));
+    setPackageProducts(copiedProducts);
+
+    const ownerUserId = (initialCopy.ownerUserId || initialCopy.packageOwnerUserId || "").trim();
+    if (showClientInventoryPicker && ownerUserId) {
+      setInventoryOwnerUserId(ownerUserId);
+    }
+
+    setRates([]);
+    setSelectedRate(null);
+    setShipmentId(null);
+  }, [initialCopy, form, showClientInventoryPicker]);
+
+  useEffect(() => {
+    if (!appliedInitialCopyRef.current || locationOptions.length === 0) return;
+    const fromAddress = form.getValues("fromAddress");
+    const matchLoc = locationOptions.find((loc) => {
+      const built = buildFromAddressForLocation(loc);
+      return (
+        built.street1 === fromAddress.street1 &&
+        built.zip === fromAddress.zip &&
+        built.city === fromAddress.city
+      );
+    });
+    if (matchLoc && selectedFromLocationId !== matchLoc.id) {
+      setSelectedFromLocationId(matchLoc.id);
+    }
+  }, [locationOptions, form, selectedFromLocationId]);
 
   useEffect(() => {
     if (!initialToAddress || appliedInitialToRef.current) return;
@@ -1270,6 +1366,10 @@ export function BuyLabelsForm({
               item.shipmentId || item.selectedRate.shipment || null
             ),
             ...(item.labelNote ? { labelNote: item.labelNote } : {}),
+            ...(item.packageProducts && item.packageProducts.length > 0
+              ? { packageProducts: item.packageProducts }
+              : {}),
+            ...(item.packageOwnerUserId ? { packageOwnerUserId: item.packageOwnerUserId } : {}),
           })),
         }),
       });
@@ -1305,6 +1405,10 @@ export function BuyLabelsForm({
         saveCard: opts.saveCard,
         paymentMethodId: opts.paymentMethodId || null,
         ...(item.labelNote ? { labelNote: item.labelNote } : {}),
+        ...(item.packageProducts && item.packageProducts.length > 0
+          ? { packageProducts: item.packageProducts }
+          : {}),
+        ...(item.packageOwnerUserId ? { packageOwnerUserId: item.packageOwnerUserId } : {}),
       }),
     });
 
@@ -1345,6 +1449,7 @@ export function BuyLabelsForm({
       selectedRate,
       shipmentId: selectedRate.shipment || shipmentId || null,
       packageProducts: packageProducts.length > 0 ? packageProducts : undefined,
+      ...(inventoryOwnerId ? { packageOwnerUserId: inventoryOwnerId } : {}),
       ...(labelNote ? { labelNote } : {}),
     };
   };
@@ -1410,6 +1515,9 @@ export function BuyLabelsForm({
 
     setEditingCartItemId(item.id);
     setPackageProducts(item.packageProducts || []);
+    if (showClientInventoryPicker && item.packageOwnerUserId) {
+      setInventoryOwnerUserId(item.packageOwnerUserId);
+    }
     setRates([item.selectedRate]);
     setSelectedRate(item.selectedRate);
     setShipmentId(item.shipmentId || item.selectedRate.shipment || null);
@@ -1861,7 +1969,15 @@ export function BuyLabelsForm({
           </AlertDescription>
         </Alert>
       ) : null}
-      {parcelPrefillBanner ? (
+      {copyPrefillBanner ? (
+        <Alert>
+          <Package className="h-4 w-4" />
+          <AlertTitle>Copied from a purchased label</AlertTitle>
+          <AlertDescription>
+            {copyPrefillBanner}. Review the details, then get rates.
+          </AlertDescription>
+        </Alert>
+      ) : parcelPrefillBanner ? (
         <Alert>
           <Package className="h-4 w-4" />
           <AlertTitle>Package details pre-filled</AlertTitle>
@@ -1943,7 +2059,10 @@ export function BuyLabelsForm({
                       <Label>Warehouse Location</Label>
                       <Select
                         value={selectedFromLocationId}
-                        onValueChange={setSelectedFromLocationId}
+                        onValueChange={(id) => {
+                          preserveCopiedFromRef.current = false;
+                          setSelectedFromLocationId(id);
+                        }}
                       >
                         <SelectTrigger>
                           <SelectValue placeholder="Select warehouse location" />

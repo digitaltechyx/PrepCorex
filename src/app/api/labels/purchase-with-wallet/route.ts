@@ -22,6 +22,10 @@ import {
   shipbestRemarkFromLabelNote,
   shippoExtraFromLabelNote,
 } from "@/lib/buy-label-note";
+import {
+  normalizeBuyLabelPackageOwnerUserId,
+  normalizeBuyLabelPackageProducts,
+} from "@/lib/buy-label-form-prefill";
 const SHIPPO_API_BASE = "https://api.goshippo.com";
 
 async function purchaseLabelFromShippo({
@@ -95,6 +99,8 @@ export async function POST(request: NextRequest) {
       shippedItemId,
     } = body;
     const labelNote = normalizeBuyLabelNote(body.labelNote ?? body.note ?? body.reference);
+    const packageProducts = normalizeBuyLabelPackageProducts(body.packageProducts);
+    const packageOwnerUserId = normalizeBuyLabelPackageOwnerUserId(body.packageOwnerUserId);
 
     const userId = decoded.uid;
     if (!fromAddress || !toAddress || !parcel || !selectedRate) {
@@ -135,6 +141,8 @@ export async function POST(request: NextRequest) {
       status: "payment_succeeded",
       labelProvider: selectedRate.labelProvider || "shippo",
       ...(labelNote ? { labelNote } : {}),
+      ...(packageProducts.length > 0 ? { packageProducts } : {}),
+      ...(packageOwnerUserId ? { packageOwnerUserId } : {}),
       ...(shippedItemId ? { shippedItemId } : {}),
       createdAt: adminFieldValue().serverTimestamp(),
       paymentCompletedAt: adminFieldValue().serverTimestamp(),

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import { useCollection } from "@/hooks/use-collection";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -47,6 +48,10 @@ import {
 import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/hooks/use-toast";
 import { format } from "date-fns";
+import {
+  normalizeBuyLabelPackageProducts,
+  saveBuyLabelFormCopy,
+} from "@/lib/buy-label-form-prefill";
 
 const PAGE_SIZE = 10;
 
@@ -270,28 +275,13 @@ function parcelDetailLines(parcel?: LabelPurchase["parcel"] | null): string[] {
   return lines.length > 0 ? lines : ["Not saved on this label"];
 }
 
-function buildPurchasedLabelDetailsText(label: LabelPurchase): string {
-  const amount = label.paymentAmount
-    ? `${label.paymentCurrency?.toUpperCase() || "USD"} $${(label.paymentAmount / 100).toFixed(2)}`
-    : "";
-  const sections = [
-    `Label: #${label.id ? label.id.slice(0, 8) : "N/A"}`,
-    `Carrier: ${carrierServiceLabel(label)}`,
-    label.trackingNumber ? `Tracking: ${label.trackingNumber}` : "",
-    amount ? `Amount: ${amount}` : "",
-    "",
-    "From address:",
-    ...addressDetailLines(label.fromAddress),
-    "",
-    "To address:",
-    ...addressDetailLines(label.toAddress),
-    "",
-    "Package:",
-    ...parcelDetailLines(label.parcel),
-    cleanText(label.labelNote) ? "" : "",
-    cleanText(label.labelNote) ? `Note: ${cleanText(label.labelNote)}` : "",
-  ];
-  return sections.filter((line, index, all) => !(line === "" && all[index - 1] === "")).join("\n").trim();
+function productDetailLines(label: LabelPurchase): string[] {
+  const products = normalizeBuyLabelPackageProducts(label.packageProducts);
+  if (products.length === 0) return [];
+  return products.map((product) => {
+    const sku = product.sku ? ` · ${product.sku}` : "";
+    return `${product.productName}${sku} × ${product.quantity}`;
+  });
 }
 
 function AddressDetailBlock({
@@ -392,6 +382,8 @@ export function PurchasedLabelsPanel({
   const { user, userProfile } = useAuth();
   const { isMaster, logoUrl, appName, supportEmail } = useOrganization();
   const { toast } = useToast();
+  const router = useRouter();
+  const pathname = usePathname();
   const [statementBusy, setStatementBusy] = useState(false);
   const [statementOpen, setStatementOpen] = useState(false);
   const [statementFrom, setStatementFrom] = useState("");
@@ -419,21 +411,33 @@ export function PurchasedLabelsPanel({
   const [refundLabel, setRefundLabel] = useState<LabelPurchase | null>(null);
   const [detailsLabel, setDetailsLabel] = useState<LabelPurchase | null>(null);
 
-  const copyLabelDetails = async (label: LabelPurchase) => {
-    const text = buildPurchasedLabelDetailsText(label);
-    try {
-      await navigator.clipboard.writeText(text);
-      toast({
-        title: "Details copied",
-        description: "From address, to address, and package details are on the clipboard.",
-      });
-    } catch {
+  const copyLabelDetails = (label: LabelPurchase) => {
+    const ownerUserId =
+      cleanText(label.packageOwnerUserId) ||
+      (userId && user?.uid && userId !== user.uid ? userId : "");
+    const saved = saveBuyLabelFormCopy({
+      fromAddress: label.fromAddress,
+      toAddress: label.toAddress,
+      parcel: label.parcel,
+      ...(cleanText(label.labelNote) ? { labelNote: cleanText(label.labelNote) } : {}),
+      ...(normalizeBuyLabelPackageProducts(label.packageProducts).length > 0
+        ? { packageProducts: normalizeBuyLabelPackageProducts(label.packageProducts) }
+        : {}),
+      ...(ownerUserId ? { ownerUserId, packageOwnerUserId: ownerUserId } : {}),
+    });
+    if (!saved) {
       toast({
         variant: "destructive",
         title: "Could not copy",
-        description: "Copy the details from the Details window instead.",
+        description: "This label is missing from, to, or package details.",
       });
+      return;
     }
+    setDetailsLabel(null);
+    const buyPath = pathname.startsWith("/admin")
+      ? "/admin/dashboard/buy-labels?from=copy"
+      : "/dashboard/buy-labels?from=copy";
+    router.push(buyPath);
   };
   const safeLabels = labels || [];
 
@@ -927,7 +931,7 @@ export function PurchasedLabelsPanel({
                                 size="sm"
                                 variant="outline"
                                 className="h-8"
-                                onClick={() => void copyLabelDetails(label)}
+                                onClick={() => copyLabelDetails(label)}
                               >
                                 <Copy className="mr-1.5 h-3.5 w-3.5" />
                                 Copy
@@ -1085,7 +1089,7 @@ export function PurchasedLabelsPanel({
           <DialogHeader>
             <DialogTitle>Label details</DialogTitle>
             <DialogDescription>
-              From address, to address, and package details used to buy this label.
+              From address, to address, package, products, and note used to buy this label.
             </DialogDescription>
           </DialogHeader>
           {detailsLabel ? (
@@ -1112,6 +1116,16 @@ export function PurchasedLabelsPanel({
                   ))}
                 </div>
               </div>
+              {productDetailLines(detailsLabel).length > 0 ? (
+                <div className="rounded-lg border bg-muted/30 p-3">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Products</p>
+                  <div className="mt-2 space-y-0.5 text-sm">
+                    {productDetailLines(detailsLabel).map((line) => (
+                      <p key={line}>{line}</p>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
               {cleanText(detailsLabel.labelNote) ? (
                 <div className="rounded-lg border bg-muted/30 p-3">
                   <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Note</p>
@@ -1132,7 +1146,7 @@ export function PurchasedLabelsPanel({
               type="button"
               disabled={!detailsLabel}
               onClick={() => {
-                if (detailsLabel) void copyLabelDetails(detailsLabel);
+                if (detailsLabel) copyLabelDetails(detailsLabel);
               }}
             >
               <Copy className="mr-1.5 h-4 w-4" />

@@ -13,6 +13,10 @@ import {
 } from "@/lib/stripe-connect-server";
 import type { LabelPurchase } from "@/types";
 import { normalizeBuyLabelNote } from "@/lib/buy-label-note";
+import {
+  normalizeBuyLabelPackageOwnerUserId,
+  normalizeBuyLabelPackageProducts,
+} from "@/lib/buy-label-form-prefill";
 import { verifyClientDataBearerToken } from "@/lib/client-delegate-server";
 import {
   assertClientBuyLabelPurchaseAllowed,
@@ -25,6 +29,8 @@ type BulkItem = {
   parcel: LabelPurchase["parcel"];
   selectedRate: LabelPurchase["selectedRate"];
   labelNote?: string | null;
+  packageProducts?: unknown;
+  packageOwnerUserId?: unknown;
 };
 
 export async function POST(request: NextRequest) {
@@ -168,6 +174,8 @@ export async function POST(request: NextRequest) {
     const batchId = `bulk_${Date.now()}`;
     const writes = items.map((item, index) => {
       const labelNote = normalizeBuyLabelNote(item.labelNote);
+      const packageProducts = normalizeBuyLabelPackageProducts(item.packageProducts);
+      const packageOwnerUserId = normalizeBuyLabelPackageOwnerUserId(item.packageOwnerUserId);
       const purchaseData: Omit<LabelPurchase, "id" | "createdAt"> & {
         bulkBatchId: string;
         bulkBatchIndex: number;
@@ -188,6 +196,8 @@ export async function POST(request: NextRequest) {
         bulkBatchId: batchId,
         bulkBatchIndex: index,
         ...(labelNote ? { labelNote } : {}),
+        ...(packageProducts.length > 0 ? { packageProducts } : {}),
+        ...(packageOwnerUserId ? { packageOwnerUserId } : {}),
         ...(stripePaymentMethodId ? { stripePaymentMethodId } : {}),
         ...(cardBrand ? { cardBrand } : {}),
         ...(cardLast4 ? { cardLast4 } : {}),

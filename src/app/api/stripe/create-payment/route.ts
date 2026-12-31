@@ -12,6 +12,10 @@ import {
 } from '@/lib/stripe-connect-server';
 import type { LabelPurchase } from '@/types';
 import { normalizeBuyLabelNote } from '@/lib/buy-label-note';
+import {
+  normalizeBuyLabelPackageOwnerUserId,
+  normalizeBuyLabelPackageProducts,
+} from '@/lib/buy-label-form-prefill';
 import { verifyClientDataBearerToken } from "@/lib/client-delegate-server";
 import {
   assertClientBuyLabelPurchaseAllowed,
@@ -39,6 +43,8 @@ export async function POST(request: NextRequest) {
       paymentMethodId = null,
     } = body;
     const labelNote = normalizeBuyLabelNote(body.labelNote ?? body.note ?? body.reference);
+    const packageProducts = normalizeBuyLabelPackageProducts(body.packageProducts);
+    const packageOwnerUserId = normalizeBuyLabelPackageOwnerUserId(body.packageOwnerUserId);
 
     const uid = String(userId || decoded.uid).trim();
     if (uid !== decoded.uid) {
@@ -171,6 +177,8 @@ export async function POST(request: NextRequest) {
         status: 'payment_pending',
         labelProvider: selectedRate.labelProvider || 'shippo',
         ...(labelNote ? { labelNote } : {}),
+        ...(packageProducts.length > 0 ? { packageProducts } : {}),
+        ...(packageOwnerUserId ? { packageOwnerUserId } : {}),
         ...(shippedItemId && { shippedItemId }),
         ...(stripePaymentMethodId ? { stripePaymentMethodId } : {}),
         ...(cardBrand ? { cardBrand } : {}),

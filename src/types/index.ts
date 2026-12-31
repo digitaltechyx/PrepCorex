@@ -2692,6 +2692,15 @@ export interface LabelPurchase {
   parcel: ParcelDetails;
   /** Optional note / reference (Shippo label refs + ShipBest remark). */
   labelNote?: string | null;
+  /** Inventory products packed into this label, saved so Purchased Labels can copy them back. */
+  packageProducts?: Array<{
+    id: string;
+    productName: string;
+    sku?: string;
+    quantity: number;
+  }>;
+  /** Client inventory owner used when products were selected for this label. */
+  packageOwnerUserId?: string | null;
   selectedRate: {
     objectId: string;
     amount: string;

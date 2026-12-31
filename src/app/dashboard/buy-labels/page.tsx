@@ -12,11 +12,17 @@ import {
   loadBuyLabelParcelPrefillFromSession,
   type BuyLabelParcelPrefill,
 } from "@/lib/buy-label-parcel-prefill";
+import {
+  loadBuyLabelFormCopyFromSession,
+  type BuyLabelFormCopy,
+} from "@/lib/buy-label-form-prefill";
 
 function BuyLabelsPageContent() {
   const searchParams = useSearchParams();
   const fromOutbound = searchParams.get("from") === "outbound";
+  const fromCopy = searchParams.get("from") === "copy";
   const [parcelPrefill, setParcelPrefill] = useState<BuyLabelParcelPrefill | null>(null);
+  const [formCopy, setFormCopy] = useState<BuyLabelFormCopy | null>(null);
 
   useEffect(() => {
     if (!fromOutbound) {
@@ -29,6 +35,23 @@ function BuyLabelsPageContent() {
       clearBuyLabelParcelPrefillFromSession();
     }
   }, [fromOutbound]);
+
+  useEffect(() => {
+    if (!fromCopy) {
+      setFormCopy(null);
+      return;
+    }
+    const copy = loadBuyLabelFormCopyFromSession();
+    if (copy) setFormCopy(copy);
+  }, [fromCopy]);
+
+  const copyBanner = formCopy
+    ? formCopy.packageProducts && formCopy.packageProducts.length > 0
+      ? `From, to, package, ${formCopy.packageProducts.length} product${
+          formCopy.packageProducts.length === 1 ? "" : "s"
+        }${formCopy.labelNote ? ", and note" : ""} were loaded`
+      : `From, to, package${formCopy.labelNote ? ", and note" : ""} were loaded`
+    : null;
 
   const parcelBanner = parcelPrefill
     ? parcelPrefill.productName
@@ -54,8 +77,10 @@ function BuyLabelsPageContent() {
       </div>
       <LabelBillingCard />
       <BuyLabelsForm
-        initialParcel={parcelPrefill}
-        parcelPrefillBanner={parcelBanner}
+        initialParcel={fromCopy ? null : parcelPrefill}
+        parcelPrefillBanner={fromCopy ? null : parcelBanner}
+        initialCopy={formCopy}
+        copyPrefillBanner={copyBanner}
       />
     </div>
   );
